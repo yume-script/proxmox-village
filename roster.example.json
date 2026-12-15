@@ -1,5 +1,7 @@
 {
   "_설명": "선택 사항. 이 파일을 roster.json 으로 복사해 두면 주민 이름/종류/캐릭터/설명을 덮어쓸 수 있습니다. match 는 프로세스 이름 또는 게스트 문자열에 대한 부분일치(대소문자 무시)입니다. type: docker|app|bot|cron|rclone|media|proxmox|db|web|process, char: codex|gemini, hide:true 면 숨깁니다.",
+  "_only_named_설명": "only_named: true 로 두면 아래에서 이름 붙인 주민과 내 앱(apps.json)만 보이고, 나머지 top 프로세스(python·nginx·containerd 등)는 전부 숨깁니다. '보여줄 것만' 고르고 싶을 때 켜세요.",
+  "only_named": false,
   "residents": [
     { "match": "rclone",  "name": "백업요정 rclone", "type": "rclone", "char": "gemini", "desc": "원격 저장소로 파일을 실어 나르는 주민" },
     { "match": "ffmpeg",  "name": "트랜스코더",      "type": "media",  "char": "codex",  "desc": "영상을 변환하는 주민(Plex 등)" },

@@ -68,13 +68,15 @@ const typeIcon = (t) => TYPE_ICON[t] || "⚙️";
 
 /* ---------- 로스터(선택, top 프로세스용) ---------- */
 let ROSTER = [];
+let ROSTER_ONLY_NAMED = false;   // roster.json 의 only_named:true → 이름 붙인 주민·내 앱만 표시
 async function loadRoster() {
   try {
     const r = await fetch("/roster.json", { cache: "no-store" });
     if (!r.ok) return;
     const j = await r.json();
     ROSTER = Array.isArray(j) ? j : (j.residents || []);
-  } catch (e) { ROSTER = []; }
+    ROSTER_ONLY_NAMED = !Array.isArray(j) && !!j.only_named;
+  } catch (e) { ROSTER = []; ROSTER_ONLY_NAMED = false; }
 }
 function applyRoster(p) {
   for (const e of ROSTER) {
@@ -131,6 +133,7 @@ function buildResidents(top, appsData) {
   for (const p of ((top && top.processes) || [])) {
     const ov = applyRoster(p);
     if (ov && ov.hide) continue;
+    if (ROSTER_ONLY_NAMED && !ov) continue;   // 화이트리스트: 이름 붙인 주민만(내 앱은 아래 별도)
     const gname = (p.guest_name || "").toLowerCase();
     if (GENERIC.has((p.name || "").toLowerCase()) && appHosts.has(gname)) continue;
     const idx = counts[p.name] = (counts[p.name] || 0) + 1;

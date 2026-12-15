@@ -58,24 +58,29 @@ IP(컨테이너)마다 한 번씩 돌려 그 컨테이너의 `apps.json` 을 만
 ## 앱 수집기(선택) — 내가 돌린 앱을 주민으로
 
 `top` 은 프로세스 **이름만** 주기 때문에 `python` 으로 돌아가는 내 앱들을 서로 구분할 수 없습니다.
-그래서 마을이 도는 컨테이너 안에서 **로컬 `/proc` 만 읽어** 내 앱을 알아보는 **읽기 전용 수집기**를
-함께 둡니다. `apps.example.json` 을 `apps.json` 으로 복사해 앱 폴더에 두면 됩니다:
+그래서 마을이 도는 컨테이너 안에서 **docker 컨테이너**와 **로컬 `/proc`** 를 읽어 내 앱을 알아보는
+**읽기 전용 수집기**를 함께 둡니다. `apps.example.json` 을 `apps.json` 으로 복사해 앱 폴더에 두면 됩니다:
 
 ```json
 { "apps": [
-  { "name": "YM Player", "type": "media", "char": "codex",
-    "desc": "미디어 서버", "match": ["/mnt/ym_player", "ym_player"] },
-  { "name": "디스코드봇", "type": "bot", "char": "gemini",
-    "desc": "Proxmox 관리 봇", "match": ["/mnt/discord_bot_v2"] }
+  { "name": "litellm 프록시", "type": "web", "match": ["litellm"] },
+  { "name": "vaultwarden",   "type": "db",  "match": ["vaultwarden"] },
+  { "name": "디스코드봇", "type": "bot",   "match": ["/mnt/discord_bot_v2"] },
+  { "name": "YM Player", "type": "media", "match": ["/mnt/ym_player"], "show_down": false }
 ] }
 ```
 
-- `match`: cmdline/실행경로/프로세스명에 대한 부분일치 목록(하나라도 맞으면 그 앱). 경로로 잡으면
-  정확합니다(예: `"/mnt/discord_bot_v2"`).
+- `match`: **docker 컨테이너 이름/이미지** 또는 **프로세스 명령줄/실행경로**에 대한 부분일치 목록
+  (하나라도 맞으면 그 앱). docker 컨테이너면 이름만(예: `"litellm"`), python 앱이면 경로가
+  가장 확실합니다(예: `"/mnt/ym_player"`). 각 항목을 docker 에 먼저 맞춰 보고 없으면 /proc 로 찾습니다.
+- `show_down`(기본 `true`): 못 찾았을 때 **멈춤(회색)** 으로라도 보일지. 여러 호스트에 같은 목록을
+  두고 "여기서 도는 것만" 보이려면 `false`. (docker 는 컨테이너가 이 호스트에 **있으면** 멈춰도 보이고,
+  **아예 없으면** 자동으로 숨깁니다 — 그래서 docker 항목엔 보통 필요 없습니다.)
 - 마을은 수집기 결과로 앱 주민을 먼저 세우고, `top` 의 일반 프로세스(`python` 등)가 같은 게스트에서
   겹치면 자동으로 숨깁니다. **실행 중/바쁨/쉬는 중/멈춤(회색)** 상태를 자세·색으로 표시합니다.
+- docker 는 `docker ps`·`docker stats` 만 부릅니다(읽기 전용). 접근 권한이 없으면 조용히 /proc 만 봅니다.
 - 안전: cmdline은 **매칭에만** 쓰고 **밖으로 내보내지 않습니다**(인자에 토큰이 들어갈 수 있음).
-  수집기가 읽는 것은 로컬 `/proc` 뿐이고, 상태를 바꾸지 않습니다.
+  수집기는 `docker ps`·`docker stats` 와 로컬 `/proc` 를 **읽기만** 하고 상태를 바꾸지 않습니다.
 - `apps.json` 역시 각자 환경용이라 저장소에 올라가지 않습니다(`.gitignore`).
 
 ### 앱이 여러 컨테이너에 흩어져 있을 때 — peer

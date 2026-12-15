@@ -1,21 +1,26 @@
 # -*- coding: utf-8 -*-
 """앱 수집기 — 이 머신(컨테이너)에서 도는 "내 앱"을 읽기 전용으로 찾아 상태/CPU를 돌려준다.
 
-top 은 프로세스 "이름"만 주기 때문에 python 으로 뜨는 앱들(ym_player·ymhub·봇…)을
-서로 구분하지 못한다. 이 수집기는 로컬 /proc 의 명령줄(cmdline)을 읽어 각 앱을 정확히
-식별한다. 마을이 도는 바로 그 컨테이너 안의 프로세스만 본다(LXC 격리).
+두 가지 출처를 본다(둘 다 읽기 전용):
+  1) docker 컨테이너: `docker ps -a` / `docker stats` 로 이름·이미지·상태·CPU.
+  2) 로컬 /proc: top 이 이름만 줘서 구분 못 하는 python 앱들을 cmdline 으로 식별.
+apps.json 의 각 항목을 먼저 docker 컨테이너에 맞춰 보고, 없으면 /proc 프로세스에 맞춘다.
 
 [안전]
-- 오직 /proc 를 읽기만 한다. 아무 것도 실행하거나 바꾸지 않는다.
-- cmdline 전체는 밖으로 내보내지 않는다(토큰이 인자로 들어갈 수 있다). 매칭에만 쓰고,
-  표시는 앱 이름과 실행 파일명 정도로 제한한다.
+- docker 는 `ps`/`stats` 만 부르고, /proc 는 읽기만 한다. 아무 것도 실행·변경하지 않는다.
+- cmdline 전체는 밖으로 내보내지 않는다(토큰이 인자로 들어갈 수 있다). 매칭에만 쓴다.
 
 [설정] apps.json (앱 폴더). 없으면 빈 목록.
-  [{ "name": "YM Player", "type": "app", "char": "gemini", "desc": "...",
-     "match": ["ym_player", "/mnt/ym_player"] }, ...]
-  match: 프로세스 명령줄 또는 comm 에 대한 부분일치(대소문자 무시). 하나라도 맞으면 그 앱.
+  [{ "name": "YM Player", "type": "media", "char": "gemini", "desc": "...",
+     "match": ["ym_player", "/mnt/ym_player"] },
+   { "name": "vaultwarden", "type": "db", "match": ["vaultwarden"] }]
+  match: docker 컨테이너 이름/이미지 또는 프로세스 명령줄/comm 에 대한 부분일치(대소문자 무시).
+  show_down (기본 true): 못 찾았을 때 "멈춤(회색)" 으로라도 보일지. 여러 호스트에 같은
+    apps.json 을 두고 "여기서 도는 것만" 보이게 하려면 false 로 둔다.
 """
 import os
+import shutil
+import subprocess
 import time
 
 CLK_TCK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
@@ -96,7 +101,8 @@ def load_apps(path):
             continue
         apps.append({"name": str(e["name"]), "type": e.get("type", "app"),
                      "char": e.get("char"), "desc": e.get("desc", ""),
-                     "hue": e.get("hue"), "match": matches})
+                     "hue": e.get("hue"), "match": matches,
+                     "show_down": e.get("show_down", True)})
     return apps
 
 
@@ -108,43 +114,136 @@ def _match_app(apps, cmd, comm, exe):
     return None
 
 
+# ---------------------------------------------------------------------------
+# docker (읽기 전용: ps / stats 만 부른다)
+# ---------------------------------------------------------------------------
+def _docker(args, timeout=6):
+    try:
+        p = subprocess.run(["docker"] + args, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if p.returncode != 0:
+        return None
+    return p.stdout
+
+
+def _docker_containers():
+    """[{name,image,state}] 또는 None(도커 없음/권한 없음)."""
+    if not shutil.which("docker"):
+        return None
+    out = _docker(["ps", "-a", "--no-trunc", "--format", "{{.Names}}\t{{.Image}}\t{{.State}}"])
+    if out is None:
+        return None
+    rows = []
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if parts and parts[0]:
+            rows.append({"name": parts[0],
+                         "image": parts[1] if len(parts) > 1 else "",
+                         "state": (parts[2] if len(parts) > 2 else "").strip()})
+    return rows
+
+
+def _docker_cpu():
+    """컨테이너 이름 -> CPU%(코어 합산, 1코어=100 스케일)."""
+    out = _docker(["stats", "--no-stream", "--format", "{{.Name}}\t{{.CPUPerc}}"], timeout=8)
+    cpu = {}
+    for line in (out or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2:
+            try:
+                cpu[parts[0]] = float(parts[1].strip().rstrip("%"))
+            except ValueError:
+                pass
+    return cpu
+
+
+def scan_docker(apps):
+    """apps 중 docker 컨테이너에 맞는 것 -> {app_index: result}, 그리고 '해결된' 인덱스 집합.
+
+    컨테이너가 하나도 없거나 도커가 없으면 ({}, set()) 을 돌려준다(→ /proc 로 폴백).
+    컨테이너가 이 호스트에 '있지만 멈춤' 이면 running=False 로 보여 준다(관리용). '아예 없음'
+    이면 이 호스트 것이 아니므로 건드리지 않는다(/proc 폴백 또는 show_down 규칙에 맡김).
+    """
+    containers = _docker_containers()
+    if not containers:
+        return {}, set()
+    cpu_by_name = _docker_cpu()
+    results, resolved = {}, set()
+    for i, a in enumerate(apps):
+        matched = [c for c in containers
+                   if any(m in c["name"].lower() or m in c["image"].lower() for m in a["match"])]
+        if not matched:
+            continue
+        running = [c for c in matched if c["state"] == "running"]
+        cpu = round(sum(cpu_by_name.get(c["name"], 0.0) for c in running), 1)
+        results[i] = {
+            "name": a["name"], "type": a["type"] or "docker", "char": a["char"],
+            "desc": a["desc"], "hue": a["hue"], "source": "docker",
+            "running": bool(running), "instances": len(running) or len(matched),
+            "cpu_percent": cpu,
+        }
+        resolved.add(i)
+    return results, resolved
+
+
 def scan(apps, interval=0.3):
-    """apps 각각의 {running, instances, cpu_percent} 를 돌려준다(코어 1개=100 기준)."""
+    """apps 각각의 {running, instances, cpu_percent} 를 돌려준다(코어 1개=100 기준).
+
+    먼저 docker 컨테이너에 맞춰 보고, 남은 항목은 로컬 /proc 프로세스에 맞춘다.
+    show_down=False 인 항목은 여기서 못 찾으면(멈춤도 아님) 출력에서 아예 뺀다.
+    """
     if not apps:
         return []
-    # 1차: 매칭 + 시작 틱
-    owned = {}   # pid -> app index
-    t0 = {}
-    idx = {id(a): i for i, a in enumerate(apps)}
-    for pid in _pids():
-        cmd = _cmdline(pid)
-        if not cmd:
-            continue
-        comm = _comm(pid)
-        a = _match_app(apps, cmd, comm, _exe_name(pid))
-        if a is None:
-            continue
-        owned[pid] = idx[id(a)]
-        tk = _cpu_ticks(pid)
-        if tk is not None:
-            t0[pid] = tk
-    time.sleep(interval)
+    docker_res, resolved = scan_docker(apps)
+
+    proc_apps = [a for i, a in enumerate(apps) if i not in resolved]
+    # 1차: 매칭 + 시작 틱 (docker 로 해결 안 된 것만)
+    owned, t0 = {}, {}
+    pidx = {id(a): i for i, a in enumerate(proc_apps)}
+    if proc_apps:
+        for pid in _pids():
+            cmd = _cmdline(pid)
+            if not cmd:
+                continue
+            a = _match_app(proc_apps, cmd, _comm(pid), _exe_name(pid))
+            if a is None:
+                continue
+            owned[pid] = pidx[id(a)]
+            tk = _cpu_ticks(pid)
+            if tk is not None:
+                t0[pid] = tk
+        time.sleep(interval)
     # 2차: 끝 틱
-    cpu = [0.0] * len(apps)
-    inst = [0] * len(apps)
+    pcpu = [0.0] * len(proc_apps)
+    pinst = [0] * len(proc_apps)
     for pid, ai in owned.items():
-        inst[ai] += 1
+        pinst[ai] += 1
         tk = _cpu_ticks(pid)
         if tk is not None and pid in t0:
             d = tk - t0[pid]
             if d > 0:
-                cpu[ai] += (d / CLK_TCK) / interval * 100.0
+                pcpu[ai] += (d / CLK_TCK) / interval * 100.0
+    proc_res = {}
+    j = 0
+    for i, a in enumerate(apps):
+        if i in resolved:
+            continue
+        proc_res[i] = {
+            "name": a["name"], "type": a["type"], "char": a["char"],
+            "desc": a["desc"], "hue": a["hue"], "source": "proc",
+            "running": pinst[j] > 0, "instances": pinst[j],
+            "cpu_percent": round(pcpu[j], 1),
+        }
+        j += 1
+
+    # apps 순서대로 합치되, show_down=False 이고 안 도는 것은 뺀다.
     out = []
     for i, a in enumerate(apps):
-        out.append({
-            "name": a["name"], "type": a["type"], "char": a["char"],
-            "desc": a["desc"], "hue": a["hue"],
-            "running": inst[i] > 0, "instances": inst[i],
-            "cpu_percent": round(cpu[i], 1),
-        })
+        r = docker_res.get(i) or proc_res.get(i)
+        if not r:
+            continue
+        if not r["running"] and not a.get("show_down", True):
+            continue
+        out.append(r)
     return out

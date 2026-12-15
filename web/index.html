@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Proxmox Village</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header id="topbar">
+    <div class="brand">🏡 Proxmox Village <span class="ro" title="상태를 바꾸는 명령은 없습니다">읽기 전용</span></div>
+    <div class="stats">
+      <span id="stat-conn" class="pill pill-wait">연결 중…</span>
+      <span id="stat-host" class="pill">호스트 CPU —</span>
+      <span id="stat-cores" class="pill">코어 —</span>
+      <span id="stat-guests" class="pill">구역 —</span>
+      <span id="stat-procs" class="pill">주민 —</span>
+      <span id="stat-updated" class="pill pill-dim">갱신 —</span>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main id="stage">
+    <canvas id="village"></canvas>
+  </main>
+
+  <aside id="panel" class="panel" hidden>
+    <button id="panel-close" aria-label="닫기">✕</button>
+    <div id="panel-body"></div>
+  </aside>
+
+  <footer id="legend">
+    <span><i class="dot dot-idle"></i> 한가함</span>
+    <span><i class="dot dot-busy"></i> 바쁨</span>
+    <span><i class="dot dot-hot"></i> 매우 바쁨</span>
+    <span class="hint">주민 = 프로세스 · 집/구역 = 게스트(CT/VM) · 클릭하면 상세</span>
+  </footer>
+
+  <script src="/village.js"></script>
+</body>
+</html>

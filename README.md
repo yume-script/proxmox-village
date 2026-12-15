@@ -1,2 +1,62 @@
-# proxmox-village
-Proxmox에서 실행 중인 프로세스를 마을 주민으로 보여주는 독립 실행형 읽기 전용 웹앱
+# Proxmox Village 🏡
+
+Proxmox 호스트에서 **지금 돌고 있는 프로세스를 "마을 주민"으로, 게스트(CT/VM)를 "마을 구역"으로**
+한눈에 보여 주는 독립 실행형 웹앱입니다.
+
+- **읽기 전용** — 상태를 바꾸는 명령은 전혀 없습니다. 호스트에 `ssh`로 붙어 `top` 한 가지만 부릅니다.
+- **의존성 0** — Python 3.9+ 표준 라이브러리만 사용합니다.
+- 바쁜 프로세스일수록 주민이 빠르게 움직이고 붉게 달아오릅니다. 클릭하면 상세(소속 게스트·CPU)를 봅니다.
+
+이 앱은 Discord 봇과 **완전히 독립**입니다. 봇은 그대로 두고, 봇이 쓰던 것과 **같은 읽기 전용
+SSH 접속**(호스트의 `village-ctl.sh top`에 묶인 키)을 그대로 재사용하면 됩니다.
+
+## 실행
+
+```bash
+# 봇과 같은 ssh 대상을 그대로 사용(예: ~/.ssh/config 의 호스트 별칭 "zeeps")
+export PROXMOX_VILLAGE_SSH=zeeps
+python3 run.py
+```
+
+브라우저가 `http://127.0.0.1:8770/` 으로 자동으로 열립니다. 열지 않으려면 `python3 run.py --no-browser`.
+
+호스트 없이 화면만 먼저 보고 싶으면 샘플 데이터로 띄울 수 있습니다:
+
+```bash
+PROXMOX_VILLAGE_TOP_CMD="cat sample_top.txt" python3 run.py
+```
+
+## 설정 (환경 변수)
+
+| 변수 | 기본값 | 설명 |
+|------|--------|------|
+| `PROXMOX_VILLAGE_SSH` | — | 호스트에 붙는 ssh 대상 (예: `zeeps`, `user@host`). |
+| `PROXMOX_VILLAGE_ENV` | — | 위 값을 읽어올 `.env` 파일 경로(선택). 봇의 `.env`를 가리켜도 됩니다. |
+| `PROXMOX_VILLAGE_TOP_CMD` | — | ssh 대신 돌릴 로컬 명령(테스트용). 설정하면 ssh를 쓰지 않습니다. |
+| `PROXMOX_VILLAGE_PORT` | `8770` | 수신 포트. |
+| `PROXMOX_VILLAGE_HOST` | `127.0.0.1` | 바인드 주소. 기본은 로컬에서만 접속 가능. |
+| `PROXMOX_VILLAGE_TTL` | `3` | `top` 캐시 수명(초). 창을 여러 개 열어도 이 간격보다 자주 ssh하지 않습니다. |
+| `PROXMOX_VILLAGE_SSH_TIMEOUT` | `5` | ssh 연결 제한(초). |
+
+`PROXMOX_VILLAGE_SSH`가 없으면 `STATUS_HOST_SSH`, `PORING_LOADSHED_ZEEPS_SSH` 순으로 찾습니다
+(봇과 같은 변수 이름이라, 봇의 `.env`를 `PROXMOX_VILLAGE_ENV`로 가리키면 그대로 동작합니다).
+
+## `top` 데이터 형식
+
+호스트의 `village-ctl.sh top` 이 돌려주는 형식을 그대로 읽습니다 (CPU는 코어 1개 = 100 기준):
+
+```
+cores 8
+guest ct:101:web 142.0
+guest vm:200:nas 33.5
+guest host:0:zeeps 12.0
+proc ct:101:nginx 120.0
+proc vm:200:smbd 18.0
+```
+
+## 안전
+
+- 프로세스는 **이름만** 표시합니다. 명령줄 인자(토큰/비밀번호가 들어갈 수 있음)는 가져오지 않습니다.
+- 어떤 경로로도 호스트의 상태를 바꾸지 않습니다. 제어(시작/정지 등)는 이 앱의 범위가 아닙니다.
+- 기본 바인드는 `127.0.0.1`(로컬 전용)입니다. 다른 기기에서 열려면 역방향 프록시 뒤에 두고
+  별도 인증을 붙이세요.

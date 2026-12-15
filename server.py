@@ -1,0 +1,253 @@
+# -*- coding: utf-8 -*-
+"""
+Proxmox Village - 독립 실행형 웹앱 (읽기 전용)
+
+Proxmox 호스트에서 지금 돌고 있는 "프로세스"를 마을 주민으로, "게스트(CT/VM)"를
+마을 구역으로 그려서 보여 준다. 상태를 바꾸는 명령은 전혀 없다(읽기 전용).
+
+데이터는 호스트에 ssh로 붙어 `top` 한 가지만 부른다. 이 ssh 대상/키는 discord_bot_v2가
+쓰는 것과 똑같은 것을 재사용하면 된다(봇의 키는 호스트의 village-ctl.sh에 묶여 `top`
+출력만 돌려준다). 따라서 이 앱도 서버 상태를 바꿀 방법이 없다.
+
+표준 라이브러리만 쓴다(설치할 의존성 없음). Python 3.9+.
+
+[환경 변수]
+  PROXMOX_VILLAGE_SSH     호스트에 붙는 ssh 대상 (예: "zeeps" 또는 "user@host").
+                          없으면 STATUS_HOST_SSH, PORING_LOADSHED_ZEEPS_SSH 순으로 찾는다.
+  PROXMOX_VILLAGE_ENV     위 값을 읽어 올 .env 파일 경로(선택). 봇의 .env를 그대로 가리켜도 된다.
+  PROXMOX_VILLAGE_TOP_CMD ssh 대신 돌릴 로컬 명령(선택, 테스트용). 설정하면 ssh를 쓰지 않는다.
+  PROXMOX_VILLAGE_PORT    수신 포트 (기본 8770)
+  PROXMOX_VILLAGE_HOST    바인드 주소 (기본 127.0.0.1 - 로컬에서만 접속)
+  PROXMOX_VILLAGE_TTL     top 캐시 수명 초 (기본 3). 같은 창을 여러 개 열어도 이 간격보다
+                          자주 ssh하지 않는다.
+  PROXMOX_VILLAGE_SSH_TIMEOUT  ssh 연결 제한 초 (기본 5)
+"""
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+WEB_DIR = os.path.join(BASE_DIR, "web")
+
+
+# ---------------------------------------------------------------------------
+# 설정
+# ---------------------------------------------------------------------------
+def _dotenv(path: str, key: str) -> str:
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                k, sep, v = line.strip().partition("=")
+                if sep and k.strip() == key:
+                    v = re.split(r"\s+#", v, maxsplit=1)[0].strip().strip("'\"")
+                    return v
+    except OSError:
+        pass
+    return ""
+
+
+def _ssh_target() -> str:
+    env_path = os.getenv("PROXMOX_VILLAGE_ENV", "").strip()
+    for key in ("PROXMOX_VILLAGE_SSH", "STATUS_HOST_SSH", "PORING_LOADSHED_ZEEPS_SSH"):
+        v = os.getenv(key, "").strip()
+        if not v and env_path:
+            v = _dotenv(env_path, key)
+        if v:
+            return v
+    return ""
+
+
+def _int_env(key: str, default: int) -> int:
+    try:
+        return int(os.getenv(key, "").strip() or default)
+    except ValueError:
+        return default
+
+
+PORT = _int_env("PROXMOX_VILLAGE_PORT", 8770)
+BIND_HOST = os.getenv("PROXMOX_VILLAGE_HOST", "127.0.0.1").strip() or "127.0.0.1"
+CACHE_TTL = max(1, _int_env("PROXMOX_VILLAGE_TTL", 3))
+SSH_TIMEOUT = max(2, _int_env("PROXMOX_VILLAGE_SSH_TIMEOUT", 5))
+TOP_CMD = os.getenv("PROXMOX_VILLAGE_TOP_CMD", "").strip()
+
+
+# ---------------------------------------------------------------------------
+# top 수집 + 파싱 (discord_bot_v2 scripts/server_status_mcp.py 와 같은 포맷)
+# ---------------------------------------------------------------------------
+def parse_top(out: str):
+    """village-ctl.sh top 출력 -> {"cores", "guests":[...], "processes":[...]} 또는 None.
+
+    cpu_percent 는 코어 1개 = 100 기준. machine_percent 는 머신 전체 대비 %.
+    """
+    cores, guests, procs = None, [], []
+    for line in (out or "").splitlines():
+        parts = line.split()
+        try:
+            if parts[:1] == ["cores"] and len(parts) == 2:
+                cores = int(parts[1])
+            elif parts[:1] == ["guest"] and len(parts) == 3:
+                kind, gid, name = (parts[1].split(":", 2) + ["", ""])[:3]
+                guests.append({"kind": kind, "id": gid, "name": name,
+                               "cpu_percent": float(parts[2])})
+            elif parts[:1] == ["proc"] and len(parts) >= 4:
+                kind, gid, name = (parts[1].split(":", 2) + ["", ""])[:3]
+                procs.append({"guest": f"{kind}:{gid}:{name}",
+                              "guest_kind": kind, "guest_id": gid, "guest_name": name,
+                              "name": " ".join(parts[2:-1]),
+                              "cpu_percent": float(parts[-1])})
+        except (ValueError, IndexError):
+            continue
+    if cores is None and not guests:
+        return None
+    cores_div = cores or 1
+    for g in guests:
+        g["machine_percent"] = round(g["cpu_percent"] / cores_div, 1)
+    for p in procs:
+        p["machine_percent"] = round(p["cpu_percent"] / cores_div, 1)
+    guests.sort(key=lambda g: g["cpu_percent"], reverse=True)
+    procs.sort(key=lambda p: p["cpu_percent"], reverse=True)
+    return {"cores": cores, "guests": guests, "processes": procs}
+
+
+def _collect_top():
+    """(data|None, reason). 상태를 바꾸지 않는 읽기 전용 호출."""
+    if TOP_CMD:
+        try:
+            p = subprocess.run(TOP_CMD, shell=True, capture_output=True,
+                               text=True, timeout=SSH_TIMEOUT + 10)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return None, f"로컬 명령 실패: {type(e).__name__}"
+        data = parse_top(p.stdout) if p.returncode == 0 else None
+        if not data:
+            err = (p.stderr.strip().splitlines() or [""])[-1][:160]
+            return None, f"top 출력을 읽지 못함: {err or p.returncode}"
+        return data, ""
+
+    ssh = _ssh_target()
+    if not ssh:
+        return None, ("호스트 접속이 설정되지 않음 - PROXMOX_VILLAGE_SSH "
+                      "(또는 STATUS_HOST_SSH / PORING_LOADSHED_ZEEPS_SSH) 를 설정하세요")
+    try:
+        p = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={SSH_TIMEOUT}", ssh, "top"],
+            capture_output=True, text=True, timeout=SSH_TIMEOUT + 10)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, f"호스트에 접속하지 못함: {type(e).__name__}"
+    data = parse_top(p.stdout) if p.returncode == 0 else None
+    if not data:
+        err = (p.stderr.strip().splitlines() or [""])[-1][:160]
+        if "허용되지 않은" in err:
+            return None, "호스트가 top을 지원하지 않음 (village-ctl.sh 갱신 필요)"
+        return None, f"호스트 응답을 읽지 못함: {err or p.returncode}"
+    return data, ""
+
+
+# ---------------------------------------------------------------------------
+# 캐시 (여러 창이 붙어도 TTL 안에서는 ssh 한 번만)
+# ---------------------------------------------------------------------------
+_lock = threading.Lock()
+_cache = {"ts": 0.0, "payload": None}
+
+
+def get_snapshot():
+    now = time.time()
+    with _lock:
+        cached = _cache["payload"]
+        if cached and now - _cache["ts"] < CACHE_TTL:
+            return cached
+        data, reason = _collect_top()
+        payload = {
+            "ok": data is not None,
+            "reason": reason,
+            "ts": now,
+            "ttl": CACHE_TTL,
+            "source": "local" if TOP_CMD else ("ssh:" + (_ssh_target() or "?")),
+            **(data or {"cores": None, "guests": [], "processes": []}),
+        }
+        # ssh가 잠깐 실패하면 직전 성공 스냅샷을 stale 표시로 유지한다.
+        if data is None and cached and cached.get("ok"):
+            stale = dict(cached)
+            stale["stale"] = True
+            stale["reason"] = reason
+            stale["ts"] = now
+            _cache["ts"] = now
+            _cache["payload"] = payload  # 다음 요청은 다시 실제 시도
+            return stale
+        _cache["ts"] = now
+        _cache["payload"] = payload
+        return payload
+
+
+# ---------------------------------------------------------------------------
+# HTTP
+# ---------------------------------------------------------------------------
+_STATIC = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/village.js": ("village.js", "application/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "ProxmoxVillage"
+
+    def log_message(self, *args):  # 조용히
+        pass
+
+    def _send(self, code, body, ctype):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        if path == "/api/top":
+            self._send(200, json.dumps(get_snapshot(), ensure_ascii=False),
+                       "application/json; charset=utf-8")
+            return
+        if path == "/api/health":
+            self._send(200, json.dumps({"ok": True}), "application/json")
+            return
+        static = _STATIC.get(path)
+        if static:
+            fname, ctype = static
+            try:
+                with open(os.path.join(WEB_DIR, fname), "rb") as f:
+                    self._send(200, f.read(), ctype)
+            except OSError:
+                self._send(404, "not found", "text/plain; charset=utf-8")
+            return
+        self._send(404, "not found", "text/plain; charset=utf-8")
+
+
+def main():
+    httpd = ThreadingHTTPServer((BIND_HOST, PORT), Handler)
+    url = f"http://{BIND_HOST}:{PORT}/"
+    src = TOP_CMD and "로컬 명령(PROXMOX_VILLAGE_TOP_CMD)" or (_ssh_target() or "(미설정)")
+    print(f"Proxmox Village  →  {url}")
+    print(f"  데이터 출처: {src}   (읽기 전용 · top)")
+    if not TOP_CMD and not _ssh_target():
+        print("  ⚠ 호스트 접속이 설정되지 않았습니다. PROXMOX_VILLAGE_SSH 를 설정하세요.")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n종료합니다.")
+        httpd.shutdown()
+
+
+if __name__ == "__main__":
+    main()

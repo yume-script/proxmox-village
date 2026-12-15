@@ -10,6 +10,7 @@
   <header id="topbar">
     <div class="brand">🏡 Proxmox Village <span class="ro" title="상태를 바꾸는 명령은 없습니다">읽기 전용</span></div>
     <div class="stats">
+      <button id="feed-toggle" class="pill btn" aria-pressed="false" title="마을 일지 열기/닫기">🗒️ 일지<span id="feed-badge" class="badge" hidden>0</span></button>
       <span id="stat-conn" class="pill pill-wait">연결 중…</span>
       <span id="stat-host" class="pill">호스트 CPU —</span>
       <span id="stat-cores" class="pill">코어 —</span>
@@ -28,6 +29,17 @@
   <aside id="panel" class="panel" hidden>
     <button id="panel-close" aria-label="닫기">✕</button>
     <div id="panel-body"></div>
+  </aside>
+
+  <aside id="feed" class="feed" hidden>
+    <header class="feed-head">
+      <span class="feed-title">🗒️ 마을 일지</span>
+      <span class="feed-count" id="feed-count">0</span>
+      <button id="feed-clear" class="feed-clear" title="일지 비우기">비우기</button>
+      <button id="feed-close" class="feed-close" aria-label="닫기">✕</button>
+    </header>
+    <div id="feed-list" class="feed-list"></div>
+    <div class="feed-empty" id="feed-empty">아직 조용한 마을이에요. 주민들이 움직이면 여기에 기록됩니다.</div>
   </aside>
 
   <footer id="legend">

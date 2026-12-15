@@ -162,6 +162,138 @@ function buildResidents(top, appsData) {
   for (const vk of Array.from(residents.keys())) if (!live.has(vk)) residents.delete(vk);
 }
 
+/* ---------- 마을 일지(활동 피드) + 말풍선 ---------- */
+const FEED_KEY = "pv_feed_v1", FEED_OPEN_KEY = "pv_feed_open", FEED_MAX = 200, BUBBLE_MS = 3400;
+let feed = loadFeed();          // 오래된→최신 순
+let prevAct = new Map();        // vk -> {cls, ...}
+let primed = false;
+const bubbles = new Map();      // vk -> {emoji, until}  (performance.now 기준)
+let feedUnread = 0, feedOpen = false;
+
+const feedEl = () => document.getElementById("feed");
+const feedListEl = () => document.getElementById("feed-list");
+const feedEmptyEl = () => document.getElementById("feed-empty");
+
+function loadFeed() {
+  try { const a = JSON.parse(localStorage.getItem(FEED_KEY) || "[]"); return Array.isArray(a) ? a.slice(-FEED_MAX) : []; }
+  catch (e) { return []; }
+}
+function saveFeed() { try { localStorage.setItem(FEED_KEY, JSON.stringify(feed.slice(-FEED_MAX))); } catch (e) {} }
+
+function activityClass(u) {
+  if (u._app && !u.running) return "down";
+  return (u._state === "hot" || u._state === "busy") ? "busy" : "calm";
+}
+function activityPct(u) { return (u.running === false) ? "멈춤" : fmtPct(u.cpu_percent); }
+
+function fmtClock(t) { return new Date(t).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }); }
+function rowHtml(ev) {
+  return `<span class="fi">${ev.icon || "•"}</span>`
+    + `<span class="fn">${esc(ev.name)}</span>`
+    + `<span class="fm">${ev.msg}</span>`
+    + `<span class="ft">${fmtClock(ev.t)}</span>`;
+}
+function appendRow(ev, live) {
+  const list = feedListEl(); if (!list) return;
+  const em = feedEmptyEl(); if (em) em.hidden = true;
+  const near = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+  const el = document.createElement("div"); el.className = "fe"; el.innerHTML = rowHtml(ev);
+  list.appendChild(el);
+  while (list.children.length > FEED_MAX) list.removeChild(list.firstChild);
+  if (live && (near || feedOpen)) list.scrollTop = list.scrollHeight;
+}
+function renderFeedAll() {
+  const list = feedListEl(); if (!list) return;
+  list.innerHTML = "";
+  for (const ev of feed) { const el = document.createElement("div"); el.className = "fe"; el.innerHTML = rowHtml(ev); list.appendChild(el); }
+  const em = feedEmptyEl(); if (em) em.hidden = feed.length > 0;
+  list.scrollTop = list.scrollHeight;
+  updateCount();
+}
+function updateCount() { const c = document.getElementById("feed-count"); if (c) c.textContent = feed.length; }
+function updateBadge() {
+  const b = document.getElementById("feed-badge"); if (!b) return;
+  if (feedOpen || feedUnread <= 0) { b.hidden = true; }
+  else { b.hidden = false; b.textContent = feedUnread > 99 ? "99+" : String(feedUnread); }
+}
+
+function pushEvent(vk, icon, name, type, msg, emoji) {
+  const ev = { t: Date.now(), icon, name, type, msg };
+  feed.push(ev); if (feed.length > FEED_MAX) feed = feed.slice(-FEED_MAX);
+  saveFeed();
+  if (vk && emoji) bubbles.set(vk, { emoji, until: performance.now() + BUBBLE_MS });
+  appendRow(ev, true);
+  updateCount();
+  if (!feedOpen) { feedUnread++; updateBadge(); }
+}
+
+// buildResidents 직후 호출: 직전 상태와 비교해 "생활 이벤트"를 만든다.
+function detectEvents() {
+  const units = [];
+  for (const v of residents.values()) if (v.unit) units.push(v.unit);
+  const cur = new Map();
+  for (const u of units) cur.set(u._vk, { cls: activityClass(u), name: u._name, type: u._type, app: !!u._app });
+  if (!primed) { prevAct = cur; primed = true; return; }  // 첫 로드는 기준만 잡고 조용히
+  for (const u of units) {
+    const vk = u._vk, cls = activityClass(u), prev = prevAct.get(vk);
+    const nm = u._name, ty = u._type, ic = typeIcon(ty);
+    if (!prev) {
+      if (u._app) pushEvent(vk, ic, nm, ty, "마을에 왔어요", "🎒");
+      else if (cls === "busy") pushEvent(vk, ic, nm, ty, `일하러 나타났어요 · <b>${esc(activityPct(u))}</b>`, "💪");
+      continue;
+    }
+    if (prev.cls === cls) continue;
+    if (cls === "down") pushEvent(vk, ic, nm, ty, "멈췄어요", "💤");
+    else if (prev.cls === "down") pushEvent(vk, ic, nm, ty, "다시 깨어났어요", "👋");
+    else if (cls === "busy") pushEvent(vk, ic, nm, ty, `바빠지기 시작했어요 · <b>${esc(activityPct(u))}</b>`, "💪");
+    else pushEvent(vk, ic, nm, ty, "한숨 돌리는 중", "😌");
+  }
+  prevAct = cur;  // 사라진 프로세스(top 변동)는 조용히 — 소음 방지
+}
+
+function drawBubble(cx, baseY, bub, now) {
+  const elapsed = now - (bub.until - BUBBLE_MS), life = bub.until - now;
+  let a = 1;
+  if (elapsed < 180) a = elapsed / 180; else if (life < 400) a = Math.max(0, life / 400);
+  const em = bub.emoji;
+  const fs = Math.round(19 * Math.min(SCALE, 1.5));
+  ctx.save();
+  ctx.font = `${fs}px -apple-system, "Apple Color Emoji", sans-serif`;
+  const tw = ctx.measureText(em).width;
+  const padX = 8, bw = tw + padX * 2, bh = Math.round(fs * 1.5);
+  const rise = (1 - Math.min(1, elapsed / 220)) * 7;
+  const bx = cx - bw / 2, by = baseY - bh - 4 + rise;
+  ctx.globalAlpha = a;
+  ctx.fillStyle = "rgba(255,255,255,0.97)";
+  roundRect(bx, by, bw, bh, 9); ctx.fill();
+  ctx.strokeStyle = "rgba(0,0,0,0.16)"; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx - 5, by + bh - 1); ctx.lineTo(cx + 5, by + bh - 1); ctx.lineTo(cx, by + bh + 7); ctx.closePath();
+  ctx.fillStyle = "rgba(255,255,255,0.97)"; ctx.fill();
+  ctx.fillStyle = "#1a2436"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(em, cx, by + bh / 2 + 1);
+  ctx.restore();
+}
+
+function openFeed() {
+  feedOpen = true; feedEl().hidden = false;
+  document.getElementById("feed-toggle").setAttribute("aria-pressed", "true");
+  feedUnread = 0; updateBadge();
+  const l = feedListEl(); if (l) l.scrollTop = l.scrollHeight;
+  try { localStorage.setItem(FEED_OPEN_KEY, "1"); } catch (e) {}
+}
+function closeFeed() {
+  feedOpen = false; feedEl().hidden = true;
+  document.getElementById("feed-toggle").setAttribute("aria-pressed", "false");
+  try { localStorage.setItem(FEED_OPEN_KEY, "0"); } catch (e) {}
+}
+function wireFeed() {
+  document.getElementById("feed-toggle").addEventListener("click", () => feedOpen ? closeFeed() : openFeed());
+  document.getElementById("feed-close").addEventListener("click", closeFeed);
+  document.getElementById("feed-clear").addEventListener("click", () => { feed = []; saveFeed(); renderFeedAll(); });
+  renderFeedAll();
+  if (localStorage.getItem(FEED_OPEN_KEY) === "1") openFeed();
+}
+
 /* ---------- 틴트 ---------- */
 const tintCache = new Map();
 function tinted(char, pose, hue, gray) {
@@ -250,6 +382,12 @@ function drawResident(v, now) {
   ctx.drawImage(img, x, y, w, h);
   if (selectedVk === u._vk) { ctx.strokeStyle = "#ffd27a"; ctx.lineWidth = 2; ctx.strokeRect(x - 3, y - 3, w + 6, h + 6); }
   ctx.globalAlpha = 1;
+
+  const bub = bubbles.get(u._vk);
+  if (bub) {
+    if (now >= bub.until) bubbles.delete(u._vk);
+    else drawBubble(cx, y - 2 * SCALE, bub, now);
+  }
 
   drawNameplate(cx, footY + 4, u);
 }
@@ -375,6 +513,7 @@ async function refresh() {
   if (!top) { setPill("stat-conn", "서버 응답 없음", "pill-bad"); schedule(5000); return; }
   if (!SLOTS.length) buildSlots();
   buildResidents(top, apps);
+  detectEvents();
 
   const appN = (apps && apps.apps) ? apps.apps.length : 0;
   if (top.ok || top.stale) {
@@ -408,4 +547,5 @@ window.addEventListener("resize", resize);
 resize();
 loadImages(() => resize());
 requestAnimationFrame(draw);
+wireFeed();
 (async () => { await loadRoster(); resize(); refresh(); })();

@@ -27,6 +27,34 @@ SSH 접속**(호스트의 `village-ctl.sh top`에 묶인 키)을 그대로 재�
 - `char`: codex·gemini (기본 캐릭터), `hue`: 0–360 (색조), `hide`: true 면 숨김
 - `roster.json` 은 각자 환경용이라 저장소에 올라가지 않습니다(`.gitignore`).
 
+### "보여줄 것만" 보기 — 화이트리스트(`only_named`)
+
+호스트 `top` 은 모든 프로세스(python·nginx·containerd·pveproxy_worker…)를 주어서
+마을이 시끄러울 수 있습니다. `roster.json` 최상단에 `"only_named": true` 를 넣으면
+**이름 붙인 주민(roster)과 내 앱(apps.json)만** 보이고 나머지는 전부 숨깁니다:
+
+```json
+{ "only_named": true,
+  "residents": [
+    { "match": "ffmpeg", "name": "트랜스코더", "type": "media" },
+    { "match": "nginx",  "name": "리버스프록시", "type": "web" }
+  ] }
+```
+
+### 무엇을 보여줄지 고르기 — 스캔 도우미
+
+각 컨테이너/호스트에서 아래를 돌리면 지금 도는 `docker`·프로세스 목록과 그대로 붙여 쓸
+`apps.json` 후보가 나옵니다(읽기 전용):
+
+```bash
+python3 scripts/village-scan.py            # 목록 + apps.json 후보 보기
+python3 scripts/village-scan.py -o apps.json   # 후보를 바로 저장 → 열어서 보여줄 것만 남김
+python3 scripts/village-scan.py --all       # 사소한 프로세스까지 전부
+```
+
+IP(컨테이너)마다 한 번씩 돌려 그 컨테이너의 `apps.json` 을 만들고, 호스트 top 노이즈는
+위 `only_named` 로 걷어 내면 됩니다.
+
 ## 앱 수집기(선택) — 내가 돌린 앱을 주민으로
 
 `top` 은 프로세스 **이름만** 주기 때문에 `python` 으로 돌아가는 내 앱들을 서로 구분할 수 없습니다.

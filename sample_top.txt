@@ -1,0 +1,18 @@
+cores 8
+guest host:0:zeeps 96.0
+guest ct:101:web 142.0
+guest ct:102:media 58.0
+guest vm:200:nas 33.5
+guest ct:103:db 7.0
+guest vm:201:win 2.0
+proc ct:101:web nginx 120.0
+proc ct:101:web node server.js 22.0
+proc ct:102:media ffmpeg 50.0
+proc ct:102:media plex 8.0
+proc vm:200:nas smbd 30.0
+proc vm:200:nas zfs 3.5
+proc ct:103:db postgres 6.0
+proc ct:103:db cron 1.0
+proc host:0:zeeps kvm 60.0
+proc host:0:zeeps pvedaemon 2.0
+proc vm:201:win qemu 2.0

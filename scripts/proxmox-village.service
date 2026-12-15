@@ -1,0 +1,29 @@
+[Unit]
+Description=Proxmox Village (읽기 전용 홈랩 마을 웹앱)
+Documentation=https://github.com/yume-script/proxmox-village
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 설치 경로. install-service.sh 가 여기로 복사합니다. 다른 곳이면 두 줄을 바꾸세요.
+WorkingDirectory=/opt/proxmox-village
+ExecStart=/usr/bin/env python3 /opt/proxmox-village/run.py --no-browser
+# 환경 변수(선택). 없어도 동작합니다. 예시는 proxmox-village.env.example 참고.
+EnvironmentFile=-/etc/proxmox-village.env
+Restart=on-failure
+RestartSec=3
+
+# --- 읽기 전용 앱에 맞춘 가벼운 하드닝 (문제가 있으면 주석 처리) ---
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+RestrictSUIDSGID=yes
+# 주의: ssh 로 호스트에 붙는 경우(ssh 키가 홈에 있음) ProtectHome 은 켜지 마세요.
+#       로컬 /proc 수집기(peer)만 쓰는 호스트에서는 아래를 켜도 됩니다.
+#ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target

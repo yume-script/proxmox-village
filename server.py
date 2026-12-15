@@ -25,13 +25,17 @@ Proxmox 호스트에서 지금 돌고 있는 "프로세스"를 마을 주민으�
 import json
 import os
 import re
+import socket
 import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import appsource
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(BASE_DIR, "web")
+APPS_PATH = os.path.join(BASE_DIR, "apps.json")
 
 
 # ---------------------------------------------------------------------------
@@ -73,6 +77,10 @@ BIND_HOST = os.getenv("PROXMOX_VILLAGE_HOST", "127.0.0.1").strip() or "127.0.0.1
 CACHE_TTL = max(1, _int_env("PROXMOX_VILLAGE_TTL", 3))
 SSH_TIMEOUT = max(2, _int_env("PROXMOX_VILLAGE_SSH_TIMEOUT", 5))
 TOP_CMD = os.getenv("PROXMOX_VILLAGE_TOP_CMD", "").strip()
+# 다른 컨테이너에서 도는 앱 수집기(같은 앱)의 주소들. 각자 자기 /proc 만 보므로,
+# 메인 마을이 이웃 컨테이너의 /api/apps 를 받아 합친다. 예:
+#   PROXMOX_VILLAGE_APP_PEERS="http://192.168.0.27:8770,http://plex01:8770"
+APP_PEERS = [u.strip().rstrip("/") for u in os.getenv("PROXMOX_VILLAGE_APP_PEERS", "").split(",") if u.strip()]
 
 
 # ---------------------------------------------------------------------------
@@ -183,6 +191,67 @@ def get_snapshot():
 
 
 # ---------------------------------------------------------------------------
+# 앱 수집기 (/api/apps) — 로컬 /proc 읽기 전용
+# ---------------------------------------------------------------------------
+_apps_lock = threading.Lock()
+_apps_cache = {"ts": 0.0, "payload": None}
+_apps_cfg = {"mtime": None, "apps": []}
+
+
+def _load_apps_cfg():
+    try:
+        mtime = os.path.getmtime(APPS_PATH)
+    except OSError:
+        _apps_cfg["mtime"] = None
+        _apps_cfg["apps"] = []
+        return _apps_cfg["apps"]
+    if mtime != _apps_cfg["mtime"]:
+        _apps_cfg["apps"] = appsource.load_apps(APPS_PATH)
+        _apps_cfg["mtime"] = mtime
+    return _apps_cfg["apps"]
+
+
+def get_apps_snapshot():
+    now = time.time()
+    with _apps_lock:
+        cached = _apps_cache["payload"]
+        if cached and now - _apps_cache["ts"] < CACHE_TTL:
+            return cached
+        host = socket.gethostname()
+        cfg = _load_apps_cfg()
+        peers = []
+        try:
+            apps = appsource.scan(cfg) if cfg else []
+            for a in apps:
+                a["host"] = host
+            payload = {"ok": True, "configured": len(cfg), "host": host,
+                       "ts": now, "ttl": CACHE_TTL, "apps": apps, "peers": peers}
+        except Exception as e:  # /proc 읽기 실패 등은 치명적이지 않게
+            payload = {"ok": False, "reason": f"{type(e).__name__}", "host": host,
+                       "ts": now, "ttl": CACHE_TTL, "apps": [], "peers": peers}
+        # 이웃 컨테이너의 앱 수집기 합치기(읽기 전용 HTTP, 실패는 조용히 무시)
+        for url in APP_PEERS:
+            info = {"url": url, "ok": False}
+            try:
+                import urllib.request
+                with urllib.request.urlopen(url + "/api/apps", timeout=3) as r:
+                    pj = json.loads(r.read().decode("utf-8", "replace"))
+                phost = pj.get("host") or url
+                for a in (pj.get("apps") or []):
+                    a.setdefault("host", phost)
+                    payload["apps"].append(a)
+                info["ok"] = True
+                info["host"] = phost
+                info["count"] = len(pj.get("apps") or [])
+            except Exception as e:
+                info["reason"] = type(e).__name__
+            peers.append(info)
+        _apps_cache["ts"] = now
+        _apps_cache["payload"] = payload
+        return payload
+
+
+# ---------------------------------------------------------------------------
 # HTTP
 # ---------------------------------------------------------------------------
 _CTYPES = {
@@ -238,6 +307,10 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/api/top":
             self._send(200, json.dumps(get_snapshot(), ensure_ascii=False),
+                       "application/json; charset=utf-8")
+            return
+        if path == "/api/apps":
+            self._send(200, json.dumps(get_apps_snapshot(), ensure_ascii=False),
                        "application/json; charset=utf-8")
             return
         if path == "/api/health":

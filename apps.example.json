@@ -1,0 +1,11 @@
+{
+  "_설명": "앱 수집기 설정. 이 파일을 apps.json 으로 복사해 '이 컨테이너'에서 도는 내 앱만 적으세요. match 는 프로세스 명령줄/실행파일에 대한 부분일치(대소문자무시) — 보통 스크립트 경로가 가장 확실합니다. 컨테이너마다 apps.json 을 따로 두고(etc엔 etc 앱, plex01엔 plex01 앱), 메인 마을의 PROXMOX_VILLAGE_APP_PEERS 로 서로 합칩니다. 실제 match 문자열은 각 컨테이너에서 `ps -ww -o pid,cmd | grep -i <앱>` 로 확인하세요.",
+  "apps": [
+    { "name": "YM Player",      "type": "app", "char": "gemini", "desc": "미디어 플레이어 서버", "match": ["ym_player"] },
+    { "name": "YM HUB",         "type": "app", "char": "codex",  "desc": "앱 버전확인·원클릭 업데이트·크론·MCP", "match": ["ymhub"] },
+    { "name": "디스코드봇",       "type": "bot", "char": "codex",  "desc": "Proxmox 관리 봇", "match": ["discord_bot_v2", "/mnt/discord_bot_v2"] },
+    { "name": "텔레그램 업로더",   "type": "app", "char": "gemini", "desc": "tgup", "match": ["tgup"] },
+    { "name": "BookOasis",      "type": "app", "char": "codex",  "desc": "북오아시스 어시스턴트", "match": ["bookoasis"] },
+    { "name": "뉴스 RSS",        "type": "app", "char": "gemini", "desc": "언론사 RSS 수집", "match": ["ym_news_rss", "news_rss"] }
+  ]
+}

@@ -4,3 +4,4 @@ __pycache__/
 config.json
 .DS_Store
 roster.json
+apps.json

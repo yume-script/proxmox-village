@@ -90,6 +90,7 @@ body {
 .dot-busy { background: var(--busy); }
 .dot-hot { background: var(--hot); }
 .dot-sleep { background: #6f86a8; }
+.dot-down { background: #9aa3af; }
 
 /* 주민 상세 카드 */
 .pcard { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }

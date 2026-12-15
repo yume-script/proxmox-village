@@ -27,6 +27,46 @@ SSH 접속**(호스트의 `village-ctl.sh top`에 묶인 키)을 그대로 재�
 - `char`: codex·gemini (기본 캐릭터), `hue`: 0–360 (색조), `hide`: true 면 숨김
 - `roster.json` 은 각자 환경용이라 저장소에 올라가지 않습니다(`.gitignore`).
 
+## 앱 수집기(선택) — 내가 돌린 앱을 주민으로
+
+`top` 은 프로세스 **이름만** 주기 때문에 `python` 으로 돌아가는 내 앱들을 서로 구분할 수 없습니다.
+그래서 마을이 도는 컨테이너 안에서 **로컬 `/proc` 만 읽어** 내 앱을 알아보는 **읽기 전용 수집기**를
+함께 둡니다. `apps.example.json` 을 `apps.json` 으로 복사해 앱 폴더에 두면 됩니다:
+
+```json
+{ "apps": [
+  { "name": "YM Player", "type": "media", "char": "codex",
+    "desc": "미디어 서버", "match": ["/mnt/ym_player", "ym_player"] },
+  { "name": "디스코드봇", "type": "bot", "char": "gemini",
+    "desc": "Proxmox 관리 봇", "match": ["/mnt/discord_bot_v2"] }
+] }
+```
+
+- `match`: cmdline/실행경로/프로세스명에 대한 부분일치 목록(하나라도 맞으면 그 앱). 경로로 잡으면
+  정확합니다(예: `"/mnt/discord_bot_v2"`).
+- 마을은 수집기 결과로 앱 주민을 먼저 세우고, `top` 의 일반 프로세스(`python` 등)가 같은 게스트에서
+  겹치면 자동으로 숨깁니다. **실행 중/바쁨/쉬는 중/멈춤(회색)** 상태를 자세·색으로 표시합니다.
+- 안전: cmdline은 **매칭에만** 쓰고 **밖으로 내보내지 않습니다**(인자에 토큰이 들어갈 수 있음).
+  수집기가 읽는 것은 로컬 `/proc` 뿐이고, 상태를 바꾸지 않습니다.
+- `apps.json` 역시 각자 환경용이라 저장소에 올라가지 않습니다(`.gitignore`).
+
+### 앱이 여러 컨테이너에 흩어져 있을 때 — peer
+
+앱이 여러 컨테이너(예: `etc`, `plex01`)에 나뉘어 있으면, **각 컨테이너에서 수집기를 돌리고**(자기
+`/proc` 만 봄) 마을이 이들을 합칩니다. 마을이 도는 쪽을 "메인"으로 삼고, 나머지는 peer 로 알려 줍니다:
+
+```bash
+# plex01(192.168.0.x)에서: 마을 코드를 그대로 두고 수집기만 노출
+PROXMOX_VILLAGE_HOST=0.0.0.0 PROXMOX_VILLAGE_PORT=8770 python3 run.py --no-browser
+
+# etc(메인)에서: plex01 의 /api/apps 를 함께 합침
+export PROXMOX_VILLAGE_APP_PEERS="http://192.168.0.105:8770"
+PROXMOX_VILLAGE_HOST=0.0.0.0 python3 run.py --no-browser
+```
+
+메인은 peer 의 `/api/apps`(읽기 전용 JSON)만 LAN 으로 당겨 와 합칩니다. peer 가 꺼져 있거나 늦으면
+조용히 건너뜁니다. 각 컨테이너에는 그 컨테이너에서 도는 앱만 담은 `apps.json` 을 두면 됩니다.
+
 ## 아트 출처
 
 마을 배경·캐릭터·소품 이미지는 오픈소스 **agent-village**
@@ -60,6 +100,7 @@ PROXMOX_VILLAGE_TOP_CMD="cat sample_top.txt" python3 run.py
 | `PROXMOX_VILLAGE_HOST` | `127.0.0.1` | 바인드 주소. 기본은 로컬에서만 접속 가능. |
 | `PROXMOX_VILLAGE_TTL` | `3` | `top` 캐시 수명(초). 창을 여러 개 열어도 이 간격보다 자주 ssh하지 않습니다. |
 | `PROXMOX_VILLAGE_SSH_TIMEOUT` | `5` | ssh 연결 제한(초). |
+| `PROXMOX_VILLAGE_APP_PEERS` | — | 다른 컨테이너 수집기 URL 목록(콤마 구분). 각 peer 의 `/api/apps` 를 합칩니다. |
 
 `PROXMOX_VILLAGE_SSH`가 없으면 `STATUS_HOST_SSH`, `PORING_LOADSHED_ZEEPS_SSH` 순으로 찾습니다
 (봇과 같은 변수 이름이라, 봇의 `.env`를 `PROXMOX_VILLAGE_ENV`로 가리키면 그대로 동작합니다).

@@ -111,6 +111,29 @@ python3 run.py
 
 브라우저가 `http://127.0.0.1:8770/` 으로 자동으로 열립니다. 열지 않으려면 `python3 run.py --no-browser`.
 
+### 부팅 시 자동 실행 — systemd 서비스
+
+컨테이너/호스트에서 아래 한 줄이면 설치되고 바로 켜집니다(읽기 전용 앱, 부팅 자동 실행·재시작):
+
+```bash
+sudo bash scripts/install-service.sh
+```
+
+설치되는 것:
+- 코드를 `/opt/proxmox-village` 로 복사(기존 `apps.json`/`roster.json` 은 보존)
+- 유닛 `proxmox-village.service` 설치 후 `enable --now`
+- 설정 파일 `/etc/proxmox-village.env`(없으면 예시에서 생성 — 열어서 `PROXMOX_VILLAGE_SSH`·포트 등을 맞추세요)
+
+```bash
+systemctl status proxmox-village --no-pager     # 상태
+journalctl -u proxmox-village -f                # 로그
+sudo nano /etc/proxmox-village.env && sudo systemctl restart proxmox-village   # 설정 변경
+sudo systemctl disable --now proxmox-village    # 중지/해제
+```
+
+각 컨테이너(메인 `etc`, peer `plex01`)에서 각각 설치하면 됩니다. 환경 변수 예시는
+`scripts/proxmox-village.env.example` 참고.
+
 호스트 없이 화면만 먼저 보고 싶으면 샘플 데이터로 띄울 수 있습니다:
 
 ```bash

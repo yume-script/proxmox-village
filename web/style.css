@@ -89,6 +89,19 @@ body {
 .dot-idle { background: var(--idle); }
 .dot-busy { background: var(--busy); }
 .dot-hot { background: var(--hot); }
+.dot-sleep { background: #6f86a8; }
+
+/* 주민 상세 카드 */
+.pcard { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.pcard .portrait {
+  width: 72px; height: 72px; border-radius: 12px; object-fit: cover; object-position: top center;
+  background: #0e1726; border: 1px solid var(--line); flex: none;
+}
+.pcard h2 { margin: 0; font-size: 17px; word-break: break-all; }
+.panel .desc {
+  background: #10192a; border: 1px solid var(--line); border-radius: 10px;
+  padding: 9px 11px; font-size: 13px; color: #cfe0f5; margin: 0 0 12px;
+}
 
 @media (max-width: 560px) {
   .stats { width: 100%; margin-left: 0; }

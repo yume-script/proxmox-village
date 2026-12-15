@@ -185,12 +185,33 @@ def get_snapshot():
 # ---------------------------------------------------------------------------
 # HTTP
 # ---------------------------------------------------------------------------
-_STATIC = {
-    "/": ("index.html", "text/html; charset=utf-8"),
-    "/index.html": ("index.html", "text/html; charset=utf-8"),
-    "/village.js": ("village.js", "application/javascript; charset=utf-8"),
-    "/style.css": ("style.css", "text/css; charset=utf-8"),
+_CTYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".svg": "image/svg+xml",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
 }
+
+
+def _ctype_for(path: str) -> str:
+    _, ext = os.path.splitext(path)
+    return _CTYPES.get(ext.lower(), "application/octet-stream")
+
+
+def _safe_web_path(url_path: str):
+    """url 경로 -> web/ 아래 실제 파일 절대경로. 디렉터리 탈출은 None."""
+    rel = url_path.lstrip("/") or "index.html"
+    full = os.path.normpath(os.path.join(WEB_DIR, rel))
+    web_root = os.path.normpath(WEB_DIR)
+    if full != web_root and not full.startswith(web_root + os.sep):
+        return None
+    return full
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -222,16 +243,25 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             self._send(200, json.dumps({"ok": True}), "application/json")
             return
-        static = _STATIC.get(path)
-        if static:
-            fname, ctype = static
+        # 사용자 편집용 로스터(선택). 앱 폴더에 두면 주민 이름/종류/캐릭터를 덮어쓴다.
+        if path == "/roster.json":
             try:
-                with open(os.path.join(WEB_DIR, fname), "rb") as f:
-                    self._send(200, f.read(), ctype)
+                with open(os.path.join(BASE_DIR, "roster.json"), "rb") as f:
+                    self._send(200, f.read(), "application/json; charset=utf-8")
             except OSError:
-                self._send(404, "not found", "text/plain; charset=utf-8")
+                self._send(404, "{}", "application/json; charset=utf-8")
             return
-        self._send(404, "not found", "text/plain; charset=utf-8")
+        full = _safe_web_path(path)
+        if not full:
+            self._send(404, "not found", "text/plain; charset=utf-8")
+            return
+        if os.path.isdir(full):
+            full = os.path.join(full, "index.html")
+        try:
+            with open(full, "rb") as f:
+                self._send(200, f.read(), _ctype_for(full))
+        except OSError:
+            self._send(404, "not found", "text/plain; charset=utf-8")
 
 
 def main():

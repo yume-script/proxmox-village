@@ -1,0 +1,10 @@
+{
+  "_설명": "선택 사항. 이 파일을 roster.json 으로 복사해 두면 주민 이름/종류/캐릭터/설명을 덮어쓸 수 있습니다. match 는 프로세스 이름 또는 게스트 문자열에 대한 부분일치(대소문자 무시)입니다. type: docker|app|bot|cron|rclone|media|proxmox|db|web|process, char: codex|gemini, hide:true 면 숨깁니다.",
+  "residents": [
+    { "match": "rclone",  "name": "백업요정 rclone", "type": "rclone", "char": "gemini", "desc": "원격 저장소로 파일을 실어 나르는 주민" },
+    { "match": "ffmpeg",  "name": "트랜스코더",      "type": "media",  "char": "codex",  "desc": "영상을 변환하는 주민(Plex 등)" },
+    { "match": "discord", "name": "디스코드봇",      "type": "bot",    "char": "codex",  "desc": "Proxmox 명령/상태를 다루는 봇" },
+    { "match": "cron",    "name": "시계지기 cron",   "type": "cron",   "char": "gemini", "desc": "정해진 시각에 일을 깨우는 주민" },
+    { "match": "pvedaemon", "hide": true }
+  ]
+}

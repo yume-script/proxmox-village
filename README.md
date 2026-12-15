@@ -6,9 +6,32 @@ Proxmox 호스트에서 **지금 돌고 있는 프로세스를 "마을 주민"�
 - **읽기 전용** — 상태를 바꾸는 명령은 전혀 없습니다. 호스트에 `ssh`로 붙어 `top` 한 가지만 부릅니다.
 - **의존성 0** — Python 3.9+ 표준 라이브러리만 사용합니다.
 - 바쁜 프로세스일수록 주민이 빠르게 움직이고 붉게 달아오릅니다. 클릭하면 상세(소속 게스트·CPU)를 봅니다.
+- 픽셀아트 마을 화면 — 주민은 귀여운 캐릭터로, 상태에 따라 자세(한가함/작업/쉬는 중)와 색이 바뀝니다.
 
 이 앱은 Discord 봇과 **완전히 독립**입니다. 봇은 그대로 두고, 봇이 쓰던 것과 **같은 읽기 전용
 SSH 접속**(호스트의 `village-ctl.sh top`에 묶인 키)을 그대로 재사용하면 됩니다.
+
+## 로스터(선택) — 주민 이름·종류 꾸미기
+
+`roster.example.json` 을 `roster.json` 으로 복사해 앱 폴더에 두면, 프로세스를 보기 좋은
+주민으로 바꿀 수 있습니다. 각 항목의 `match` 는 프로세스 이름/게스트에 대한 부분일치(대소문자 무시):
+
+```json
+{ "residents": [
+  { "match": "rclone", "name": "백업요정 rclone", "type": "rclone", "char": "gemini", "desc": "원격 저장소로 파일을 실어 나르는 주민" },
+  { "match": "pvedaemon", "hide": true }
+] }
+```
+
+- `type`: docker·app·bot·cron·rclone·media·proxmox·db·web·process (명패 아이콘)
+- `char`: codex·gemini (기본 캐릭터), `hue`: 0–360 (색조), `hide`: true 면 숨김
+- `roster.json` 은 각자 환경용이라 저장소에 올라가지 않습니다(`.gitignore`).
+
+## 아트 출처
+
+마을 배경·캐릭터·소품 이미지는 오픈소스 **agent-village**
+(https://github.com/kangCCCC/agent-village, MIT, 저작자 강C)의 기본 아트를 재사용했습니다.
+자세한 고지는 `web/art/ATTRIBUTION.md` 참고.
 
 ## 실행
 

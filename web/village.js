@@ -167,25 +167,42 @@ function buildResidents(top, appsData) {
     });
   }
 
-  // 2) top 프로세스 주민 (앱이 덮는 로컬 컨테이너의 generic 프로세스는 숨겨 중복 제거)
-  const counts = {};
+  // 2) top 프로세스 주민. 같은 표시 이름(= 로스터 이름 또는 프로세스 이름)끼리는
+  //    한 명으로 묶어 ×N 으로 보여 준다(예: rclone 3개 → "백업요정 rclone ×3").
+  const groups = new Map();   // key(표시이름) -> 집계
   for (const p of ((top && top.processes) || [])) {
     const ov = applyRoster(p);
     if (ov && ov.hide) continue;
     if (ROSTER_ONLY_NAMED && !ov) continue;   // 화이트리스트: 이름 붙인 주민만(내 앱은 아래 별도)
     const gname = (p.guest_name || "").toLowerCase();
     if (GENERIC.has((p.name || "").toLowerCase()) && appHosts.has(gname)) continue;
-    const idx = counts[p.name] = (counts[p.name] || 0) + 1;
+    const dispName = (ov && ov.name) || p.name;
+    let g = groups.get(dispName);
+    if (!g) {
+      g = {
+        name: dispName, count: 0, cpu: 0, mach: 0, rep: p,
+        type: (ov && ov.type) || inferType(p.name),
+        desc: (ov && ov.desc) || "",
+        char: mkChar(ov && ov.char, p.guest + p.name),
+        hue: (ov && ov.hue != null) ? ov.hue : (hashHue(p.guest) + (hashInt(p.name) % 40) - 20 + 360) % 360,
+      };
+      groups.set(dispName, g);
+    }
+    g.count += 1;
+    g.cpu += p.cpu_percent || 0;
+    g.mach += p.machine_percent || 0;
+    if ((p.cpu_percent || 0) > (g.rep.cpu_percent || 0)) g.rep = p;   // 대표(가장 바쁜 것)
+  }
+  for (const g of groups.values()) {
+    const p = g.rep;
     units.push({
-      _vk: `${p.guest}||${p.name}||${idx}`,
-      _name: (ov && ov.name) || p.name, _type: (ov && ov.type) || inferType(p.name),
-      _desc: (ov && ov.desc) || "",
-      _char: mkChar(ov && ov.char, p.guest + p.name),
-      _hue: (ov && ov.hue != null) ? ov.hue : (hashHue(p.guest) + (hashInt(p.name) % 40) - 20 + 360) % 360,
-      _app: false,
-      cpu_percent: p.cpu_percent, machine_percent: p.machine_percent,
+      _vk: `proc||${g.name}`,                          // 표시 이름 기준 고정 키(자리 유지)
+      _name: g.name + (g.count > 1 ? ` ×${g.count}` : ""),
+      _type: g.type, _desc: g.desc, _char: g.char, _hue: g.hue,
+      _app: false, instances: g.count,
+      cpu_percent: g.cpu, machine_percent: g.mach,
       guest: p.guest, guest_kind: p.guest_kind, guest_id: p.guest_id, guest_name: p.guest_name, name: p.name,
-      _state: busyBucket(p.cpu_percent), _prio: 1,
+      _state: busyBucket(g.cpu), _prio: 1,
     });
   }
 
@@ -570,9 +587,9 @@ function fillPanel(u) {
     const word = KIND_WORD[u.guest_kind] || (u.guest_kind || "");
     const where = u.guest_kind === "host" ? "호스트 자체" : `${esc(u.guest_name || "?")} (${word} ${esc(u.guest_id || "?")})`;
     rows = `
-      <div class="kv"><span class="k">실제 프로세스</span><span class="v">${esc(u.name)}</span></div>
+      <div class="kv"><span class="k">실제 프로세스</span><span class="v">${esc(u.name)}${(u.instances > 1) ? ` · ${u.instances}개` : ""}</span></div>
       <div class="kv"><span class="k">위치</span><span class="v">${where}</span></div>
-      <div class="kv"><span class="k">CPU (코어 1개=100)</span><span class="v">${fmtPct(u.cpu_percent)}</span></div>
+      <div class="kv"><span class="k">CPU (코어 1개=100)</span><span class="v">${fmtPct(u.cpu_percent)}${(u.instances > 1) ? " · 합계" : ""}</span></div>
       <div class="kv"><span class="k">머신 전체 대비</span><span class="v">${fmtPct(u.machine_percent)}</span></div>
       <div class="meter"><span style="width:${Math.min(100, u.cpu_percent)}%;background:${bucketColor(st)}"></span></div>
       <p class="sub" style="margin-top:14px">프로세스 이름만 표시됩니다(명령줄 인자는 미수집·읽기 전용).</p>`;

@@ -1,12 +1,30 @@
 {
   "_설명": "선택 사항. 이 파일을 roster.json 으로 복사해 두면 주민 이름/종류/캐릭터/설명을 덮어쓸 수 있습니다. match 는 프로세스 이름 또는 게스트 문자열에 대한 부분일치(대소문자 무시)입니다. type: docker|app|bot|cron|rclone|media|proxmox|db|web|process, char: codex|gemini, hide:true 면 숨깁니다.",
   "_only_named_설명": "only_named: true 로 두면 아래에서 이름 붙인 주민과 내 앱(apps.json)만 보이고, 나머지 top 프로세스(python·nginx·containerd 등)는 전부 숨깁니다. '보여줄 것만' 고르고 싶을 때 켜세요.",
+  "_status_설명": "status 를 넣으면 그 주민 세부창에 '현재 상태'가 실시간으로 뜹니다. 실제 MCP 서버가 있으면 status.mcp(JSON-RPC, Streamable HTTP)로 tool 을 호출하고, 없으면 status.http(GET)로 JSON/텍스트를 받습니다. 엔드포인트·헤더는 서버만 들고 있고 브라우저에는 내려가지 않습니다. refresh 는 갱신 주기(초).",
+  "_chat_설명": "chat 을 넣으면 세부창에 대화창이 생겨 litellm(OpenAI 호환 프록시)으로 그 캐릭터와 대화할 수 있습니다. URL·키·기본 모델은 env(PROXMOX_VILLAGE_LITELLM_*)로 받습니다. system: 말투/역할, model: 이 캐릭터만 다른 모델, context_status:true 면 현재 상태를 대화 맥락에 함께 넘깁니다. status 도 chat 도 없는 주민은 상태창·대화창이 뜨지 않습니다.",
   "only_named": false,
   "residents": [
-    { "match": "rclone",  "name": "백업요정 rclone", "type": "rclone", "char": "gemini", "desc": "원격 저장소로 파일을 실어 나르는 주민" },
-    { "match": "ffmpeg",  "name": "트랜스코더",      "type": "media",  "char": "codex",  "desc": "영상을 변환하는 주민(Plex 등)" },
-    { "match": "discord", "name": "디스코드봇",      "type": "bot",    "char": "codex",  "desc": "Proxmox 명령/상태를 다루는 봇" },
-    { "match": "cron",    "name": "시계지기 cron",   "type": "cron",   "char": "gemini", "desc": "정해진 시각에 일을 깨우는 주민" },
+    {
+      "match": "tgup", "name": "텔레그램 요정", "type": "bot", "char": "codex",
+      "desc": "텔레그램으로 파일을 올려 주는 주민",
+      "status": {
+        "mcp": { "url": "http://127.0.0.1:9100/mcp", "tool": "get_status", "args": {} },
+        "label": "업로드 현황", "refresh": 5
+      },
+      "chat": {
+        "system": "너는 텔레그램 업로드를 돕는 요정이야. 한국어로 친근하고 간결하게 답해.",
+        "context_status": true
+      }
+    },
+    {
+      "match": "rclone", "name": "백업요정 rclone", "type": "rclone", "char": "gemini",
+      "desc": "원격 저장소로 파일을 실어 나르는 주민",
+      "status": { "http": { "url": "http://127.0.0.1:9200/status" }, "label": "백업 상태", "refresh": 8 }
+    },
+    { "match": "ffmpeg",  "name": "트랜스코더",    "type": "media",  "char": "codex",  "desc": "영상을 변환하는 주민(Plex 등)" },
+    { "match": "discord", "name": "디스코드봇",    "type": "bot",    "char": "codex",  "desc": "Proxmox 명령/상태를 다루는 봇" },
+    { "match": "cron",    "name": "시계지기 cron", "type": "cron",   "char": "gemini", "desc": "정해진 시각에 일을 깨우는 주민" },
     { "match": "pvedaemon", "hide": true }
   ]
 }

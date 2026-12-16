@@ -275,9 +275,10 @@ function buildResidents(top, appsData) {
   for (const [vk, v] of residents) {
     const ex = outside.get(vk);
     if (ex) { v.wx = ex.wx; v.wy = ex.wy; continue; }   // 외곽에 나가 있으면 그 자리 유지
-    // 사용자가 끌어 둔 위치는 마을 영역 안으로 가둔다(배경 확장 전 옛 좌표가 밖으로 나가지 않게).
+    // 사용자가 끌어 둔 위치는 '보이는 영역' 안으로 가둔다(배경 확장 전 옛 좌표나
+    // 초광각 화면에서 잘린 띠 밖으로 나가 안 보이는 데 생기지 않게).
     const cp = customPos.get(vk);
-    if (cp) { const c = clampVillage(cp.wx, cp.wy); v.wx = c.wx; v.wy = c.wy; continue; }
+    if (cp) { const c = clampVisible(cp.wx, cp.wy); v.wx = c.wx; v.wy = c.wy; continue; }
     const i = v.slot || 0;
     const slot = SLOTS.length ? SLOTS[i % SLOTS.length] : { x: BGW / 2, y: BGH / 2 };
     const ring = Math.floor(i / Math.max(1, SLOTS.length));
@@ -388,12 +389,21 @@ function loadOutside() {
 function saveOutside() {
   try { localStorage.setItem(OUTSIDE_KEY, JSON.stringify(Object.fromEntries(outside))); } catch (e) {}
 }
-// 좌표를 마을 영역(화면에 보이는 가운데) 안으로 가둔다 — 외곽/옛 좌표가 밖으로 튀는 걸 방지.
-function clampVillage(x, y) {
-  const m = 70, vw = Math.min(VILLAGE_W, BGW), vh = Math.min(VILLAGE_H, BGH);
+// 좌표를 '실제로 화면에 보이는 영역' 안으로 가둔다 — 옛 좌표나 드래그 위치가
+// 화면 밖(특히 초광각·세로로 짧은 화면에서 잘려 나간 위/아래 띠)으로 나가지 않게.
+// 마을 사각형이 아니라 '보이는 영역'을 기준으로 해야, 안 보이는 곳에 주민이 생기지 않는다.
+function clampVisible(x, y) {
+  const vr = visibleWorldRect();
+  const mx = 70;                              // 좌우 여백(스프라이트 반폭)
+  const mTop = H_SPRITE + 14, mBot = 44;      // 머리·이름표가 잘리지 않게
+  const feedPad = feedWidthPx() / SCALE;      // 일지 패널이 덮는 오른쪽은 피함
+  const left = vr.left + mx;
+  const right = Math.max(left, vr.right - mx - feedPad);
+  const top = vr.top + mTop;
+  const bottom = Math.max(top, vr.bottom - mBot);
   return {
-    wx: Math.max(VX + m, Math.min(VX + vw - m, x)),
-    wy: Math.max(VY + m, Math.min(VY + vh - m, y)),
+    wx: Math.max(left, Math.min(right, x)),
+    wy: Math.max(top, Math.min(bottom, y)),
   };
 }
 // 주민별로 고르게 흩어진 외곽 목적지(마을 중심에서 방사형으로 바깥으로).
@@ -416,7 +426,7 @@ function startMove(v, to, speed) {
 // 주민이 평소 서 있을 '집' 좌표(사용자 지정 위치가 있으면 그것을 마을 안으로 가둔 값, 없으면 슬롯).
 function homePos(v) {
   const cp = customPos.get(v.unit._vk);
-  if (cp) return clampVillage(cp.wx, cp.wy);
+  if (cp) return clampVisible(cp.wx, cp.wy);
   const i = v.slot || 0;
   const slot = SLOTS.length ? SLOTS[i % SLOTS.length] : { x: BGW / 2, y: BGH / 2 };
   const ring = Math.floor(i / Math.max(1, SLOTS.length));

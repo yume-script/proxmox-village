@@ -156,7 +156,7 @@ PROXMOX_VILLAGE_TOP_CMD="cat sample_top.txt" python3 run.py
 | `PROXMOX_VILLAGE_HOST` | `127.0.0.1` | 바인드 주소. 기본은 로컬에서만 접속 가능. |
 | `PROXMOX_VILLAGE_TTL` | `3` | `top` 캐시 수명(초). 창을 여러 개 열어도 이 간격보다 자주 ssh하지 않습니다. |
 | `PROXMOX_VILLAGE_SSH_TIMEOUT` | `5` | ssh 연결 제한(초). |
-| `PROXMOX_VILLAGE_APP_PEERS` | — | 다른 컨테이너 수집기 URL 목록(콤마 구분). 각 peer 의 `/api/apps` 를 합칩니다. |
+| `PROXMOX_VILLAGE_APP_PEERS` | — | 다른 컨테이너 수집기 **베이스 URL** 목록(콤마 구분, 예: `http://192.168.0.31:8770`). `/api/apps` 는 서버가 붙입니다(실수로 붙여 써도 됨). 각 peer 의 앱을 합칩니다. |
 
 `PROXMOX_VILLAGE_SSH`가 없으면 `STATUS_HOST_SSH`, `PORING_LOADSHED_ZEEPS_SSH` 순으로 찾습니다
 (봇과 같은 변수 이름이라, 봇의 `.env`를 `PROXMOX_VILLAGE_ENV`로 가리키면 그대로 동작합니다).

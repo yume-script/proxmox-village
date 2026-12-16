@@ -366,7 +366,8 @@ def add_event(d):
         ev = {"id": f"{host}:{_event_seq}", "ts": now,
               "from": _clip(d.get("from")), "to": _clip(d.get("to")),
               "kind": _clip(d.get("kind"), 24), "icon": _clip(d.get("icon"), 8),
-              "say": _clip(d.get("say"), 60), "reply": _clip(d.get("reply"), 60)}
+              # say/reply 는 일지·대화창에 전문을 쌓기 위해 넉넉히 둔다(말풍선은 클라이언트가 줄임).
+              "say": _clip(d.get("say"), 300), "reply": _clip(d.get("reply"), 300)}
         _events.append(ev)
         # 오래된 것·초과분 정리
         cutoff = now - EVENT_TTL

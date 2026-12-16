@@ -590,10 +590,18 @@ async function pollEvents() {
     const fromVk = vkByName(e.from), toVk = vkByName(e.to);
     const icon = e.icon || "📨";
     if (toVk) fireTransfer(fromVk, toVk, icon, e.say || "", e.reply || "");
-    // 캐릭터 대화(비서 중계 등)가 오면 그 주민의 대화창을 자동으로 띄운다.
-    if (e.kind === "ask" && toVk) {
-      const tv = residents.get(toVk);
-      if (tv) showAskConversation(tv, e.say || "", e.reply || "");
+    // 캐릭터 대화(비서 중계 등): ① 대상 주민 대화창을 띄워 누적, ② 마을 일지에도
+    // 질문·답변 텍스트를 남겨 말풍선이 사라져도 기록이 쌓이게 한다.
+    if (e.kind === "ask") {
+      if (toVk) { const tv = residents.get(toVk); if (tv) showAskConversation(tv, e.say || "", e.reply || ""); }
+      const q = (e.say || "").trim(), a = (e.reply || "").trim();
+      const nm = e.to || e.from || "";
+      if (nm || q) {
+        const body = `<span class="fq">${esc(q || "(질문)")}</span>`
+                   + (a ? `<span class="fa">${esc(a)}</span>` : "");
+        pushEvent(toVk || fromVk, "💬", nm, "chat", body);
+      }
+      continue;
     }
     const nm = e.to || e.from || "";
     const msg = e.from && e.to ? `${esc(e.from)} → ${esc(e.to)} ${esc(e.kind || "")}`.trim()
@@ -707,7 +715,9 @@ function drawBubble(cx, baseY, bub, now) {
   const elapsed = now - born, life = born + dur - now;
   let a = 1;
   if (elapsed < 180) a = elapsed / 180; else if (life < 400) a = Math.max(0, life / 400);
-  const em = bub.emoji || "", text = bub.text || "";
+  const em = bub.emoji || "";
+  let text = bub.text || "";
+  if (text.length > 42) text = text.slice(0, 42) + "…";   // 말풍선은 한 줄이라 길면 줄임(전문은 일지·대화창에)
   const label = (em && text) ? `${em} ${text}` : (text || em);
   const fs = Math.round((text ? 15 : 19) * Math.min(SCALE, 1.5));
   ctx.save();

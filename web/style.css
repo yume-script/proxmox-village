@@ -211,6 +211,10 @@ body {
 .fe .fm { font-size: 12.5px; color: #cfe0f5; grid-column: 2; }
 .fe .ft { font-size: 11px; color: var(--dim); grid-column: 2; }
 .fe .fm b { color: #ffd27a; font-weight: 700; }
+/* 캐릭터 대화(ask) 일지 항목: 질문/답변을 채팅처럼 쌓아 보여 준다 */
+.fe .fm .fq { display: block; color: #cfe0f5; }
+.fe .fm .fa { display: block; color: #bfe8c8; margin-top: 2px; }
+.fe .fm .fa::before { content: "↳ "; color: var(--dim); }
 
 /* 주민 상세 카드 */
 .pcard { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }

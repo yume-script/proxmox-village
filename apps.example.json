@@ -2,11 +2,12 @@
   "_설명": "앱 수집기 설정. 이 파일을 apps.json 으로 복사해 '이 컨테이너'에서 도는 것만 적으세요. match 는 (1) docker 컨테이너 이름/이미지 또는 (2) 프로세스 명령줄/실행파일에 대한 부분일치(대소문자무시)입니다. docker 컨테이너면 이름만 적으면 되고(예: \"litellm\"), python 앱이면 스크립트 경로가 가장 확실합니다(예: \"/mnt/ym_player\"). 컨테이너마다 apps.json 을 따로 두고(etc엔 etc 것, plex01엔 plex01 것), 메인 마을의 PROXMOX_VILLAGE_APP_PEERS 로 합칩니다. 후보 뽑기: `python3 scripts/village-scan.py`.",
   "_show_down": "show_down(기본 true): 못 찾았을 때 '멈춤(회색)' 으로라도 보일지. 여러 호스트에 같은 목록을 두고 '여기서 도는 것만' 보이게 하려면 false. (docker 는 컨테이너가 이 호스트에 있으면 멈춰도 보이고, 아예 없으면 자동으로 안 보입니다.)",
   "_연출": "links: 이 캐릭터가 바빠지면(CPU↑) 대상에게 아이콘을 전달하는 애니메이션 [{\"to\":\"대상이름\",\"icon\":\"📚\"}]. overlay: 바쁠 때 머리 위에 뜨는 화면/아이콘(\"📺\" 또는 {\"icon\":\"📺\",\"label\":\"재생중\"}). 대상이름은 다른 주민의 표시 이름. 정확한 사건은 서버의 POST /api/event {\"from\":\"A\",\"to\":\"B\",\"kind\":\"책 1권\",\"icon\":\"📚\"} 로도 보낼 수 있음(읽기 전용 연출).",
+  "_char": "char: 캐릭터 도트 지정(선택, 생략하면 이름 해시로 자동 배정). 던전·판타지 여성 모험가 20종: ad_sword, ad_goddess, ad_smith, ad_mage, ad_elf, ad_support, ad_warrior, ad_rogue, ad_paladin, ad_bard, ad_alche, ad_beast, ad_spear, ad_darkmg, ad_dancer, ad_priest, ad_berserk, ad_spirit, ad_captain, ad_rookie.",
   "apps": [
-    { "name": "litellm 프록시",  "type": "web",   "char": "gemini", "desc": "LLM 프록시(docker)", "match": ["litellm"] },
-    { "name": "vaultwarden",    "type": "db",    "char": "codex",  "desc": "비밀번호 금고(docker)", "match": ["vaultwarden"] },
-    { "name": "디스코드봇",       "type": "bot",   "char": "codex",  "desc": "Proxmox 관리 봇", "match": ["discord_bot_v2", "/mnt/discord_bot_v2"] },
-    { "name": "YM Player",      "type": "media", "char": "gemini", "desc": "미디어 서버", "match": ["/mnt/ym_player", "ym_player"], "show_down": false, "overlay": { "icon": "📺", "label": "재생중" } },
-    { "name": "책 비서",         "type": "bot",   "char": "gemini", "desc": "들어온 책을 담당 웹에 전달", "match": ["/mnt/bookoasis_assistant"], "links": [{ "to": "BookOasis", "icon": "📚", "say": "새 책 왔어요!", "reply": "고마워요, 정리할게요!" }] }
+    { "name": "litellm 프록시",  "type": "web",   "char": "ad_spirit", "desc": "LLM 프록시(docker)", "match": ["litellm"] },
+    { "name": "vaultwarden",    "type": "db",    "char": "ad_rogue",  "desc": "비밀번호 금고(docker)", "match": ["vaultwarden"] },
+    { "name": "디스코드봇",       "type": "bot",   "char": "ad_bard",   "desc": "Proxmox 관리 봇", "match": ["discord_bot_v2", "/mnt/discord_bot_v2"] },
+    { "name": "YM Player",      "type": "media", "char": "ad_dancer", "desc": "미디어 서버", "match": ["/mnt/ym_player", "ym_player"], "show_down": false, "overlay": { "icon": "📺", "label": "재생중" } },
+    { "name": "책 비서",         "type": "bot",   "char": "ad_support", "desc": "들어온 책을 담당 웹에 전달", "match": ["/mnt/bookoasis_assistant"], "links": [{ "to": "BookOasis", "icon": "📚", "say": "새 책 왔어요!", "reply": "고마워요, 정리할게요!" }] }
   ]
 }

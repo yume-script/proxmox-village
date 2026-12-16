@@ -97,11 +97,15 @@ def load_apps(path):
         if isinstance(matches, str):
             matches = [matches]
         matches = [str(m).lower() for m in matches if str(m).strip()]
-        if not matches:
+        virtual = bool(e.get("virtual"))
+        # virtual(가상) 주민은 컨테이너/프로세스 없이 '항상 있는' 캐릭터(예: 전용 비서).
+        # 그 외 항목은 match 가 있어야 한다(없으면 무엇에 붙일지 알 수 없어 건너뜀).
+        if not matches and not virtual:
             continue
         apps.append({"name": str(e["name"]), "type": e.get("type", "app"),
                      "char": e.get("char"), "desc": e.get("desc", ""),
                      "hue": e.get("hue"), "match": matches,
+                     "virtual": virtual, "role": e.get("role"),
                      "show_down": e.get("show_down", True),
                      # 생활 연출(표시 전용, 읽기 전용): 다른 캐릭터로 전달·머리 위 오버레이.
                      "links": e.get("links"), "overlay": e.get("overlay"),
@@ -254,6 +258,15 @@ def scan(apps, interval=0.3):
     # apps 순서대로 합치되, show_down=False 이고 안 도는 것은 뺀다.
     out = []
     for i, a in enumerate(apps):
+        if a.get("virtual"):
+            # 가상 주민: 컨테이너/프로세스와 무관하게 항상 '있는' 캐릭터로 내보낸다.
+            out.append({
+                "name": a["name"], "type": a["type"], "char": a["char"],
+                "desc": a["desc"], "hue": a["hue"], "source": "virtual",
+                "running": True, "instances": 1, "cpu_percent": 0.0,
+                **_present(a),
+            })
+            continue
         r = docker_res.get(i) or proc_res.get(i)
         if not r:
             continue

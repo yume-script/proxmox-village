@@ -285,6 +285,9 @@ def get_apps_snapshot():
                 if c:
                     cid = "a#" + str(a.get("name"))
                     annotate_status_chat(a, c, cid)
+                    # 역할(예: 비서=메신저). 브라우저가 '누가 심부름꾼인지' 알게 한다.
+                    if c.get("role"):
+                        a["role"] = str(c["role"])[:24]
                     # status.live 가 있으면 "지금 재생 중" 같은 상태를 서버가 백그라운드로
                     # 가볍게 확인해 live(true/false)만 실어 준다(머리 위 오버레이용). 세부
                     # 내용(사용자 등)은 내보내지 않는다.
@@ -486,6 +489,82 @@ def _app_entry(name):
         if a.get("name") == name:
             return a
     return None
+
+
+def _secretary_name():
+    """role=="secretary" 인 주민(메신저)의 표시 이름. 없으면 None."""
+    for a in _load_apps_cfg():
+        if str(a.get("role") or "").lower() == "secretary" and a.get("name"):
+            return str(a["name"])
+    for e in _load_roster_cfg()["entries"]:
+        if str(e.get("role") or "").lower() == "secretary" and e.get("name"):
+            return str(e["name"])
+    return None
+
+
+def _find_cid_by_name(name):
+    """표시 이름(또는 그 일부)으로 주민을 찾아 (cid, 표시이름) 을 돌려준다.
+    먼저 정확히(대소문자 무시), 없으면 느슨하게(부분일치) 찾는다. 못 찾으면 (None, None)."""
+    want = str(name or "").strip().lower()
+    if not want:
+        return (None, None)
+    apps = _load_apps_cfg()
+    roster = _load_roster_cfg()["entries"]
+    # 1) 정확 일치
+    for a in apps:
+        if a.get("name") and str(a["name"]).lower() == want and (a.get("chat") or a.get("status")):
+            return ("a#" + str(a["name"]), str(a["name"]))
+    for i, e in enumerate(roster):
+        if e.get("name") and str(e["name"]).lower() == want:
+            return ("r#" + str(i), str(e["name"]))
+    # 2) 부분 일치(한쪽이 다른 쪽을 포함)
+    for a in apps:
+        n = str(a.get("name") or "").lower()
+        if n and (want in n or n in want) and (a.get("chat") or a.get("status")):
+            return ("a#" + str(a["name"]), str(a["name"]))
+    for i, e in enumerate(roster):
+        n = str(e.get("name") or "").lower()
+        if n and (want in n or n in want):
+            return ("r#" + str(i), str(e["name"]))
+    return (None, None)
+
+
+def _cid_display_name(cid):
+    """cid 가 가리키는 주민의 표시 이름(모르면 None)."""
+    kind, data = _resolve_cid(cid)
+    if kind == "local" and isinstance(data, dict):
+        return data.get("name")
+    return None
+
+
+def ask_relay(to, text):
+    """'비서' 가 대상 주민에게 가서 질문하고 답을 받아 오는 중계.
+    - to: 주민 cid(a#/r#/p#) 또는 표시 이름.
+    - 반환: {ok, reply, to(표시이름), cid}. 답을 받은 뒤 /api/event 로 '비서→대상'
+      전달 연출을 남겨, 마을(브라우저)에서도 비서가 다녀오는 모습이 보이게 한다.
+    """
+    text = str(text or "").strip()
+    if not text:
+        return {"ok": False, "error": "질문이 비어 있습니다"}
+    to = str(to or "").strip()
+    if to[:2] in ("a#", "r#", "p#"):
+        cid = to
+        disp = _cid_display_name(cid) or to
+    else:
+        cid, disp = _find_cid_by_name(to)
+    if not cid:
+        return {"ok": False, "error": f"대상 주민을 찾을 수 없습니다: {to[:40]}"}
+    out = chat_complete(cid, [{"role": "user", "content": text[:4000]}])
+    reply = out.get("reply") if isinstance(out, dict) else None
+    # 답을 받은 뒤 전달 연출을 기록(비서가 대상에게 다녀온 모습). 비서가 없으면 생략.
+    sec = _secretary_name()
+    if sec and disp and sec != disp:
+        add_event({"from": sec, "to": disp, "kind": "ask", "icon": "❓",
+                   "say": text, "reply": reply or ""})
+    if isinstance(out, dict):
+        out.setdefault("to", disp)
+        out.setdefault("cid", cid)
+    return out
 
 
 # ---- MCP 클라이언트 (Streamable HTTP, JSON-RPC) ---------------------------
@@ -1041,6 +1120,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, json.dumps({"ok": False, "error": err}), "application/json; charset=utf-8")
                 return
             out = chat_complete(d.get("id"), d.get("messages"))
+            self._send(200, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
+            return
+        # 비서 중계 — body {to, text}. 비서가 대상 주민에게 가서 묻고 답을 받아 온다.
+        #   to: 주민 cid(a#/r#/p#) 또는 표시 이름. 디스코드 봇 등 외부에서 이 하나만
+        #   부르면, 답(reply)을 돌려주고 마을엔 '비서→대상' 전달 연출을 남긴다.
+        if path == "/api/ask":
+            d, err = self._read_json_body(CHAT_BODY_MAX)
+            if err:
+                self._send(400, json.dumps({"ok": False, "error": err}), "application/json; charset=utf-8")
+                return
+            out = ask_relay(d.get("to"), d.get("text"))
             self._send(200, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
             return
         self._send(404, "not found", "text/plain; charset=utf-8")

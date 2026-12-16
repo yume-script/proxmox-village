@@ -201,6 +201,7 @@ function buildResidents(top, appsData) {
       cpu_percent: a.cpu_percent || 0,
       _links: normLinks(a.links), _overlay: normOverlay(a.overlay),
       _cid: (a.cid != null) ? String(a.cid) : null,       // 통합 상태/대화 조회용 식별자
+      _role: a.role ? String(a.role) : "",                 // 역할(secretary=비서/메신저)
       _hasStatus: !!a.has_status, _hasChat: !!a.has_chat,
       _statusLabel: a.status_label || "", _statusRefresh: a.status_refresh || 6,
       _live: !!a.live,                                    // status.live(재생중 등) → 머리 위 오버레이
@@ -231,6 +232,7 @@ function buildResidents(top, appsData) {
         hue: (ov && ov.hue != null) ? ov.hue : (hashHue(p.guest) + (hashInt(p.name) % 40) - 20 + 360) % 360,
         links: normLinks(ov && ov.links), overlay: normOverlay(ov && ov.overlay),
         cid: (ov && ov.cid != null) ? String(ov.cid) : null, // 통합 상태/대화 조회용 식별자
+        role: (ov && ov.role) ? String(ov.role) : "",        // 역할(secretary=비서/메신저)
         hasStatus: !!(ov && ov.has_status), hasChat: !!(ov && ov.has_chat),
         statusLabel: (ov && ov.status_label) || "", statusRefresh: (ov && ov.status_refresh) || 6,
       };
@@ -249,7 +251,7 @@ function buildResidents(top, appsData) {
       _type: g.type, _desc: g.desc, _char: g.char, _hue: g.hue,
       _app: false, instances: g.count,
       _links: g.links, _overlay: g.overlay,
-      _cid: g.cid, _hasStatus: g.hasStatus, _hasChat: g.hasChat,
+      _cid: g.cid, _role: g.role, _hasStatus: g.hasStatus, _hasChat: g.hasChat,
       _statusLabel: g.statusLabel, _statusRefresh: g.statusRefresh,
       cpu_percent: g.cpu, machine_percent: g.mach,
       guest: p.guest, guest_kind: p.guest_kind, guest_id: p.guest_id, guest_name: p.guest_name, name: p.name,
@@ -353,6 +355,17 @@ function vkByName(name) {
   const k = String(name).toLowerCase();
   if (nameIndex.has(k)) return nameIndex.get(k);
   for (const [n, vk] of nameIndex) if (n.includes(k) || k.includes(n)) return vk;  // 느슨한 매칭
+  return null;
+}
+// cid(통합 식별자)로 주민 vk 를 찾는다(대화창 애니메이션용).
+function vkByCid(cid) {
+  if (cid == null) return null;
+  for (const [vk, v] of residents) if (v.unit && v.unit._cid === cid) return vk;
+  return null;
+}
+// 비서(메신저) 주민의 vk. role=="secretary" 인 첫 주민. 없으면 null.
+function secretaryVk() {
+  for (const [vk, v] of residents) if (v.unit && v.unit._role === "secretary") return vk;
   return null;
 }
 // 전달: 보내는 캐릭터가 '직접' 대상에게 달려가 건네주고 돌아온다(심부름꾼).
@@ -1326,6 +1339,17 @@ async function sendChat(cid) {
   input.value = "";
   input.disabled = true; if (send) send.disabled = true;
   renderChatLog(cid);
+  // 비서(메신저) 주민이 있으면, 대상 주민에게 달려가 '질문'을 전하는 모습을 보여 준다.
+  // (답은 아래 /api/chat 로 받아 대화창에 뜬다. 연출은 거드는 역할.)
+  let askCourier = null;
+  try {
+    const secVk = secretaryVk(), tVk = vkByCid(cid);
+    if (secVk && tVk && secVk !== tVk) {
+      fireTransfer(secVk, tVk, "❓", text.slice(0, 56), "");
+      const sv = residents.get(secVk);
+      if (sv && sv.courier && sv.courier.toVk === tVk) askCourier = sv.courier;
+    }
+  } catch (e) { /* 연출 실패는 대화에 영향 없음 */ }
   // '입력 중…' 표시
   const log = document.getElementById("pc-log");
   let typing = null;
@@ -1335,6 +1359,8 @@ async function sendChat(cid) {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: cid, messages: hist.slice(-16) }),
     })).json();
+    // 비서가 아직 '대답' 말풍선을 안 띄웠으면, 받은 실제 답(요약)을 그 말풍선에 싣는다.
+    if (askCourier && !askCourier.replied && j.ok && j.reply) askCourier.reply = String(j.reply).slice(0, 56);
     if (j.ok) hist.push({ role: "assistant", content: j.reply || "(빈 응답)" });
     else hist.push({ role: "assistant", content: "⚠ " + (j.error || "답하지 못했어요") });
   } catch (e) {

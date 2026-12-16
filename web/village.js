@@ -281,6 +281,8 @@ const arrivals = new Map();         // vk -> {icon, until}  (받았어요 배지
 let seenEventIds = new Set();
 let eventsPrimed = false;
 const TRANSFER_MS = 1500, ARRIVE_MS = 2600;
+// 심부름꾼 동작 구간(ms): 달려감 → 전달·대화 → 복귀
+const COURIER_GO = 950, COURIER_TALK = 1300, COURIER_BACK = 950;
 
 function vkByName(name) {
   if (!name) return null;
@@ -289,15 +291,56 @@ function vkByName(name) {
   for (const [n, vk] of nameIndex) if (n.includes(k) || k.includes(n)) return vk;  // 느슨한 매칭
   return null;
 }
+// 전달: 보내는 캐릭터가 '직접' 대상에게 달려가 건네주고 돌아온다(심부름꾼).
+// 보내는 쪽을 모르면(하늘에서 뚝) 아이콘만 날아가는 토큰으로 대체한다.
 function fireTransfer(fromVk, toVk, icon) {
   if (!toVk) return;
-  if (fromVk && fromVk === toVk) fromVk = null;
-  transfers.push({ fromVk, toVk, icon: icon || "📦", start: performance.now(), dur: TRANSFER_MS });
-  if (transfers.length > 60) transfers.splice(0, transfers.length - 60);
+  const toV = residents.get(toVk);
+  if (!toV) return;
+  const fromV = (fromVk && fromVk !== toVk) ? residents.get(fromVk) : null;
+  if (fromV) {
+    if (fromV.courier) return;   // 이미 심부름 중이면 겹치지 않게
+    fromV.courier = { toVk, icon: icon || "📦", start: performance.now(), delivered: false };
+  } else {
+    transfers.push({ fromVk: null, toVk, icon: icon || "📦", start: performance.now(), dur: TRANSFER_MS });
+    if (transfers.length > 60) transfers.splice(0, transfers.length - 60);
+  }
+}
+function smooth(p) { return p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2; }
+// 심부름 중인 캐릭터의 '현재 위치'(월드 좌표)와 상태를 계산한다.
+function courierPos(v, now) {
+  const c = v.courier;
+  if (!c) return { wx: v.wx, wy: v.wy, moving: false, talking: false, dir: 0 };
+  const toV = residents.get(c.toVk);
+  if (!toV) { v.courier = null; return { wx: v.wx, wy: v.wy, moving: false, talking: false, dir: 0 }; }
+  const hx = v.wx, hy = v.wy;                 // 집(원래 자리)
+  const side = (toV.wx >= hx) ? -1 : 1;       // 대상 옆에 서는 쪽
+  const tx = toV.wx + side * 64, ty = toV.wy; // 대상 바로 옆
+  const e = now - c.start;
+  if (e < COURIER_GO) {
+    const p = smooth(e / COURIER_GO);
+    return { wx: hx + (tx - hx) * p, wy: hy + (ty - hy) * p, moving: true, talking: false, dir: Math.sign(tx - hx) };
+  }
+  if (e < COURIER_GO + COURIER_TALK) {
+    if (!c.delivered) {   // 도착 순간: 대상에게 '받았어요' + 내 머리 위 말풍선
+      c.delivered = true;
+      arrivals.set(c.toVk, { icon: c.icon, until: now + ARRIVE_MS });
+      bubbles.set(v.unit._vk, { emoji: c.icon, until: now + COURIER_TALK });
+      toV.recv = now;
+    }
+    return { wx: tx, wy: ty, moving: false, talking: true, dir: Math.sign(toV.wx - tx) };
+  }
+  if (e < COURIER_GO + COURIER_TALK + COURIER_BACK) {
+    const p = smooth((e - COURIER_GO - COURIER_TALK) / COURIER_BACK);
+    return { wx: tx + (hx - tx) * p, wy: ty + (hy - ty) * p, moving: true, talking: false, dir: Math.sign(hx - tx) };
+  }
+  v.courier = null;
+  return { wx: hx, wy: hy, moving: false, talking: false, dir: 0 };
 }
 function headPoint(v) {
-  // 캐릭터 머리 위 지점(화면 좌표). 스프라이트 높이는 대략 H_SPRITE*SCALE.
-  return { x: sx(v.wx), y: sy(v.wy) - H_SPRITE * SCALE * 0.92 };
+  // 캐릭터 머리 위 지점(화면 좌표). 심부름 중이면 현재 위치 기준.
+  const ep = v._ep || { wx: v.wx, wy: v.wy };
+  return { x: sx(ep.wx), y: sy(ep.wy) - H_SPRITE * SCALE * 0.92 };
 }
 
 async function pollEvents() {
@@ -510,9 +553,10 @@ function draw(now) {
   const bg = IMG["art/background.png"];
   if (bg && bg.naturalWidth) ctx.drawImage(bg, OFFX, OFFY, BGW * SCALE, BGH * SCALE);
   const list = Array.from(residents.values());
-  list.sort((a, b) => a.wy - b.wy);
+  for (const v of list) v._ep = courierPos(v, now);   // 심부름 중이면 이동한 위치
+  list.sort((a, b) => a._ep.wy - b._ep.wy);
   for (const v of list) drawResident(v, now);
-  drawTransfers(now);     // 캐릭터 간 전달 토큰은 맨 위에
+  drawTransfers(now);     // (보낸 이가 없는) 하늘 전달 토큰은 맨 위에
   requestAnimationFrame(draw);
 }
 
@@ -558,7 +602,11 @@ function poseFor(state, now, phase) {
 function drawResident(v, now) {
   const u = v.unit;
   const st = u._state;
-  const pose = poseFor(st, now, v.phase);
+  const ep = v._ep || { wx: v.wx, wy: v.wy, moving: false, talking: false, dir: 0 };
+  // 심부름 중: 이동 중이면 걷기, 전달 중이면 손 드는 포즈
+  const pose = ep.moving ? (Math.floor(now / 170) % 2 ? "walkA" : "walkB")
+             : ep.talking ? "raise"
+             : poseFor(st, now, v.phase);
   const img = tinted(u._char, pose, u._hue, st === "down");
   const nat = poseImg(u._char, pose);
   if (!img || !img.width || !nat || !nat.naturalWidth) return;
@@ -571,8 +619,9 @@ function drawResident(v, now) {
   const refH = (refNat && refNat.naturalHeight) ? refNat.naturalHeight : nat.naturalHeight;
   const h = H_SPRITE * SCALE * (nat.naturalHeight / refH);
   const w = h * (nat.naturalWidth / nat.naturalHeight);
-  const bob = Math.sin(now * 0.004 + v.phase) * (st === "sleep" || st === "down" ? 0.5 : st === "idle" ? 2 : 3.5) * SCALE;
-  const cx = sx(v.wx), footY = sy(v.wy) + bob;
+  const bobAmp = ep.moving ? 4.5 : (st === "sleep" || st === "down" ? 0.5 : st === "idle" ? 2 : 3.5);
+  const bob = Math.sin(now * (ep.moving ? 0.013 : 0.004) + v.phase) * bobAmp * SCALE;
+  const cx = sx(ep.wx), footY = sy(ep.wy) + bob;
   const x = cx - w / 2, y = footY - h;
   const fade = Math.min(1, (now - v.appear) / 450);
   v._hit = { x: x - 6, y: y - 4, w: w + 12, h: h + 34 };
@@ -591,7 +640,10 @@ function drawResident(v, now) {
     }
   }
 
+  const flip = ep.dir < 0;   // 왼쪽으로 이동 중이면 좌우 반전해 가는 방향을 본다
+  if (flip) { ctx.save(); ctx.translate(cx, 0); ctx.scale(-1, 1); ctx.translate(-cx, 0); }
   ctx.drawImage(img, x, y, w, h);
+  if (flip) ctx.restore();
   if (selectedVk === u._vk) { ctx.strokeStyle = "#ffd27a"; ctx.lineWidth = 2; ctx.strokeRect(x - 3, y - 3, w + 6, h + 6); }
   ctx.globalAlpha = 1;
 

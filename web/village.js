@@ -13,7 +13,13 @@ const panel = document.getElementById("panel");
 const panelBody = document.getElementById("panel-body");
 const banner = document.getElementById("banner");
 
-const CHARS = ["codex", "gemini"];
+// 던전·판타지 여성 모험가 20종(오리지널 도트, scripts/gen_village_art.py 로 생성)
+const CHARS = [
+  "ad_sword", "ad_goddess", "ad_smith", "ad_mage", "ad_elf",
+  "ad_support", "ad_warrior", "ad_rogue", "ad_paladin", "ad_bard",
+  "ad_alche", "ad_beast", "ad_spear", "ad_darkmg", "ad_dancer",
+  "ad_priest", "ad_berserk", "ad_spirit", "ad_captain", "ad_rookie",
+];
 const POSES = ["idle", "work", "walkA", "walkB", "raise", "sleep", "portrait"];
 const H_SPRITE = 128;
 let BGW = 1672, BGH = 941;
@@ -536,17 +542,20 @@ function wireFeed() {
 /* ---------- 틴트 ---------- */
 const tintCache = new Map();
 function tinted(char, pose, hue, gray) {
-  const key = `${char}|${pose}|${Math.round(hue / 15) * 15}|${gray ? 1 : 0}`;
+  const im = poseImg(char, pose);
+  // 캐릭터마다 고유 팔레트를 쓰므로 평상시엔 색조 오버레이를 입히지 않는다.
+  // '멈춤(down)' 상태만 회색으로 흐리게 처리한다.
+  if (!gray) return im;
+  const key = `${char}|${pose}|gray`;
   let c = tintCache.get(key);
   if (c) return c;
-  const im = poseImg(char, pose);
   if (!im || !im.naturalWidth) return im;
   c = document.createElement("canvas");
   c.width = im.naturalWidth; c.height = im.naturalHeight;
   const g = c.getContext("2d");
   g.drawImage(im, 0, 0);
   g.globalCompositeOperation = "source-atop";
-  g.fillStyle = gray ? "rgba(120,130,145,0.55)" : `hsla(${hue},60%,50%,0.22)`;
+  g.fillStyle = "rgba(120,130,145,0.55)";
   g.fillRect(0, 0, c.width, c.height);
   g.globalCompositeOperation = "source-over";
   tintCache.set(key, c);

@@ -25,7 +25,11 @@ SSH 접속**(호스트의 `village-ctl.sh top`에 묶인 키)을 그대로 재�
 ```
 
 - `type`: docker·app·bot·cron·rclone·media·proxmox·db·web·process (명패 아이콘)
-- `char`: codex·gemini (기본 캐릭터), `hue`: 0–360 (색조), `hide`: true 면 숨김
+- `char`: 던전·판타지 여성 모험가 20종 중 하나(생략 시 이름 해시로 자동 배정) —
+  `ad_sword`, `ad_goddess`, `ad_smith`, `ad_mage`, `ad_elf`, `ad_support`, `ad_warrior`,
+  `ad_rogue`, `ad_paladin`, `ad_bard`, `ad_alche`, `ad_beast`, `ad_spear`, `ad_darkmg`,
+  `ad_dancer`, `ad_priest`, `ad_berserk`, `ad_spirit`, `ad_captain`, `ad_rookie`.
+  `hide`: true 면 숨김
 - `roster.json` 은 각자 환경용이라 저장소에 올라가지 않습니다(`.gitignore`).
 
 ### "보여줄 것만" 보기 — 화이트리스트(`only_named`)
@@ -122,11 +126,14 @@ PROXMOX_VILLAGE_HOST=0.0.0.0 python3 run.py --no-browser
   말풍선으로 뜹니다(생략 가능). 메인 마을은 peer 의 `/api/events` 도 함께 모읍니다.
   (예: rclone 래퍼 스크립트나 봇이 책을 받을 때 이 한 줄을 호출.)
 
-## 아트 출처
+## 아트
 
-마을 배경·캐릭터·소품 이미지는 오픈소스 **agent-village**
-(https://github.com/kangCCCC/agent-village, MIT, 저작자 강C)의 기본 아트를 재사용했습니다.
-자세한 고지는 `web/art/ATTRIBUTION.md` 참고.
+- **캐릭터(던전·판타지 여성 모험가 20종)와 마을 배경**은 이 저장소의 오리지널 도트 아트입니다.
+  `scripts/gen_village_art.py` 가 PIL 로 생성합니다(특정 작품의 캐릭터를 베끼지 않은 장르 느낌의 창작).
+  다시 뽑으려면: `python3 scripts/gen_village_art.py` (검수 시트는 `--sheet`).
+- 일부 소품(`web/art/props/`)은 오픈소스 **agent-village**
+  (https://github.com/kangCCCC/agent-village, MIT, 저작자 강C) 아트를 재사용했습니다.
+  자세한 고지는 `web/art/ATTRIBUTION.md` 참고.
 
 ## 실행
 

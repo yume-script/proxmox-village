@@ -323,12 +323,20 @@ function openFeed() {
   const l = feedListEl(); if (l) l.scrollTop = l.scrollHeight;
   try { localStorage.setItem(FEED_OPEN_KEY, "1"); } catch (e) {}
   relayout();   // 패널이 덮는 오른쪽을 비워 주민·이름표가 안 가리게 재배치
+  repositionOpenPanel();
 }
 function closeFeed() {
   feedOpen = false; feedEl().hidden = true;
   document.getElementById("feed-toggle").setAttribute("aria-pressed", "false");
   try { localStorage.setItem(FEED_OPEN_KEY, "0"); } catch (e) {}
   relayout();   // 패널이 닫히면 오른쪽까지 다시 사용
+  repositionOpenPanel();
+}
+// 상태창이 열려 있으면 선택된 캐릭터 옆으로 다시 보정(일지 토글·리사이즈 대응)
+function repositionOpenPanel() {
+  if (panel.hidden || !selectedVk) return;
+  const v = residents.get(selectedVk);
+  if (v) positionPanel(v);
 }
 function wireFeed() {
   document.getElementById("feed-toggle").addEventListener("click", () => feedOpen ? closeFeed() : openFeed());
@@ -371,6 +379,7 @@ function resize() {
   OFFX = (Wc - BGW * SCALE) / 2;
   OFFY = (Hc - BGH * SCALE) / 2;
   relayout();   // 화면 크기가 바뀌면 보이는 영역 기준으로 슬롯을 다시 잡는다.
+  if (typeof repositionOpenPanel === "function") repositionOpenPanel();
 }
 const sx = (x) => OFFX + x * SCALE;
 const sy = (y) => OFFY + y * SCALE;
@@ -402,7 +411,13 @@ function drawResident(v, now) {
   const nat = poseImg(u._char, pose);
   if (!img || !img.width || !nat || !nat.naturalWidth) return;
 
-  const h = H_SPRITE * SCALE;
+  // 포즈마다 원본 이미지 높이가 다르다(선 자세 ~480, 웅크린 sleep ~297).
+  // 이미지 높이를 고정하면 짧은(앉은/웅크린) 포즈가 과장되게 커진다.
+  // 그래서 각 캐릭터의 idle(선 자세) 높이를 기준으로 "동일 픽셀 스케일"로 그려
+  // 포즈 간 실제 비율(앉으면 조금 낮게, 자면 더 낮게)이 그대로 유지되게 한다.
+  const refNat = poseImg(u._char, "idle");
+  const refH = (refNat && refNat.naturalHeight) ? refNat.naturalHeight : nat.naturalHeight;
+  const h = H_SPRITE * SCALE * (nat.naturalHeight / refH);
   const w = h * (nat.naturalWidth / nat.naturalHeight);
   const bob = Math.sin(now * 0.004 + v.phase) * (st === "sleep" || st === "down" ? 0.5 : st === "idle" ? 2 : 3.5) * SCALE;
   const cx = sx(v.wx), footY = sy(v.wy) + bob;
@@ -486,7 +501,7 @@ canvas.addEventListener("click", (e) => {
   const r = canvas.getBoundingClientRect();
   const v = hitTest(e.clientX - r.left, e.clientY - r.top);
   if (!v) { closePanel(); return; }
-  openResident(v.unit);
+  openResident(v);
 });
 document.getElementById("panel-close").addEventListener("click", closePanel);
 function closePanel() { panel.hidden = true; selectedVk = null; }
@@ -501,8 +516,26 @@ function moodText(st) {
     : st === "down" ? "⛔ 멈춤(실행 안 됨)" : st === "sleep" ? "😴 쉬는 중" : "🌿 한가함";
 }
 
-function openResident(u) {
-  selectedVk = u._vk;
+// 패널을 클릭한 캐릭터 바로 옆에 띄운다(일지·화면 밖을 피해 위치 보정).
+function positionPanel(v) {
+  const hit = v && v._hit;
+  const vis = panel.style.visibility;
+  panel.style.visibility = "hidden"; panel.hidden = false;   // 크기 측정용
+  const cw = panel.offsetWidth, ch = panel.offsetHeight, pad = 8;
+  const rightLimit = Wc - feedWidthPx() - pad;   // 일지 패널 영역은 피한다
+  let left, top;
+  if (hit) {
+    left = hit.x + hit.w + 10;                    // 기본: 캐릭터 오른쪽
+    if (left + cw > rightLimit) left = hit.x - cw - 10;   // 안 들어가면 왼쪽
+    top = hit.y - 4;
+  } else { left = rightLimit - cw; top = pad; }
+  left = Math.max(pad, Math.min(left, rightLimit - cw));
+  top = Math.max(pad, Math.min(top, Hc - ch - pad));
+  panel.style.left = left + "px"; panel.style.top = top + "px"; panel.style.right = "auto";
+  panel.style.visibility = vis || "";
+}
+
+function fillPanel(u) {
   const st = u._state;
   const typeLabel = TYPE_ICON[u._type] ? u._type : (u._app ? "앱" : "프로세스");
   let rows;
@@ -534,7 +567,15 @@ function openResident(u) {
     </div>
     ${u._desc ? `<p class="desc">${esc(u._desc)}</p>` : ""}
     ${rows}`;
+}
+
+// 클릭으로 열기: 내용 채우고, 클릭한 캐릭터 옆에 띄운다.
+function openResident(v) {
+  const u = v.unit;
+  selectedVk = u._vk;
+  fillPanel(u);
   panel.hidden = false;
+  positionPanel(v);
 }
 
 /* ---------- 상태바/데이터 ---------- */
@@ -582,7 +623,7 @@ async function refresh() {
 
   if (selectedVk && !panel.hidden) {
     const v = residents.get(selectedVk);
-    if (v) openResident(v.unit); else closePanel();
+    if (v) fillPanel(v.unit); else closePanel();   // 내용만 갱신(위치는 그대로)
   }
   schedule(Math.max(2000, (top.ttl || 3) * 1000));
 }

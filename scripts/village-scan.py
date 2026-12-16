@@ -133,7 +133,12 @@ def build_candidates(host, docker_rows, proc_rows):
     """보여줄 만한 후보를 apps.json 형태로. 도커 컨테이너 먼저, 그 다음 눈에 띄는 프로세스."""
     apps = []
     seen = set()
-    chars = ("codex", "gemini")
+    chars = ("ad_sword", "ad_goddess", "ad_smith", "ad_mage", "ad_elf",
+             "ad_support", "ad_warrior", "ad_rogue", "ad_paladin", "ad_bard",
+             "ad_alche", "ad_beast", "ad_spear", "ad_darkmg", "ad_dancer",
+             "ad_priest", "ad_berserk", "ad_spirit", "ad_captain", "ad_rookie",
+             "ad_fox", "ad_hunter", "ad_maid", "ad_cook", "ad_clerk",
+             "ad_noble", "ad_dragon", "ad_cat", "ad_ranger", "ad_amazon")
     ci = 0
 
     def add(name, type_, match, desc):
@@ -142,7 +147,7 @@ def build_candidates(host, docker_rows, proc_rows):
         if key in seen:
             return
         seen.add(key)
-        apps.append({"name": name, "type": type_, "char": chars[ci % 2],
+        apps.append({"name": name, "type": type_, "char": chars[ci % len(chars)],
                      "desc": desc, "match": match})
         ci += 1
 

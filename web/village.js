@@ -253,8 +253,11 @@ function buildResidents(top, appsData) {
     const v = residents.get(u._vk);
     if (v.slot == null) { while (taken.has(probe)) probe++; v.slot = probe; taken.add(probe); }
   }
-  // 슬롯 번호 → 좌표(슬롯 수를 넘으면 바깥 링으로 밀어 배치)
-  for (const v of residents.values()) {
+  // 슬롯 번호 → 좌표(슬롯 수를 넘으면 바깥 링으로 밀어 배치).
+  // 사용자가 마우스로 옮긴 위치(customPos)가 있으면 그걸 우선한다.
+  for (const [vk, v] of residents) {
+    const cp = customPos.get(vk);
+    if (cp) { v.wx = cp.wx; v.wy = cp.wy; continue; }
     const i = v.slot || 0;
     const slot = SLOTS.length ? SLOTS[i % SLOTS.length] : { x: BGW / 2, y: BGH / 2 };
     const ring = Math.floor(i / Math.max(1, SLOTS.length));
@@ -281,8 +284,8 @@ const arrivals = new Map();         // vk -> {icon, until}  (받았어요 배지
 let seenEventIds = new Set();
 let eventsPrimed = false;
 const TRANSFER_MS = 1500, ARRIVE_MS = 2600;
-// 심부름꾼 동작 구간(ms): 달려감 → 전달·대화 → 복귀
-const COURIER_GO = 950, COURIER_TALK = 1300, COURIER_BACK = 950;
+// 심부름꾼 동작 구간(ms): 달려감 → 전달·대화 → 복귀 (천천히 걷는 느낌)
+const COURIER_GO = 2200, COURIER_TALK = 1500, COURIER_BACK = 2200;
 
 function vkByName(name) {
   if (!name) return null;
@@ -746,15 +749,69 @@ function hitTest(mx, my) {
   }
   return null;
 }
-canvas.addEventListener("mousemove", (e) => {
+
+/* ---------- 끌어서 위치 옮기기(저장됨) ---------- */
+const CUSTOM_KEY = "pv_pos_v1";
+let customPos = loadCustomPos();     // vk -> {wx, wy}
+let drag = null;                     // {v, dx, dy, moved}
+let justDragged = false;            // 드래그 직후 click 억제
+function loadCustomPos() {
+  try { return new Map(Object.entries(JSON.parse(localStorage.getItem(CUSTOM_KEY) || "{}"))); }
+  catch (e) { return new Map(); }
+}
+function saveCustomPos() {
+  try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(Object.fromEntries(customPos))); } catch (e) {}
+}
+const toWorldX = (mx) => (mx - OFFX) / SCALE;
+const toWorldY = (my) => (my - OFFY) / SCALE;
+
+canvas.addEventListener("mousedown", (e) => {
+  if (e.button !== 0) return;
   const r = canvas.getBoundingClientRect();
-  canvas.style.cursor = hitTest(e.clientX - r.left, e.clientY - r.top) ? "pointer" : "default";
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  const v = hitTest(mx, my);
+  if (!v) return;
+  // 커서와 발 위치의 차이를 기억해, 잡은 지점이 튀지 않게 한다.
+  drag = { v, dx: sx(v.wx) - mx, dy: sy(v.wy) - my, moved: false };
+  e.preventDefault();
+});
+window.addEventListener("mousemove", (e) => {
+  if (!drag) return;
+  const r = canvas.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  if (!drag.moved && Math.abs(sx(drag.v.wx) - (mx + drag.dx)) + Math.abs(sy(drag.v.wy) - (my + drag.dy)) > 3) drag.moved = true;
+  const v = drag.v;
+  v.courier = null;                               // 옮기는 중엔 심부름 취소
+  v.wx = toWorldX(mx + drag.dx);
+  v.wy = toWorldY(my + drag.dy);
+  customPos.set(v.unit._vk, { wx: v.wx, wy: v.wy });
+  canvas.style.cursor = "grabbing";
+});
+window.addEventListener("mouseup", () => {
+  if (!drag) return;
+  if (drag.moved) { saveCustomPos(); justDragged = true; }   // 옮긴 경우만 저장
+  drag = null;
+  canvas.style.cursor = "default";
+});
+
+canvas.addEventListener("mousemove", (e) => {
+  if (drag) return;
+  const r = canvas.getBoundingClientRect();
+  canvas.style.cursor = hitTest(e.clientX - r.left, e.clientY - r.top) ? "grab" : "default";
 });
 canvas.addEventListener("click", (e) => {
+  if (justDragged) { justDragged = false; return; }   // 방금 드래그였으면 패널 안 엶
   const r = canvas.getBoundingClientRect();
   const v = hitTest(e.clientX - r.left, e.clientY - r.top);
   if (!v) { closePanel(); return; }
   openResident(v);
+});
+// 더블클릭: 그 캐릭터를 자동 배치로 되돌린다(저장된 위치 삭제).
+canvas.addEventListener("dblclick", (e) => {
+  const r = canvas.getBoundingClientRect();
+  const v = hitTest(e.clientX - r.left, e.clientY - r.top);
+  if (!v) return;
+  if (customPos.delete(v.unit._vk)) { saveCustomPos(); if (LAST_TOP) buildResidents(LAST_TOP, LAST_APPS); }
 });
 document.getElementById("panel-close").addEventListener("click", closePanel);
 function closePanel() { panel.hidden = true; selectedVk = null; }

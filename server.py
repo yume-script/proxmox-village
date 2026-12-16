@@ -21,6 +21,16 @@ Proxmox 호스트에서 지금 돌고 있는 "프로세스"를 마을 주민으�
   PROXMOX_VILLAGE_TTL     top 캐시 수명 초 (기본 3). 같은 창을 여러 개 열어도 이 간격보다
                           자주 ssh하지 않는다.
   PROXMOX_VILLAGE_SSH_TIMEOUT  ssh 연결 제한 초 (기본 5)
+
+[캐릭터 상태·대화 (선택)]
+  roster.json 의 주민에 status / chat 를 넣으면 세부창에 '현재 상태'(MCP/HTTP)와
+  '대화창'(litellm)이 생긴다. 엔드포인트·헤더·키는 서버만 들고 있고, 브라우저에는
+  has_status/has_chat 같은 사실만 내려 준다. 대화의 공통 연결은 아래 env 로 받는다.
+  PROXMOX_VILLAGE_LITELLM_URL    litellm(OpenAI 호환) 베이스 URL. 예: http://127.0.0.1:4000
+  PROXMOX_VILLAGE_LITELLM_KEY    Bearer 로 보낼 API 키
+  PROXMOX_VILLAGE_LITELLM_MODEL  chat.model 이 없을 때 쓸 기본 모델
+  PROXMOX_VILLAGE_STATUS_TIMEOUT 상태(MCP/HTTP) 조회 제한 초 (기본 6)
+  PROXMOX_VILLAGE_CHAT_TIMEOUT   litellm 응답 제한 초 (기본 60)
 """
 import json
 import os
@@ -90,6 +100,18 @@ def _norm_peer(u):
             break
     return u
 APP_PEERS = [_norm_peer(u) for u in os.getenv("PROXMOX_VILLAGE_APP_PEERS", "").split(",") if u.strip()]
+
+# litellm(OpenAI 호환 프록시) 대화창 설정 — 비밀값은 커밋하지 않는 env 로만 받는다.
+#   PROXMOX_VILLAGE_LITELLM_URL   예: http://127.0.0.1:4000  (/v1/chat/completions 는 서버가 붙임)
+#   PROXMOX_VILLAGE_LITELLM_KEY   Bearer 로 보낼 API 키
+#   PROXMOX_VILLAGE_LITELLM_MODEL 캐릭터가 모델을 지정하지 않을 때 쓸 기본 모델
+LITELLM_URL = os.getenv("PROXMOX_VILLAGE_LITELLM_URL", "").strip()
+LITELLM_KEY = os.getenv("PROXMOX_VILLAGE_LITELLM_KEY", "").strip()
+LITELLM_MODEL = os.getenv("PROXMOX_VILLAGE_LITELLM_MODEL", "").strip()
+ROSTER_PATH = os.path.join(BASE_DIR, "roster.json")
+STATUS_TIMEOUT = max(2, _int_env("PROXMOX_VILLAGE_STATUS_TIMEOUT", 6))   # MCP/HTTP 상태 조회 제한(초)
+CHAT_TIMEOUT = max(5, _int_env("PROXMOX_VILLAGE_CHAT_TIMEOUT", 60))      # litellm 응답 제한(초)
+CHAT_BODY_MAX = 65536                                                    # POST /api/chat 본문 상한(바이트)
 
 
 # ---------------------------------------------------------------------------
@@ -343,6 +365,290 @@ def get_events_snapshot():
 
 
 # ---------------------------------------------------------------------------
+# 캐릭터 상태(MCP / HTTP) + 대화(litellm) — 세부창에서 쓴다.
+#   roster.json 의 각 주민에 선택적으로 status / chat 를 둘 수 있다(roster.json 은
+#   공개 저장소에 커밋되지 않는다). 상태의 엔드포인트·헤더는 서버만 들고 있고,
+#   브라우저에는 "상태/대화가 있다"는 사실과 라벨만 내려 준다(엔드포인트·키 미노출).
+#     "status": {"mcp": {"url","tool","args","headers"}, "label", "refresh"}   또는
+#     "status": {"http": {"url","headers"}, "label", "refresh"}
+#     "chat":   {"model","system","context_status": true}   # 있으면 대화창 표시
+# ---------------------------------------------------------------------------
+_roster_lock = threading.Lock()
+_roster_cfg = {"mtime": None, "entries": [], "public": None, "shape": "list", "only_named": False}
+
+
+def _load_roster_cfg():
+    """roster.json 을 읽어 (서버용 원본 entries, 브라우저용 정제본)을 캐시한다."""
+    with _roster_lock:
+        try:
+            mtime = os.path.getmtime(ROSTER_PATH)
+        except OSError:
+            _roster_cfg.update(mtime=None, entries=[], public=None, shape="list", only_named=False)
+            return _roster_cfg
+        if mtime == _roster_cfg["mtime"] and _roster_cfg["public"] is not None:
+            return _roster_cfg
+        try:
+            with open(ROSTER_PATH, encoding="utf-8") as f:
+                j = json.load(f)
+        except (OSError, ValueError):
+            _roster_cfg.update(mtime=mtime, entries=[], public=None, shape="list", only_named=False)
+            return _roster_cfg
+        if isinstance(j, list):
+            raw, shape, only_named = j, "list", False
+        elif isinstance(j, dict):
+            raw, shape = (j.get("residents") or []), "object"
+            only_named = bool(j.get("only_named"))
+        else:
+            raw, shape, only_named = [], "list", False
+        entries, public = [], []
+        for i, e in enumerate(raw):
+            if not isinstance(e, dict):
+                continue
+            rid = len(entries)
+            entries.append(e)
+            pub = {k: v for k, v in e.items() if k not in ("status", "chat")}
+            pub["rid"] = rid
+            st = e.get("status")
+            if isinstance(st, dict) and (st.get("mcp") or st.get("http")):
+                pub["has_status"] = True
+                if st.get("label"):
+                    pub["status_label"] = str(st["label"])[:40]
+                try:
+                    pub["status_refresh"] = max(2, int(st.get("refresh") or 6))
+                except (ValueError, TypeError):
+                    pub["status_refresh"] = 6
+            if isinstance(e.get("chat"), (dict, bool)) and e.get("chat"):
+                pub["has_chat"] = True
+            public.append(pub)
+        out = {"residents": public, "only_named": only_named} if shape == "object" else public
+        _roster_cfg.update(mtime=mtime, entries=entries, public=out,
+                           shape=shape, only_named=only_named)
+        return _roster_cfg
+
+
+def roster_public_json():
+    cfg = _load_roster_cfg()
+    if cfg["public"] is None:
+        return None
+    return json.dumps(cfg["public"], ensure_ascii=False)
+
+
+def _roster_entry(rid):
+    cfg = _load_roster_cfg()
+    try:
+        return cfg["entries"][int(rid)]
+    except (ValueError, TypeError, IndexError):
+        return None
+
+
+# ---- MCP 클라이언트 (Streamable HTTP, JSON-RPC) ---------------------------
+_mcp_lock = threading.Lock()
+_mcp_sessions = {}          # url -> {"sid","proto","ts"}
+MCP_SESSION_TTL = 120
+
+
+def _parse_sse(raw):
+    """text/event-stream 본문에서 JSON-RPC 응답(result/error 가진 것)을 찾아 돌려준다."""
+    found = None
+    for block in re.split(r"\n\n+", raw.replace("\r\n", "\n")):
+        datas = [ln[5:].lstrip() for ln in block.split("\n") if ln.startswith("data:")]
+        if not datas:
+            continue
+        try:
+            msg = json.loads("\n".join(datas))
+        except ValueError:
+            continue
+        if isinstance(msg, dict) and ("result" in msg or "error" in msg):
+            found = msg
+    return found or {}
+
+
+def _mcp_post(url, headers, payload, timeout):
+    import urllib.request
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        ct = (r.headers.get("Content-Type") or "").lower()
+        raw = r.read().decode("utf-8", "replace")
+        sid = r.headers.get("Mcp-Session-Id") or r.headers.get("mcp-session-id")
+    if "text/event-stream" in ct:
+        return _parse_sse(raw), sid
+    return (json.loads(raw) if raw.strip() else {}), sid
+
+
+def _mcp_initialize(url, base_headers, timeout):
+    msg, sid = _mcp_post(url, base_headers, {
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                   "clientInfo": {"name": "proxmox-village", "version": "1"}},
+    }, timeout)
+    proto = ((msg.get("result") or {}).get("protocolVersion")) or "2025-06-18"
+    if sid:   # 세션을 쓰는 서버면 initialized 통지를 보낸다.
+        h = dict(base_headers); h["Mcp-Session-Id"] = sid; h["MCP-Protocol-Version"] = proto
+        try:
+            _mcp_post(url, h, {"jsonrpc": "2.0", "method": "notifications/initialized"}, timeout)
+        except Exception:
+            pass
+    return {"sid": sid, "proto": proto, "ts": time.time()}
+
+
+def _mcp_text_from_result(msg):
+    if msg.get("error"):
+        return False, str((msg["error"] or {}).get("message") or msg["error"])[:400]
+    result = msg.get("result") or {}
+    parts = [c.get("text", "") for c in (result.get("content") or [])
+             if isinstance(c, dict) and c.get("type") == "text"]
+    text = "\n".join(p for p in parts if p).strip()
+    if not text:
+        sc = result.get("structuredContent")
+        text = json.dumps(sc if sc is not None else result, ensure_ascii=False, indent=2)[:4000]
+    return True, text
+
+
+def mcp_tool_call(mcp, timeout):
+    """MCP 서버의 tool 을 호출해 (ok, text). 세션은 짧게 캐시하고 실패 시 1회 재초기화."""
+    url = mcp.get("url")
+    tool = mcp.get("tool")
+    if not url or not tool:
+        return False, "mcp 설정에 url/tool 이 없습니다"
+    args = mcp.get("arguments") or mcp.get("args") or {}
+    base = {"Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream"}
+    for k, v in (mcp.get("headers") or {}).items():
+        base[str(k)] = str(v)
+
+    def _call(reinit):
+        with _mcp_lock:
+            sess = _mcp_sessions.get(url)
+            if reinit or not sess or time.time() - sess["ts"] > MCP_SESSION_TTL:
+                sess = _mcp_initialize(url, base, timeout)
+                _mcp_sessions[url] = sess
+        h = dict(base)
+        if sess.get("sid"):
+            h["Mcp-Session-Id"] = sess["sid"]
+        h["MCP-Protocol-Version"] = sess["proto"]
+        msg, _ = _mcp_post(url, h, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                    "params": {"name": tool, "arguments": args}}, timeout)
+        return msg
+
+    import urllib.error
+    try:
+        try:
+            msg = _call(False)
+        except urllib.error.HTTPError as he:
+            if he.code in (400, 404, 409):   # 세션 만료/무효 → 재초기화 후 1회 재시도
+                with _mcp_lock:
+                    _mcp_sessions.pop(url, None)
+                msg = _call(True)
+            else:
+                raise
+        return _mcp_text_from_result(msg)
+    except Exception as e:
+        return False, f"MCP 호출 실패: {type(e).__name__}"
+
+
+# ---- HTTP JSON 상태 폴링 --------------------------------------------------
+def http_status_fetch(http, timeout):
+    url = http.get("url")
+    if not url:
+        return False, "http 설정에 url 이 없습니다"
+    import urllib.request
+    headers = {str(k): str(v) for k, v in (http.get("headers") or {}).items()}
+    try:
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read(262144).decode("utf-8", "replace")
+    except Exception as e:
+        return False, f"상태 조회 실패: {type(e).__name__}"
+    raw = raw.strip()
+    try:
+        return True, json.dumps(json.loads(raw), ensure_ascii=False, indent=2)[:4000]
+    except ValueError:
+        return True, raw[:4000]   # JSON 이 아니면 원문 일부
+
+
+def get_status_for(rid):
+    e = _roster_entry(rid)
+    if not e:
+        return {"ok": False, "error": "없는 주민"}
+    st = e.get("status") or {}
+    if isinstance(st.get("mcp"), dict):
+        ok, text = mcp_tool_call(st["mcp"], STATUS_TIMEOUT)
+    elif isinstance(st.get("http"), dict):
+        ok, text = http_status_fetch(st["http"], STATUS_TIMEOUT)
+    else:
+        return {"ok": False, "error": "상태 설정 없음"}
+    out = {"ok": ok, "ts": time.time()}
+    out["text" if ok else "error"] = text
+    return out
+
+
+# ---- litellm 대화 (OpenAI 호환) -------------------------------------------
+def _litellm_endpoint():
+    u = LITELLM_URL.rstrip("/")
+    if u.endswith("/chat/completions"):
+        return u
+    if u.endswith("/v1"):
+        return u + "/chat/completions"
+    return u + "/v1/chat/completions"
+
+
+def chat_complete(rid, messages):
+    if not LITELLM_URL:
+        return {"ok": False, "error": "litellm 미설정 (PROXMOX_VILLAGE_LITELLM_URL)"}
+    e = _roster_entry(rid)
+    if not e:
+        return {"ok": False, "error": "없는 주민"}
+    chat = e.get("chat")
+    if not chat:
+        return {"ok": False, "error": "이 주민은 대화 설정이 없습니다"}
+    if chat is True:
+        chat = {}
+    model = (chat.get("model") or LITELLM_MODEL or "").strip()
+    if not model:
+        return {"ok": False, "error": "모델이 설정되지 않음 (chat.model 또는 PROXMOX_VILLAGE_LITELLM_MODEL)"}
+    sys_prompt = chat.get("system") or f"너는 '{e.get('name') or '마을 주민'}' 캐릭터야. 한국어로 친근하고 간결하게 답해."
+    msgs = [{"role": "system", "content": str(sys_prompt)[:4000]}]
+    if chat.get("context_status"):
+        st = get_status_for(rid)
+        if st.get("ok"):
+            msgs.append({"role": "system", "content": "[현재 상태]\n" + str(st.get("text", ""))[:2000]})
+    # 사용자/어시스턴트 메시지만 받아들이고 최근 16개·각 4000자로 제한
+    clean = []
+    for m in (messages or [])[-16:]:
+        if not isinstance(m, dict):
+            continue
+        role = m.get("role")
+        content = m.get("content")
+        if role in ("user", "assistant") and isinstance(content, str) and content.strip():
+            clean.append({"role": role, "content": content[:4000]})
+    if not clean:
+        return {"ok": False, "error": "보낼 메시지가 없습니다"}
+    msgs.extend(clean)
+    payload = {"model": model, "messages": msgs,
+               "temperature": chat.get("temperature", 0.6),
+               "max_tokens": int(chat.get("max_tokens") or 512), "stream": False}
+    import urllib.request
+    headers = {"Content-Type": "application/json"}
+    if LITELLM_KEY:
+        headers["Authorization"] = "Bearer " + LITELLM_KEY
+    try:
+        req = urllib.request.Request(_litellm_endpoint(),
+                                     data=json.dumps(payload).encode("utf-8"),
+                                     headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=CHAT_TIMEOUT) as r:
+            resp = json.loads(r.read().decode("utf-8", "replace"))
+    except Exception as e2:
+        return {"ok": False, "error": f"litellm 호출 실패: {type(e2).__name__}"}
+    try:
+        reply = resp["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        reply = (resp.get("error") or {}).get("message") if isinstance(resp, dict) else None
+        return {"ok": False, "error": str(reply or "litellm 응답 형식을 이해하지 못함")[:300]}
+    return {"ok": True, "reply": reply, "model": model}
+
+
+# ---------------------------------------------------------------------------
 # HTTP
 # ---------------------------------------------------------------------------
 _CTYPES = {
@@ -394,27 +700,42 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
-    def do_POST(self):
-        path = self.path.split("?", 1)[0]
-        if path != "/api/event":
-            self._send(404, "not found", "text/plain; charset=utf-8")
-            return
+    def _read_json_body(self, limit):
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = 0
-        if n <= 0 or n > EVENT_BODY_MAX:
-            self._send(400, json.dumps({"ok": False, "reason": "bad length"}), "application/json")
-            return
+        if n <= 0 or n > limit:
+            return None, "bad length"
         try:
             d = json.loads(self.rfile.read(n).decode("utf-8", "replace"))
-            if not isinstance(d, dict):
-                raise ValueError
         except ValueError:
-            self._send(400, json.dumps({"ok": False, "reason": "bad json"}), "application/json")
+            return None, "bad json"
+        if not isinstance(d, dict):
+            return None, "bad json"
+        return d, ""
+
+    def do_POST(self):
+        path = self.path.split("?", 1)[0]
+        if path == "/api/event":
+            d, err = self._read_json_body(EVENT_BODY_MAX)
+            if err:
+                self._send(400, json.dumps({"ok": False, "reason": err}), "application/json")
+                return
+            ev = add_event(d)
+            self._send(200, json.dumps({"ok": True, "id": ev["id"]}), "application/json")
             return
-        ev = add_event(d)
-        self._send(200, json.dumps({"ok": True, "id": ev["id"]}), "application/json")
+        # 캐릭터 대화(litellm) — body {rid, messages:[{role,content}]}. 서버가 대신
+        # litellm(OpenAI 호환)에 물어 답을 돌려준다. 엔드포인트·키는 서버만 가진다.
+        if path == "/api/chat":
+            d, err = self._read_json_body(CHAT_BODY_MAX)
+            if err:
+                self._send(400, json.dumps({"ok": False, "error": err}), "application/json; charset=utf-8")
+                return
+            out = chat_complete(d.get("rid"), d.get("messages"))
+            self._send(200, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
+            return
+        self._send(404, "not found", "text/plain; charset=utf-8")
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
@@ -433,13 +754,21 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             self._send(200, json.dumps({"ok": True}), "application/json")
             return
-        # 사용자 편집용 로스터(선택). 앱 폴더에 두면 주민 이름/종류/캐릭터를 덮어쓴다.
+        # 캐릭터 상태(MCP/HTTP) 조회 — 세부창이 연 주민만 폴링한다. 엔드포인트·키는
+        # 서버만 들고 있고, rid 로만 지목받아 대신 호출해 결과(텍스트)만 돌려준다.
+        if path == "/api/status":
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(self.path).query)
+            rid = (q.get("rid") or [""])[0]
+            self._send(200, json.dumps(get_status_for(rid), ensure_ascii=False),
+                       "application/json; charset=utf-8")
+            return
+        # 사용자 편집용 로스터(선택). 주민 이름/종류/캐릭터를 덮어쓴다. status/chat 의
+        # 엔드포인트·헤더는 빼고(서버 전용), has_status/has_chat/라벨만 정제해 내려 준다.
         if path == "/roster.json":
-            try:
-                with open(os.path.join(BASE_DIR, "roster.json"), "rb") as f:
-                    self._send(200, f.read(), "application/json; charset=utf-8")
-            except OSError:
-                self._send(404, "{}", "application/json; charset=utf-8")
+            body = roster_public_json()
+            self._send(200, body if body is not None else "{}",
+                       "application/json; charset=utf-8")
             return
         full = _safe_web_path(path)
         if not full:

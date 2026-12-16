@@ -224,6 +224,9 @@ function buildResidents(top, appsData) {
         char: mkChar(ov && ov.char, p.guest + p.name),
         hue: (ov && ov.hue != null) ? ov.hue : (hashHue(p.guest) + (hashInt(p.name) % 40) - 20 + 360) % 360,
         links: normLinks(ov && ov.links), overlay: normOverlay(ov && ov.overlay),
+        rid: (ov && ov.rid != null) ? ov.rid : null,         // 서버 로스터 인덱스(상태/대화 조회용)
+        hasStatus: !!(ov && ov.has_status), hasChat: !!(ov && ov.has_chat),
+        statusLabel: (ov && ov.status_label) || "", statusRefresh: (ov && ov.status_refresh) || 6,
       };
       groups.set(dispName, g);
     }
@@ -240,6 +243,8 @@ function buildResidents(top, appsData) {
       _type: g.type, _desc: g.desc, _char: g.char, _hue: g.hue,
       _app: false, instances: g.count,
       _links: g.links, _overlay: g.overlay,
+      _rid: g.rid, _hasStatus: g.hasStatus, _hasChat: g.hasChat,
+      _statusLabel: g.statusLabel, _statusRefresh: g.statusRefresh,
       cpu_percent: g.cpu, machine_percent: g.mach,
       guest: p.guest, guest_kind: p.guest_kind, guest_id: p.guest_id, guest_name: p.guest_name, name: p.name,
       _state: busyBucket(g.cpu), _prio: 1,
@@ -1030,7 +1035,7 @@ canvas.addEventListener("dblclick", (e) => {
   if (customPos.delete(v.unit._vk)) { saveCustomPos(); if (LAST_TOP) buildResidents(LAST_TOP, LAST_APPS); }
 });
 document.getElementById("panel-close").addEventListener("click", closePanel);
-function closePanel() { panel.hidden = true; selectedVk = null; }
+function closePanel() { stopStatusPoll(); panel.hidden = true; selectedVk = null; }
 
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
@@ -1061,7 +1066,7 @@ function positionPanel(v) {
   panel.style.visibility = vis || "";
 }
 
-function fillPanel(u) {
+function panelInfoHtml(u) {
   const st = u._state;
   const typeLabel = TYPE_ICON[u._type] ? u._type : (u._app ? "앱" : "프로세스");
   let rows;
@@ -1083,7 +1088,7 @@ function fillPanel(u) {
       <div class="meter"><span style="width:${Math.min(100, u.cpu_percent)}%;background:${bucketColor(st)}"></span></div>
       <p class="sub" style="margin-top:14px">프로세스 이름만 표시됩니다(명령줄 인자는 미수집·읽기 전용).</p>`;
   }
-  panelBody.innerHTML = `
+  return `
     <div class="pcard">
       <img class="portrait" src="/art/${u._char}/portrait.png" alt="">
       <div>
@@ -1095,18 +1100,57 @@ function fillPanel(u) {
     ${rows}`;
 }
 
-// 클릭으로 열기: 내용 채우고, 클릭한 캐릭터 옆에 띄운다.
+// 클릭으로 열기. 대화창이 있는 주민은 [프로필 | 대화] 탭으로 나눠 보여 준다.
+//  - 프로필 탭: 정보(#pinfo) + 내보내기/불러오기 + 실시간 상태(MCP/HTTP)
+//  - 대화 탭: litellm 대화창
+// 정보 영역만 #pinfo 로 감싸, 데이터 갱신(refresh) 때 그 부분만 다시 그리고
+// 상태창·대화 내역은 유지한다(입력 중이던 글이 날아가지 않게).
 function openResident(v) {
   const u = v.unit;
+  stopStatusPoll();
   selectedVk = u._vk;
-  fillPanel(u);
-  appendResidentActions(v);   // '외곽으로 내보내기' / '마을로 불러오기' 버튼
+  const hasChat = u._hasChat && u._rid != null;
+  if (hasChat) {
+    panelBody.innerHTML =
+      `<div class="ptabs">
+         <button class="ptab active" type="button" data-pane="profile">프로필</button>
+         <button class="ptab" type="button" data-pane="chat">💬 대화</button>
+       </div>
+       <div class="ppane" id="pane-profile"><div id="pinfo">${panelInfoHtml(u)}</div></div>
+       <div class="ppane" id="pane-chat" hidden></div>`;
+    const prof = document.getElementById("pane-profile");
+    appendResidentActions(v, prof);
+    appendResidentStatus(v, prof);
+    appendResidentChat(v, document.getElementById("pane-chat"));
+    wirePanelTabs();
+  } else {
+    panelBody.innerHTML = `<div id="pinfo">${panelInfoHtml(u)}</div>`;
+    appendResidentActions(v, panelBody);
+    appendResidentStatus(v, panelBody);
+  }
   panel.hidden = false;
   positionPanel(v);
 }
 
+// 프로필/대화 탭 전환 배선.
+function wirePanelTabs() {
+  const tabs = Array.from(panelBody.querySelectorAll(".ptab"));
+  for (const t of tabs) t.addEventListener("click", () => {
+    const pane = t.getAttribute("data-pane");
+    for (const x of tabs) x.classList.toggle("active", x === t);
+    const pp = document.getElementById("pane-profile"), pc = document.getElementById("pane-chat");
+    if (pp) pp.hidden = pane !== "profile";
+    if (pc) pc.hidden = pane !== "chat";
+    if (pane === "chat") {
+      const log = document.getElementById("pc-log"); if (log) log.scrollTop = log.scrollHeight;
+      const inp = document.getElementById("pc-input"); if (inp) inp.focus();
+    }
+    repositionOpenPanel();   // 탭에 따라 높이가 바뀌므로 화면 안으로 다시 보정
+  });
+}
+
 // 캐릭터 상태창 하단에 명령 버튼을 붙인다. 외곽에 나가 있으면 '불러오기', 아니면 '내보내기'.
-function appendResidentActions(v) {
+function appendResidentActions(v, container) {
   const vk = v.unit._vk, out = outside.has(vk);
   const box = document.createElement("div");
   box.className = "pactions";
@@ -1120,11 +1164,121 @@ function appendResidentActions(v) {
     closePanel();   // 걸어가는 모습이 보이도록 창을 닫는다
   });
   box.appendChild(btn);
-  panelBody.appendChild(box);
+  (container || panelBody).appendChild(box);
+}
+
+/* ---------- 캐릭터 상태(MCP/HTTP) + 대화(litellm) ----------
+ * 로스터에 status/chat 가 설정된 주민만 세부창에 '상태'·'대화' 영역을 보여 준다.
+ * 엔드포인트·키는 서버가 들고 있고, 프런트는 rid 로만 /api/status·/api/chat 를 부른다.
+ */
+let statusTimer = null;
+const chatHist = new Map();          // rid -> [{role,content}]  (세션 동안 대화 내역 유지)
+
+function stopStatusPoll() { if (statusTimer) { clearInterval(statusTimer); statusTimer = null; } }
+
+// MCP/HTTP 실시간 상태 섹션. 열려 있는 동안 status_refresh 주기로 /api/status 를 폴링.
+function appendResidentStatus(v, container) {
+  const u = v.unit;
+  if (!u._hasStatus || u._rid == null) return;
+  const box = document.createElement("div");
+  box.className = "pstatus";
+  box.innerHTML = `<div class="ps-head"><span class="ps-label">${esc(u._statusLabel || "현재 상태")}</span>`
+    + `<span class="ps-dot" id="ps-dot"></span></div>`
+    + `<pre class="ps-body" id="ps-body">불러오는 중…</pre>`;
+  (container || panelBody).appendChild(box);
+  const rid = u._rid;
+  const load = async () => {
+    const dot = document.getElementById("ps-dot"), body = document.getElementById("ps-body");
+    if (!body) return;   // 패널이 바뀌었으면 중단
+    try {
+      const j = await (await fetch("/api/status?rid=" + encodeURIComponent(rid), { cache: "no-store" })).json();
+      if (!document.getElementById("ps-body")) return;
+      if (j.ok) { body.textContent = j.text || "(내용 없음)"; if (dot) dot.className = "ps-dot ok"; }
+      else { body.textContent = "⚠ " + (j.error || "상태를 가져오지 못했습니다"); if (dot) dot.className = "ps-dot bad"; }
+    } catch (e) {
+      if (document.getElementById("ps-body")) { body.textContent = "⚠ 연결 실패"; if (dot) dot.className = "ps-dot bad"; }
+    }
+  };
+  load();
+  stopStatusPoll();
+  statusTimer = setInterval(load, Math.max(2, u._statusRefresh || 6) * 1000);
+}
+
+// litellm 대화창. chat 설정이 있는 주민만. 대화 내역은 rid 별로 세션 동안 유지.
+function appendResidentChat(v, container) {
+  const u = v.unit;
+  if (!u._hasChat || u._rid == null) return;
+  const rid = u._rid;
+  if (!chatHist.has(rid)) chatHist.set(rid, []);
+  const box = document.createElement("div");
+  box.className = "pchat";
+  box.innerHTML = `<div class="pc-head">💬 ${esc(u._name)}에게 말 걸기</div>`
+    + `<div class="pc-log" id="pc-log"></div>`
+    + `<form class="pc-form" id="pc-form" autocomplete="off">`
+    + `<input class="pc-input" id="pc-input" type="text" placeholder="메시지를 입력…" maxlength="2000">`
+    + `<button class="pc-send" id="pc-send" type="submit">보내기</button></form>`;
+  (container || panelBody).appendChild(box);
+  renderChatLog(rid);
+  const form = document.getElementById("pc-form");
+  form.addEventListener("submit", (e) => { e.preventDefault(); sendChat(rid); });
+}
+
+function renderChatLog(rid) {
+  const log = document.getElementById("pc-log");
+  if (!log) return;
+  const hist = chatHist.get(rid) || [];
+  log.innerHTML = "";
+  if (!hist.length) {
+    const hint = document.createElement("div");
+    hint.className = "pc-hint"; hint.textContent = "무엇이든 물어보세요. 이 주민이 답합니다.";
+    log.appendChild(hint);
+  }
+  for (const m of hist) {
+    const row = document.createElement("div");
+    row.className = "pc-msg " + (m.role === "user" ? "me" : "bot");
+    row.textContent = m.content;
+    log.appendChild(row);
+  }
+  log.scrollTop = log.scrollHeight;
+}
+
+async function sendChat(rid) {
+  const input = document.getElementById("pc-input"), send = document.getElementById("pc-send");
+  if (!input) return;
+  const text = input.value.trim();
+  if (!text) return;
+  const hist = chatHist.get(rid) || [];
+  hist.push({ role: "user", content: text });
+  chatHist.set(rid, hist);
+  input.value = "";
+  input.disabled = true; if (send) send.disabled = true;
+  renderChatLog(rid);
+  // '입력 중…' 표시
+  const log = document.getElementById("pc-log");
+  let typing = null;
+  if (log) { typing = document.createElement("div"); typing.className = "pc-msg bot typing"; typing.textContent = "…"; log.appendChild(typing); log.scrollTop = log.scrollHeight; }
+  try {
+    const j = await (await fetch("/api/chat", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rid, messages: hist.slice(-16) }),
+    })).json();
+    if (j.ok) hist.push({ role: "assistant", content: j.reply || "(빈 응답)" });
+    else hist.push({ role: "assistant", content: "⚠ " + (j.error || "답하지 못했어요") });
+  } catch (e) {
+    hist.push({ role: "assistant", content: "⚠ 연결 실패" });
+  }
+  chatHist.set(rid, hist);
+  // 현재도 같은 주민 창이 열려 있을 때만 다시 그린다
+  if (document.getElementById("pc-log")) {
+    renderChatLog(rid);
+    const inp = document.getElementById("pc-input"), snd = document.getElementById("pc-send");
+    if (inp) { inp.disabled = false; inp.focus(); } if (snd) snd.disabled = false;
+  }
 }
 
 // 상단 '🏕 외곽 N' 배지 클릭 → 외곽에 나간 주민 목록(개별/전체 불러오기).
 function openOutsideList() {
+  stopStatusPoll();
   selectedVk = null;
   const outs = [];
   for (const v of residents.values()) if (v.unit && outside.has(v.unit._vk)) outs.push(v);
@@ -1213,7 +1367,10 @@ async function refresh() {
 
   if (selectedVk && !panel.hidden) {
     const v = residents.get(selectedVk);
-    if (v) fillPanel(v.unit); else closePanel();   // 내용만 갱신(위치는 그대로)
+    const info = document.getElementById("pinfo");
+    // 정보(#pinfo)만 갱신하고 상태창·대화창 DOM 은 그대로 둔다.
+    if (v && info) info.innerHTML = panelInfoHtml(v.unit);
+    else if (!v) closePanel();
   }
   schedule(Math.max(2000, (top.ttl || 3) * 1000));
 }

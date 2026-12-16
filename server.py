@@ -673,6 +673,9 @@ def get_status_for(cid):
         ok, text = http_status_fetch(st["http"], STATUS_TIMEOUT)
     else:
         return {"ok": False, "error": "상태 설정 없음"}
+    # status.show 가 있으면 그 필드만 추려 보여 준다(민감한 경로·목록 노출 방지).
+    if ok and isinstance(st.get("show"), list):
+        text = _apply_show(text, st["show"])
     out = {"ok": ok, "ts": time.time()}
     out["text" if ok else "error"] = text
     return out
@@ -698,9 +701,38 @@ def _truthy(v):
     return v is not None
 
 
+def _dig(data, dotted):
+    """점(.)으로 이어진 중첩 경로로 값을 찾는다. 예: "counts.pending".
+    찾으면 (True, 값), 없으면 (False, None)."""
+    cur = data
+    for part in str(dotted).split("."):
+        if isinstance(cur, dict) and part in cur:
+            cur = cur[part]
+        else:
+            return (False, None)
+    return (True, cur)
+
+
+def _apply_show(text, show):
+    """상태 결과(JSON)에서 show 에 적힌 경로만 추려 {경로: 값} 로 다시 보여 준다.
+    JSON 이 아니거나 하나도 못 찾으면 원문을 그대로 둔다."""
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return text
+    out = {}
+    for path in show:
+        ok, val = _dig(data, path)
+        if ok:
+            out[str(path)] = val
+    if not out:
+        return text
+    return json.dumps(out, ensure_ascii=False, indent=2)[:4000]
+
+
 def _eval_live(status_cfg, text):
     """상태 결과(JSON 문자열)에서 '재생/활성 여부' boolean 을 뽑는다.
-    status.live 가 {"field":"playing"} 이면 그 필드의 truthy 여부,
+    status.live 가 {"field":"playing"} 이면 그 필드(중첩 경로 "a.b" 도 됨)의 truthy 여부,
     live:true 면 흔한 필드(playing/sessions/...)를 순서대로 본다. 못 뽑으면 None."""
     live = status_cfg.get("live")
     if isinstance(live, dict) and live.get("field"):
@@ -716,8 +748,9 @@ def _eval_live(status_cfg, text):
     if not isinstance(data, dict):
         return None
     for f in fields:
-        if f in data:
-            return bool(_truthy(data[f]))
+        ok, val = _dig(data, f)
+        if ok:
+            return bool(_truthy(val))
     return False
 
 

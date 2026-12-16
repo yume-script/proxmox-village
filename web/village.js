@@ -885,9 +885,13 @@ function drawResident(v, now) {
   const u = v.unit;
   const st = u._state;
   const ep = v._ep || { wx: v.wx, wy: v.wy, moving: false, talking: false, dir: 0 };
+  // 쉬는 주민(한가함·쉬는 중)이 가만히 있으면 바닥에 '앉은' 모습으로(차분한 sleep 스프라이트를
+  // 다리 쪽을 잘라 낮춰 앉힌다). 이동·대화·작업 중이면 서 있는 자세 그대로.
+  const resting = !ep.moving && !ep.talking && (st === "idle" || st === "sleep");
   // 심부름 중: 이동 중이면 걷기, 전달 중이면 손 드는 포즈
   const pose = ep.moving ? (Math.floor(now / 170) % 2 ? "walkA" : "walkB")
              : ep.talking ? "raise"
+             : resting ? "sleep"
              : poseFor(st, now, v.phase);
   const img = tinted(u._char, pose, u._hue, st === "down");
   const nat = poseImg(u._char, pose);
@@ -901,12 +905,15 @@ function drawResident(v, now) {
   const refH = (refNat && refNat.naturalHeight) ? refNat.naturalHeight : nat.naturalHeight;
   const h = H_SPRITE * SCALE * (nat.naturalHeight / refH);
   const w = h * (nat.naturalWidth / nat.naturalHeight);
-  const bobAmp = ep.moving ? 4.5 : (st === "sleep" || st === "down" ? 0.5 : st === "idle" ? 2 : 3.5);
+  const bobAmp = ep.moving ? 4.5 : (resting || st === "down" ? 0.5 : 3.5);
   const bob = Math.sin(now * (ep.moving ? 0.013 : 0.004) + v.phase) * bobAmp * SCALE;
   const cx = sx(ep.wx), footY = sy(ep.wy) + bob;
-  const x = cx - w / 2, y = footY - h;
+  // 앉은 자세: 스프라이트 아래쪽(다리)을 잘라 내고 몸을 바닥 가까이 낮춰 '앉은' 느낌을 준다.
+  const sitCut = resting ? 0.32 : 0;
+  const drawH = h * (1 - sitCut);
+  const x = cx - w / 2, y = footY - drawH;
   const fade = Math.min(1, (now - v.appear) / 450);
-  v._hit = { x: x - 6, y: y - 4, w: w + 12, h: h + 34 };
+  v._hit = { x: x - 6, y: y - 4, w: w + 12, h: drawH + 34 };
 
   ctx.globalAlpha = fade * (st === "down" ? 0.6 : 1);
   ctx.fillStyle = "rgba(0,0,0,0.22)";
@@ -924,9 +931,10 @@ function drawResident(v, now) {
 
   const flip = ep.dir < 0;   // 왼쪽으로 이동 중이면 좌우 반전해 가는 방향을 본다
   if (flip) { ctx.save(); ctx.translate(cx, 0); ctx.scale(-1, 1); ctx.translate(-cx, 0); }
-  ctx.drawImage(img, x, y, w, h);
+  if (sitCut > 0) ctx.drawImage(img, 0, 0, img.width, img.height * (1 - sitCut), x, y, w, drawH);
+  else ctx.drawImage(img, x, y, w, h);
   if (flip) ctx.restore();
-  if (selectedVk === u._vk) { ctx.strokeStyle = "#ffd27a"; ctx.lineWidth = 2; ctx.strokeRect(x - 3, y - 3, w + 6, h + 6); }
+  if (selectedVk === u._vk) { ctx.strokeStyle = "#ffd27a"; ctx.lineWidth = 2; ctx.strokeRect(x - 3, y - 3, w + 6, drawH + 6); }
   ctx.globalAlpha = 1;
 
   // 심부름 중 '자료를 들고 가는' 아이콘: 진행 방향 손 높이에서 살짝 흔들린다.

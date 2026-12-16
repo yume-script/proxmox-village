@@ -104,7 +104,9 @@ def load_apps(path):
                      "hue": e.get("hue"), "match": matches,
                      "show_down": e.get("show_down", True),
                      # 생활 연출(표시 전용, 읽기 전용): 다른 캐릭터로 전달·머리 위 오버레이.
-                     "links": e.get("links"), "overlay": e.get("overlay")})
+                     "links": e.get("links"), "overlay": e.get("overlay"),
+                     # 세부창 상태(MCP/HTTP)·대화(litellm) 설정(서버 전용 — 결과엔 안 실림).
+                     "status": e.get("status"), "chat": e.get("chat")})
     return apps
 
 

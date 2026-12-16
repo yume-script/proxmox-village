@@ -3,11 +3,19 @@
   "_show_down": "show_down(기본 true): 못 찾았을 때 '멈춤(회색)' 으로라도 보일지. 여러 호스트에 같은 목록을 두고 '여기서 도는 것만' 보이게 하려면 false. (docker 는 컨테이너가 이 호스트에 있으면 멈춰도 보이고, 아예 없으면 자동으로 안 보입니다.)",
   "_연출": "links: 이 캐릭터가 바빠지면(CPU↑) 대상에게 아이콘을 전달하는 애니메이션 [{\"to\":\"대상이름\",\"icon\":\"📚\"}]. overlay: 바쁠 때 머리 위에 뜨는 화면/아이콘(\"📺\" 또는 {\"icon\":\"📺\",\"label\":\"재생중\"}). 대상이름은 다른 주민의 표시 이름. 정확한 사건은 서버의 POST /api/event {\"from\":\"A\",\"to\":\"B\",\"kind\":\"책 1권\",\"icon\":\"📚\"} 로도 보낼 수 있음(읽기 전용 연출).",
   "_char": "char: 캐릭터 도트 지정(선택, 생략하면 이름 해시로 자동 배정). 던전·판타지 캐릭터 30종: ad_sword, ad_goddess, ad_smith, ad_mage, ad_elf, ad_support, ad_warrior, ad_rogue, ad_paladin, ad_bard, ad_alche, ad_beast, ad_spear, ad_darkmg, ad_dancer, ad_priest, ad_berserk, ad_spirit, ad_captain, ad_rookie, ad_fox, ad_hunter, ad_maid, ad_cook, ad_clerk, ad_noble, ad_dragon, ad_cat, ad_ranger, ad_amazon.",
+  "_status_설명": "status(선택): 세부창에 '현재 상태'를 실시간으로 띄움. MCP 서버가 있으면 status.mcp, 없으면 status.http(JSON/텍스트 폴링). 엔드포인트·토큰은 서버(이 컨테이너)만 들고 있고 브라우저로는 절대 안 나갑니다. label=제목, refresh=갱신 주기(초). 예) \"status\": {\"mcp\": {\"url\": \"http://127.0.0.1:9100/mcp\", \"tool\": \"get_status\", \"args\": {}, \"headers\": {\"Authorization\": \"Bearer ...\"}}, \"label\": \"업로드 상태\", \"refresh\": 5}  또는  \"status\": {\"http\": {\"url\": \"http://127.0.0.1:9200/stats\", \"headers\": {}}, \"label\": \"상태\", \"refresh\": 6}",
+  "_chat_설명": "chat(선택): 세부창에 '대화' 탭을 열어 litellm(OpenAI 호환 프록시)로 캐릭터와 대화. 켜려면 \"chat\": true 또는 세부 설정 객체. litellm 주소·키는 scripts/proxmox-village.env 의 PROXMOX_VILLAGE_LITELLM_* 로 서버에만 둡니다. 예) \"chat\": {\"model\": \"gpt-4o-mini\", \"system\": \"너는 업로드 요정이야\", \"context_status\": true}  (context_status=true 면 위 status 결과를 대화 맥락에 넣어 줌). status·chat 둘 다 없는 캐릭터는 세부창에 상태·대화가 안 보입니다.",
+  "_roster_선택": "roster.json 은 이제 선택입니다. 단일 호스트라면 이 apps.json 하나로 상태·대화까지 다 됩니다. host-wide `top` 프로세스 이름만 꾸미고 싶을 때(앱 수집기로 못 집는 것)에만 roster.json 을 추가로 쓰세요. roster.example.json 참고.",
   "apps": [
     { "name": "litellm 프록시",  "type": "web",   "char": "ad_spirit", "desc": "LLM 프록시(docker)", "match": ["litellm"] },
     { "name": "vaultwarden",    "type": "db",    "char": "ad_rogue",  "desc": "비밀번호 금고(docker)", "match": ["vaultwarden"] },
     { "name": "디스코드봇",       "type": "bot",   "char": "ad_bard",   "desc": "Proxmox 관리 봇", "match": ["discord_bot_v2", "/mnt/discord_bot_v2"] },
     { "name": "YM Player",      "type": "media", "char": "ad_dancer", "desc": "미디어 서버", "match": ["/mnt/ym_player", "ym_player"], "show_down": false, "overlay": { "icon": "📺", "label": "재생중" } },
+    { "name": "텔레그램 업로더",   "type": "bot",   "char": "ad_fox",     "desc": "텔레그램 업로드 요정", "match": ["tgup", "/mnt/telegram-upload"],
+      "status": { "mcp": { "url": "http://127.0.0.1:9100/mcp", "tool": "get_status", "args": {} }, "label": "업로드 상태", "refresh": 5 },
+      "chat": { "system": "너는 '텔레그램 업로더' 캐릭터야. 업로드 진행 상황을 친근하게 알려 줘.", "context_status": true } },
+    { "name": "백업요정",         "type": "backup", "char": "ad_support", "desc": "rclone 백업", "match": ["rclone"],
+      "status": { "http": { "url": "http://127.0.0.1:9200/stats" }, "label": "백업 진행", "refresh": 8 } },
     { "name": "책 비서",         "type": "bot",   "char": "ad_support", "desc": "들어온 책을 담당 웹에 전달", "match": ["/mnt/bookoasis_assistant"], "links": [{ "to": "BookOasis", "icon": "📚", "say": "새 책 왔어요!", "reply": "고마워요, 정리할게요!" }] }
   ]
 }

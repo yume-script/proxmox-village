@@ -39,6 +39,7 @@ import socket
 import subprocess
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import appsource
@@ -267,8 +268,14 @@ def get_apps_snapshot():
         peers = []
         try:
             apps = appsource.scan(cfg) if cfg else []
+            cfg_by_name = {a.get("name"): a for a in cfg}
             for a in apps:
                 a["host"] = host
+                # 이 앱에 status/chat 설정이 있으면 세부창에 상태창·대화창을 띄울 수 있게 표시.
+                # 엔드포인트·키는 서버만 들고 있고, cid(=a#이름) 로만 조회받는다.
+                c = cfg_by_name.get(a.get("name"))
+                if c:
+                    annotate_status_chat(a, c, "a#" + str(a.get("name")))
             payload = {"ok": True, "configured": len(cfg), "host": host,
                        "ts": now, "ttl": CACHE_TTL, "apps": apps, "peers": peers}
         except Exception as e:  # /proc 읽기 실패 등은 치명적이지 않게
@@ -276,7 +283,7 @@ def get_apps_snapshot():
                        "ts": now, "ttl": CACHE_TTL, "apps": [], "peers": peers}
         # 이웃 컨테이너의 앱 수집기 합치기(읽기 전용 HTTP). 실패하면 직전 성공분을
         # 재사용해 주민이 깜빡이지 않게 한다("sticky").
-        for url in APP_PEERS:
+        for pidx, url in enumerate(APP_PEERS):
             info = {"url": url, "ok": False}
             peer_apps = None
             try:
@@ -287,6 +294,10 @@ def get_apps_snapshot():
                 peer_apps = []
                 for a in (pj.get("apps") or []):
                     a.setdefault("host", phost)
+                    # 다른 컨테이너 앱의 상태/대화는 그 peer 가 설정을 들고 있다. 메인은
+                    # cid 에 peer 번호를 붙여 두고, 조회 시 그 peer 로 프록시한다.
+                    if a.get("cid"):
+                        a["cid"] = "p#" + str(pidx) + "#" + a["cid"]
                     peer_apps.append(a)
                 _peer_cache[url] = {"ts": now, "apps": peer_apps, "host": phost}
                 info.update(ok=True, host=phost, count=len(peer_apps))
@@ -404,26 +415,36 @@ def _load_roster_cfg():
         for i, e in enumerate(raw):
             if not isinstance(e, dict):
                 continue
-            rid = len(entries)
             entries.append(e)
             pub = {k: v for k, v in e.items() if k not in ("status", "chat")}
-            pub["rid"] = rid
-            st = e.get("status")
-            if isinstance(st, dict) and (st.get("mcp") or st.get("http")):
-                pub["has_status"] = True
-                if st.get("label"):
-                    pub["status_label"] = str(st["label"])[:40]
-                try:
-                    pub["status_refresh"] = max(2, int(st.get("refresh") or 6))
-                except (ValueError, TypeError):
-                    pub["status_refresh"] = 6
-            if isinstance(e.get("chat"), (dict, bool)) and e.get("chat"):
-                pub["has_chat"] = True
+            annotate_status_chat(pub, e, "r#" + str(len(entries) - 1))
             public.append(pub)
         out = {"residents": public, "only_named": only_named} if shape == "object" else public
         _roster_cfg.update(mtime=mtime, entries=entries, public=out,
                            shape=shape, only_named=only_named)
         return _roster_cfg
+
+
+def annotate_status_chat(pub, e, cid):
+    """설정 e 의 status/chat 여부를 브라우저용 dict(pub)에 표시한다(엔드포인트·키는 빼고).
+    상태나 대화가 하나라도 있으면 cid(상태/대화 조회용 식별자)를 붙인다."""
+    has = False
+    st = e.get("status")
+    if isinstance(st, dict) and (st.get("mcp") or st.get("http")):
+        pub["has_status"] = True
+        has = True
+        if st.get("label"):
+            pub["status_label"] = str(st["label"])[:40]
+        try:
+            pub["status_refresh"] = max(2, int(st.get("refresh") or 6))
+        except (ValueError, TypeError):
+            pub["status_refresh"] = 6
+    if isinstance(e.get("chat"), (dict, bool)) and e.get("chat"):
+        pub["has_chat"] = True
+        has = True
+    if has:
+        pub["cid"] = cid
+    return pub
 
 
 def roster_public_json():
@@ -433,12 +454,20 @@ def roster_public_json():
     return json.dumps(cfg["public"], ensure_ascii=False)
 
 
-def _roster_entry(rid):
+def _roster_entry(idx):
     cfg = _load_roster_cfg()
     try:
-        return cfg["entries"][int(rid)]
+        return cfg["entries"][int(idx)]
     except (ValueError, TypeError, IndexError):
         return None
+
+
+def _app_entry(name):
+    """apps.json 설정에서 표시 이름이 name 인 항목(status/chat 포함)을 찾는다."""
+    for a in _load_apps_cfg():
+        if a.get("name") == name:
+            return a
+    return None
 
 
 # ---- MCP 클라이언트 (Streamable HTTP, JSON-RPC) ---------------------------
@@ -567,10 +596,61 @@ def http_status_fetch(http, timeout):
         return True, raw[:4000]   # JSON 이 아니면 원문 일부
 
 
-def get_status_for(rid):
-    e = _roster_entry(rid)
-    if not e:
+def _resolve_cid(cid):
+    """통합 cid 문자열을 해석한다.
+      r#<i>          → roster.json 항목 i
+      a#<name>       → apps.json 항목(표시 이름 name)
+      p#<idx>#<rest> → peer(APP_PEERS[idx]) 에게 넘겨야 하는 원격 cid
+    돌려주는 값: ("local", 설정dict) | ("peer", (peer_url, rest_cid)) | (None, None)"""
+    cid = str(cid or "")
+    if cid.startswith("r#"):
+        return ("local", _roster_entry(cid[2:]))
+    if cid.startswith("a#"):
+        return ("local", _app_entry(cid[2:]))
+    if cid.startswith("p#"):
+        rest = cid[2:]
+        pidx, _, sub = rest.partition("#")
+        try:
+            url = APP_PEERS[int(pidx)]
+        except (ValueError, IndexError):
+            return (None, None)
+        if not sub:
+            return (None, None)
+        return ("peer", (url, sub))
+    return (None, None)
+
+
+def _peer_get_json(url, path, timeout):
+    import urllib.request
+    try:
+        req = urllib.request.Request(url.rstrip("/") + path, method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read(262144).decode("utf-8", "replace"))
+    except Exception as e:
+        return {"ok": False, "error": f"peer 조회 실패: {type(e).__name__}"}
+
+
+def _peer_post_json(url, path, body, timeout):
+    import urllib.request
+    try:
+        req = urllib.request.Request(
+            url.rstrip("/") + path,
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read(262144).decode("utf-8", "replace"))
+    except Exception as e:
+        return {"ok": False, "error": f"peer 호출 실패: {type(e).__name__}"}
+
+
+def get_status_for(cid):
+    kind, data = _resolve_cid(cid)
+    if kind == "peer":
+        url, sub = data
+        return _peer_get_json(url, "/api/status?id=" + urllib.parse.quote(sub), STATUS_TIMEOUT + 2)
+    if kind != "local" or not data:
         return {"ok": False, "error": "없는 주민"}
+    e = data
     st = e.get("status") or {}
     if isinstance(st.get("mcp"), dict):
         ok, text = mcp_tool_call(st["mcp"], STATUS_TIMEOUT)
@@ -593,12 +673,22 @@ def _litellm_endpoint():
     return u + "/v1/chat/completions"
 
 
-def chat_complete(rid, messages):
+def chat_complete(cid, messages):
+    kind, data = _resolve_cid(cid)
+    if kind == "peer":
+        url, sub = data
+        clean_msgs = []
+        for m in (messages or [])[-16:]:
+            if isinstance(m, dict) and m.get("role") in ("user", "assistant") \
+                    and isinstance(m.get("content"), str):
+                clean_msgs.append({"role": m["role"], "content": m["content"][:4000]})
+        return _peer_post_json(url, "/api/chat",
+                               {"id": sub, "messages": clean_msgs}, CHAT_TIMEOUT + 4)
     if not LITELLM_URL:
         return {"ok": False, "error": "litellm 미설정 (PROXMOX_VILLAGE_LITELLM_URL)"}
-    e = _roster_entry(rid)
-    if not e:
+    if kind != "local" or not data:
         return {"ok": False, "error": "없는 주민"}
+    e = data
     chat = e.get("chat")
     if not chat:
         return {"ok": False, "error": "이 주민은 대화 설정이 없습니다"}
@@ -610,7 +700,7 @@ def chat_complete(rid, messages):
     sys_prompt = chat.get("system") or f"너는 '{e.get('name') or '마을 주민'}' 캐릭터야. 한국어로 친근하고 간결하게 답해."
     msgs = [{"role": "system", "content": str(sys_prompt)[:4000]}]
     if chat.get("context_status"):
-        st = get_status_for(rid)
+        st = get_status_for(cid)
         if st.get("ok"):
             msgs.append({"role": "system", "content": "[현재 상태]\n" + str(st.get("text", ""))[:2000]})
     # 사용자/어시스턴트 메시지만 받아들이고 최근 16개·각 4000자로 제한
@@ -725,14 +815,14 @@ class Handler(BaseHTTPRequestHandler):
             ev = add_event(d)
             self._send(200, json.dumps({"ok": True, "id": ev["id"]}), "application/json")
             return
-        # 캐릭터 대화(litellm) — body {rid, messages:[{role,content}]}. 서버가 대신
+        # 캐릭터 대화(litellm) — body {id, messages:[{role,content}]}. 서버가 대신
         # litellm(OpenAI 호환)에 물어 답을 돌려준다. 엔드포인트·키는 서버만 가진다.
         if path == "/api/chat":
             d, err = self._read_json_body(CHAT_BODY_MAX)
             if err:
                 self._send(400, json.dumps({"ok": False, "error": err}), "application/json; charset=utf-8")
                 return
-            out = chat_complete(d.get("rid"), d.get("messages"))
+            out = chat_complete(d.get("id"), d.get("messages"))
             self._send(200, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
             return
         self._send(404, "not found", "text/plain; charset=utf-8")
@@ -755,12 +845,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps({"ok": True}), "application/json")
             return
         # 캐릭터 상태(MCP/HTTP) 조회 — 세부창이 연 주민만 폴링한다. 엔드포인트·키는
-        # 서버만 들고 있고, rid 로만 지목받아 대신 호출해 결과(텍스트)만 돌려준다.
+        # 서버만 들고 있고, cid(id) 로만 지목받아 대신 호출해 결과(텍스트)만 돌려준다.
         if path == "/api/status":
             from urllib.parse import parse_qs, urlparse
             q = parse_qs(urlparse(self.path).query)
-            rid = (q.get("rid") or [""])[0]
-            self._send(200, json.dumps(get_status_for(rid), ensure_ascii=False),
+            cid = (q.get("id") or [""])[0]
+            self._send(200, json.dumps(get_status_for(cid), ensure_ascii=False),
                        "application/json; charset=utf-8")
             return
         # 사용자 편집용 로스터(선택). 주민 이름/종류/캐릭터를 덮어쓴다. status/chat 의

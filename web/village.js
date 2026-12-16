@@ -25,6 +25,13 @@ const CHARS = [
 const POSES = ["idle", "work", "walkA", "walkB", "raise", "sleep", "portrait"];
 const H_SPRITE = 128;
 let BGW = 1672, BGH = 941;
+// 배경 가운데의 '마을' 영역(화면을 꽉 채우는 부분). 배경 이미지는 이보다 크고(외곽 포함),
+// 바깥 지역은 평소 화면 밖에 있다가 '일 없는 주민을 밖으로' 보낼 때 쓰인다.
+const VILLAGE_W = 1672, VILLAGE_H = 941;
+let VX = 0, VY = 0;                 // 전체 배경 안에서 마을 영역의 좌상단(resize에서 계산)
+// 분수 분사 지점(마을 좌표 기준) — 물이 여기서 위로 솟고, 높이는 호스트 CPU에 비례.
+const FOUNTAIN = { x: 836, y: 352 };
+let waterLevel = 0;                 // 0~1, 목표(CPU)로 부드럽게 수렴
 
 const KIND_WORD = { ct: "컨테이너", vm: "가상머신", host: "호스트", etc: "기타" };
 const TYPE_ICON = { docker: "🐳", app: "📦", bot: "🤖", cron: "⏰", rclone: "☁️",
@@ -130,11 +137,13 @@ function feedWidthPx() {
 }
 function visibleWorldRect() {
   // 현재 화면에 보이는 월드(배경) 좌표 영역 — 배경 밖은 잘라낸다.
+  // 주민은 '마을 영역'과 '화면에 보이는 영역'의 교집합 안에만 배치(외곽은 비워 둔다).
+  const vw = Math.min(VILLAGE_W, BGW), vh = Math.min(VILLAGE_H, BGH);
   return {
-    left: Math.max(0, (-OFFX) / SCALE),
-    top: Math.max(0, (-OFFY) / SCALE),
-    right: Math.min(BGW, (Wc - OFFX) / SCALE),
-    bottom: Math.min(BGH, (Hc - OFFY) / SCALE),
+    left: Math.max(VX, (-OFFX) / SCALE),
+    top: Math.max(VY, (-OFFY) / SCALE),
+    right: Math.min(VX + vw, (Wc - OFFX) / SCALE),
+    bottom: Math.min(VY + vh, (Hc - OFFY) / SCALE),
   };
 }
 function buildSlots() {
@@ -573,14 +582,56 @@ function resize() {
   canvas.width = Math.round(Wc * DPR);
   canvas.height = Math.round(Hc * DPR);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  SCALE = Math.max(Wc / BGW, Hc / BGH);
-  OFFX = (Wc - BGW * SCALE) / 2;
-  OFFY = (Hc - BGH * SCALE) / 2;
+  // 가운데 '마을' 영역이 화면을 꽉 채우도록 스케일(외곽은 화면 밖으로 넘어간다).
+  const vw = Math.min(VILLAGE_W, BGW), vh = Math.min(VILLAGE_H, BGH);
+  VX = (BGW - vw) / 2; VY = (BGH - vh) / 2;
+  SCALE = Math.max(Wc / vw, Hc / vh);
+  OFFX = Wc / 2 - (VX + vw / 2) * SCALE;   // 마을 중심을 화면 중심에
+  OFFY = Hc / 2 - (VY + vh / 2) * SCALE;
   relayout();   // 화면 크기가 바뀌면 보이는 영역 기준으로 슬롯을 다시 잡는다.
   if (typeof repositionOpenPanel === "function") repositionOpenPanel();
 }
 const sx = (x) => OFFX + x * SCALE;
 const sy = (y) => OFFY + y * SCALE;
+
+/* ---------- 분수대 (호스트 CPU → 물높이) ---------- */
+function drawFountain(now) {
+  const host = (LAST_TOP && typeof LAST_TOP.host_percent === "number") ? LAST_TOP.host_percent : null;
+  const target = host == null ? 0 : Math.max(0, Math.min(1, host / 100));
+  waterLevel += (target - waterLevel) * 0.06;         // 부드럽게 수렴
+  if (host == null && waterLevel < 0.005) return;      // CPU 데이터 없으면 분사 생략
+  const fx = sx(VX + FOUNTAIN.x), fy = sy(VY + FOUNTAIN.y);
+  const maxH = 240;                                    // 100% CPU 일 때 물기둥 높이(월드)
+  const h = (14 + waterLevel * maxH) * SCALE;
+  const w = (10 + waterLevel * 12) * SCALE;
+  const sway = Math.sin(now / 260) * 2 * SCALE;
+  ctx.save();
+  const grad = ctx.createLinearGradient(0, fy - h, 0, fy);
+  grad.addColorStop(0, "rgba(200,240,255,0.12)");
+  grad.addColorStop(0.5, "rgba(120,205,240,0.72)");
+  grad.addColorStop(1, "rgba(88,184,230,0.9)");
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(fx - w / 2, fy);
+  ctx.quadraticCurveTo(fx - w * 0.28 + sway, fy - h * 0.6, fx + sway * 0.5, fy - h);
+  ctx.quadraticCurveTo(fx + w * 0.28 + sway, fy - h * 0.6, fx + w / 2, fy);
+  ctx.closePath();
+  ctx.fill();
+  // 꼭대기 물보라
+  const n = 5 + Math.round(waterLevel * 8);
+  for (let i = 0; i < n; i++) {
+    const t = (now / 600 + i / n) % 1;
+    const sp = (i / n - 0.5);
+    const dx = sp * w * 1.5 + sway;
+    const dy = -h - t * 26 * SCALE + Math.abs(sp) * 12 * SCALE;
+    const r = (2.2 + (1 - t) * 2) * SCALE;
+    ctx.fillStyle = `rgba(214,242,255,${0.85 * (1 - t)})`;
+    ctx.beginPath(); ctx.arc(fx + dx, fy + dy, r, 0, 7); ctx.fill();
+  }
+  ctx.fillStyle = "rgba(255,255,255,0.5)";
+  ctx.beginPath(); ctx.ellipse(fx, fy, w * 0.5, 3 * SCALE, 0, 0, 7); ctx.fill();
+  ctx.restore();
+}
 
 /* ---------- 그리기 ---------- */
 function draw(now) {
@@ -588,6 +639,7 @@ function draw(now) {
   if (!imgReady) { requestAnimationFrame(draw); return; }
   const bg = IMG["art/background.png"];
   if (bg && bg.naturalWidth) ctx.drawImage(bg, OFFX, OFFY, BGW * SCALE, BGH * SCALE);
+  drawFountain(now);   // 분수 물기둥(호스트 CPU에 비례) — 배경 위, 주민 아래
   const list = Array.from(residents.values());
   for (const v of list) v._ep = courierPos(v, now);   // 심부름 중이면 이동한 위치
   list.sort((a, b) => a._ep.wy - b._ep.wy);

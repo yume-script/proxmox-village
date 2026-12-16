@@ -189,19 +189,39 @@ function buildResidents(top, appsData) {
     });
   }
 
-  units.sort((a, b) => a._prio - b._prio || (b.cpu_percent || 0) - (a.cpu_percent || 0));
+  // 배치 순서(새 주민에게 빈 슬롯을 줄 때만 쓰는 순서). CPU 로 정렬하면 매 갱신마다
+  // 자리가 바뀌므로, CPU 가 아니라 안정적인 키(우선순위→vk)로만 정렬한다.
+  units.sort((a, b) => a._prio - b._prio || (a._vk < b._vk ? -1 : a._vk > b._vk ? 1 : 0));
+
   const live = new Set();
-  units.forEach((u, i) => {
+  for (const u of units) {
     live.add(u._vk);
     let v = residents.get(u._vk);
-    if (!v) { v = { phase: Math.random() * Math.PI * 2, appear: performance.now() }; residents.set(u._vk, v); }
+    if (!v) { v = { phase: Math.random() * Math.PI * 2, appear: performance.now(), slot: null }; residents.set(u._vk, v); }
     v.unit = u;
+  }
+  for (const vk of Array.from(residents.keys())) if (!live.has(vk)) residents.delete(vk);
+
+  // 고정 슬롯 배정: 한 번 받은 자리는 계속 유지한다. 이미 가진 자리를 먼저 지키고,
+  // 자리 없는(새) 주민에게만 남은 슬롯을 순서대로 준다. → 매 갱신에 자리가 안 바뀜.
+  const taken = new Set();
+  for (const v of residents.values()) if (v.slot != null) {
+    if (taken.has(v.slot)) v.slot = null;   // 충돌(슬롯 수 축소 등)은 재배정
+    else taken.add(v.slot);
+  }
+  let probe = 0;
+  for (const u of units) {
+    const v = residents.get(u._vk);
+    if (v.slot == null) { while (taken.has(probe)) probe++; v.slot = probe; taken.add(probe); }
+  }
+  // 슬롯 번호 → 좌표(슬롯 수를 넘으면 바깥 링으로 밀어 배치)
+  for (const v of residents.values()) {
+    const i = v.slot || 0;
     const slot = SLOTS.length ? SLOTS[i % SLOTS.length] : { x: BGW / 2, y: BGH / 2 };
     const ring = Math.floor(i / Math.max(1, SLOTS.length));
     v.wx = slot.x + (ring ? ring * 46 * ((i % 2) ? 1 : -1) : 0);
     v.wy = slot.y + (ring ? ring * 10 : 0);
-  });
-  for (const vk of Array.from(residents.keys())) if (!live.has(vk)) residents.delete(vk);
+  }
 }
 
 /* ---------- 마을 일지(활동 피드) + 말풍선 ---------- */

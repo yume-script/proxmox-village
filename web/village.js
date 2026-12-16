@@ -200,6 +200,9 @@ function buildResidents(top, appsData) {
       _app: true, running: !!a.running, instances: a.instances || 0, _host: a.host || "",
       cpu_percent: a.cpu_percent || 0,
       _links: normLinks(a.links), _overlay: normOverlay(a.overlay),
+      _cid: (a.cid != null) ? String(a.cid) : null,       // 통합 상태/대화 조회용 식별자
+      _hasStatus: !!a.has_status, _hasChat: !!a.has_chat,
+      _statusLabel: a.status_label || "", _statusRefresh: a.status_refresh || 6,
       _state: a.running ? busyBucket(a.cpu_percent || 0) : "down",
       _prio: 0,
     });
@@ -224,7 +227,7 @@ function buildResidents(top, appsData) {
         char: mkChar(ov && ov.char, p.guest + p.name),
         hue: (ov && ov.hue != null) ? ov.hue : (hashHue(p.guest) + (hashInt(p.name) % 40) - 20 + 360) % 360,
         links: normLinks(ov && ov.links), overlay: normOverlay(ov && ov.overlay),
-        rid: (ov && ov.rid != null) ? ov.rid : null,         // 서버 로스터 인덱스(상태/대화 조회용)
+        cid: (ov && ov.cid != null) ? String(ov.cid) : null, // 통합 상태/대화 조회용 식별자
         hasStatus: !!(ov && ov.has_status), hasChat: !!(ov && ov.has_chat),
         statusLabel: (ov && ov.status_label) || "", statusRefresh: (ov && ov.status_refresh) || 6,
       };
@@ -243,7 +246,7 @@ function buildResidents(top, appsData) {
       _type: g.type, _desc: g.desc, _char: g.char, _hue: g.hue,
       _app: false, instances: g.count,
       _links: g.links, _overlay: g.overlay,
-      _rid: g.rid, _hasStatus: g.hasStatus, _hasChat: g.hasChat,
+      _cid: g.cid, _hasStatus: g.hasStatus, _hasChat: g.hasChat,
       _statusLabel: g.statusLabel, _statusRefresh: g.statusRefresh,
       cpu_percent: g.cpu, machine_percent: g.mach,
       guest: p.guest, guest_kind: p.guest_kind, guest_id: p.guest_id, guest_name: p.guest_name, name: p.name,
@@ -1109,7 +1112,7 @@ function openResident(v) {
   const u = v.unit;
   stopStatusPoll();
   selectedVk = u._vk;
-  const hasChat = u._hasChat && u._rid != null;
+  const hasChat = u._hasChat && u._cid != null;
   if (hasChat) {
     panelBody.innerHTML =
       `<div class="ptabs">
@@ -1169,29 +1172,29 @@ function appendResidentActions(v, container) {
 
 /* ---------- 캐릭터 상태(MCP/HTTP) + 대화(litellm) ----------
  * 로스터에 status/chat 가 설정된 주민만 세부창에 '상태'·'대화' 영역을 보여 준다.
- * 엔드포인트·키는 서버가 들고 있고, 프런트는 rid 로만 /api/status·/api/chat 를 부른다.
+ * 엔드포인트·키는 서버가 들고 있고, 프런트는 cid(id) 로만 /api/status·/api/chat 를 부른다.
  */
 let statusTimer = null;
-const chatHist = new Map();          // rid -> [{role,content}]  (세션 동안 대화 내역 유지)
+const chatHist = new Map();          // cid -> [{role,content}]  (세션 동안 대화 내역 유지)
 
 function stopStatusPoll() { if (statusTimer) { clearInterval(statusTimer); statusTimer = null; } }
 
 // MCP/HTTP 실시간 상태 섹션. 열려 있는 동안 status_refresh 주기로 /api/status 를 폴링.
 function appendResidentStatus(v, container) {
   const u = v.unit;
-  if (!u._hasStatus || u._rid == null) return;
+  if (!u._hasStatus || u._cid == null) return;
   const box = document.createElement("div");
   box.className = "pstatus";
   box.innerHTML = `<div class="ps-head"><span class="ps-label">${esc(u._statusLabel || "현재 상태")}</span>`
     + `<span class="ps-dot" id="ps-dot"></span></div>`
     + `<pre class="ps-body" id="ps-body">불러오는 중…</pre>`;
   (container || panelBody).appendChild(box);
-  const rid = u._rid;
+  const cid = u._cid;
   const load = async () => {
     const dot = document.getElementById("ps-dot"), body = document.getElementById("ps-body");
     if (!body) return;   // 패널이 바뀌었으면 중단
     try {
-      const j = await (await fetch("/api/status?rid=" + encodeURIComponent(rid), { cache: "no-store" })).json();
+      const j = await (await fetch("/api/status?id=" + encodeURIComponent(cid), { cache: "no-store" })).json();
       if (!document.getElementById("ps-body")) return;
       if (j.ok) { body.textContent = j.text || "(내용 없음)"; if (dot) dot.className = "ps-dot ok"; }
       else { body.textContent = "⚠ " + (j.error || "상태를 가져오지 못했습니다"); if (dot) dot.className = "ps-dot bad"; }
@@ -1204,12 +1207,12 @@ function appendResidentStatus(v, container) {
   statusTimer = setInterval(load, Math.max(2, u._statusRefresh || 6) * 1000);
 }
 
-// litellm 대화창. chat 설정이 있는 주민만. 대화 내역은 rid 별로 세션 동안 유지.
+// litellm 대화창. chat 설정이 있는 주민만. 대화 내역은 cid 별로 세션 동안 유지.
 function appendResidentChat(v, container) {
   const u = v.unit;
-  if (!u._hasChat || u._rid == null) return;
-  const rid = u._rid;
-  if (!chatHist.has(rid)) chatHist.set(rid, []);
+  if (!u._hasChat || u._cid == null) return;
+  const cid = u._cid;
+  if (!chatHist.has(cid)) chatHist.set(cid, []);
   const box = document.createElement("div");
   box.className = "pchat";
   box.innerHTML = `<div class="pc-head">💬 ${esc(u._name)}에게 말 걸기</div>`
@@ -1218,15 +1221,15 @@ function appendResidentChat(v, container) {
     + `<input class="pc-input" id="pc-input" type="text" placeholder="메시지를 입력…" maxlength="2000">`
     + `<button class="pc-send" id="pc-send" type="submit">보내기</button></form>`;
   (container || panelBody).appendChild(box);
-  renderChatLog(rid);
+  renderChatLog(cid);
   const form = document.getElementById("pc-form");
-  form.addEventListener("submit", (e) => { e.preventDefault(); sendChat(rid); });
+  form.addEventListener("submit", (e) => { e.preventDefault(); sendChat(cid); });
 }
 
-function renderChatLog(rid) {
+function renderChatLog(cid) {
   const log = document.getElementById("pc-log");
   if (!log) return;
-  const hist = chatHist.get(rid) || [];
+  const hist = chatHist.get(cid) || [];
   log.innerHTML = "";
   if (!hist.length) {
     const hint = document.createElement("div");
@@ -1242,17 +1245,17 @@ function renderChatLog(rid) {
   log.scrollTop = log.scrollHeight;
 }
 
-async function sendChat(rid) {
+async function sendChat(cid) {
   const input = document.getElementById("pc-input"), send = document.getElementById("pc-send");
   if (!input) return;
   const text = input.value.trim();
   if (!text) return;
-  const hist = chatHist.get(rid) || [];
+  const hist = chatHist.get(cid) || [];
   hist.push({ role: "user", content: text });
-  chatHist.set(rid, hist);
+  chatHist.set(cid, hist);
   input.value = "";
   input.disabled = true; if (send) send.disabled = true;
-  renderChatLog(rid);
+  renderChatLog(cid);
   // '입력 중…' 표시
   const log = document.getElementById("pc-log");
   let typing = null;
@@ -1260,17 +1263,17 @@ async function sendChat(rid) {
   try {
     const j = await (await fetch("/api/chat", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rid, messages: hist.slice(-16) }),
+      body: JSON.stringify({ id: cid, messages: hist.slice(-16) }),
     })).json();
     if (j.ok) hist.push({ role: "assistant", content: j.reply || "(빈 응답)" });
     else hist.push({ role: "assistant", content: "⚠ " + (j.error || "답하지 못했어요") });
   } catch (e) {
     hist.push({ role: "assistant", content: "⚠ 연결 실패" });
   }
-  chatHist.set(rid, hist);
+  chatHist.set(cid, hist);
   // 현재도 같은 주민 창이 열려 있을 때만 다시 그린다
   if (document.getElementById("pc-log")) {
-    renderChatLog(rid);
+    renderChatLog(cid);
     const inp = document.getElementById("pc-input"), snd = document.getElementById("pc-send");
     if (inp) { inp.disabled = false; inp.focus(); } if (snd) snd.disabled = false;
   }

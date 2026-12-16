@@ -59,12 +59,19 @@ SSH 접속**(호스트의 `village-ctl.sh top`에 묶인 키)을 그대로 재�
 단일 화면입니다. 엔드포인트·헤더·API 키는 **서버만** 들고 있고, 브라우저에는 "상태/대화가
 있다"는 사실과 라벨만 내려갑니다(읽기 전용 성격 유지).
 
+> `status`·`chat` 은 **`apps.json`** 항목에 바로 넣는 것을 권장합니다(아래 예시). 단일
+> 호스트라면 `apps.json` 하나로 주민·상태·대화가 전부 됩니다. `roster.json` 은 선택이며,
+> 앱 수집기로 못 집는 host-wide `top` 프로세스 이름을 꾸밀 때만 함께 쓰면 되고, 거기에도
+> 똑같이 `status`·`chat` 을 넣을 수 있습니다. 여러 호스트는 각 `apps.json` 에 그 호스트
+> 앱의 상태/대화를 두면, 메인 마을이 알아서 해당 호스트로 중계해 조회합니다.
+
 ### 실시간 상태 — `status` (MCP 또는 HTTP)
 
-`roster.json` 의 주민에 `status` 를 넣으면 프로필 탭에 현재 상태가 주기적으로 갱신됩니다.
+`apps.json`(또는 `roster.json`)의 주민에 `status` 를 넣으면 프로필 탭에 현재 상태가 주기적으로
+갱신됩니다.
 
 ```json
-{ "match": "tgup", "name": "텔레그램 요정", "char": "ad_fox",
+{ "name": "텔레그램 업로더", "char": "ad_fox", "match": ["tgup", "/mnt/telegram-upload"],
   "status": { "mcp": { "url": "http://127.0.0.1:9100/mcp", "tool": "get_status", "args": {} },
               "label": "업로드 현황", "refresh": 5 } }
 ```
@@ -88,7 +95,7 @@ PROXMOX_VILLAGE_LITELLM_MODEL=gpt-4o-mini            # chat.model 없을 때 기
 ```
 
 ```json
-{ "match": "tgup", "name": "텔레그램 요정",
+{ "name": "텔레그램 업로더", "match": ["tgup", "/mnt/telegram-upload"],
   "chat": { "system": "너는 텔레그램 업로드를 돕는 요정이야. 한국어로 친근하게.",
             "model": "gpt-4o-mini", "context_status": true } }
 ```

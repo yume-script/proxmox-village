@@ -13,8 +13,11 @@
 
 ## 배경 (`web/art/background.png`)
 
-던전 바닥 배경은 본 프로젝트를 위해 직접 생성한 오리지널 이미지입니다
-(`scripts/dungeon_bg.py`, 절차적 생성). 별도 제3자 에셋을 포함하지 않습니다.
+마을 배경(분수대가 있는 산속 마을)은 오픈소스 프로젝트 **agent-village**
+(<https://github.com/kangCCCC/agent-village>) 의 기본 아트를 재사용한 것입니다.
+
+- 저작자: 강C
+- 라이선스: MIT (`LICENSE-agent-village` 참고)
 
 ## 소품 (`web/art/props/`)
 

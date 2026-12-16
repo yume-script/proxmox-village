@@ -135,8 +135,8 @@ PROXMOX_VILLAGE_HOST=0.0.0.0 python3 run.py --no-browser
   가공 스크립트: `scripts/sprites_from_reference.py`
   (`python3 scripts/sprites_from_reference.py <cells_dir> web/art`).
   저작권·라이선스는 `web/art/ATTRIBUTION.md` 참고.
-- **마을 배경**(`web/art/background.png`, 던전 바닥)은 이 저장소의 오리지널 이미지입니다.
-  절차적 생성 스크립트: `scripts/dungeon_bg.py` (`python3 scripts/dungeon_bg.py web/art/background.png`).
+- **마을 배경**(`web/art/background.png`, 분수대가 있는 산속 마을)은 오픈소스 **agent-village**
+  (https://github.com/kangCCCC/agent-village, MIT, 저작자 강C) 아트를 재사용했습니다.
 - 일부 소품(`web/art/props/`)은 오픈소스 **agent-village**
   (https://github.com/kangCCCC/agent-village, MIT, 저작자 강C) 아트를 재사용했습니다.
   자세한 고지는 `web/art/ATTRIBUTION.md` 참고.

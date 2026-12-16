@@ -136,7 +136,9 @@ def build_candidates(host, docker_rows, proc_rows):
     chars = ("ad_sword", "ad_goddess", "ad_smith", "ad_mage", "ad_elf",
              "ad_support", "ad_warrior", "ad_rogue", "ad_paladin", "ad_bard",
              "ad_alche", "ad_beast", "ad_spear", "ad_darkmg", "ad_dancer",
-             "ad_priest", "ad_berserk", "ad_spirit", "ad_captain", "ad_rookie")
+             "ad_priest", "ad_berserk", "ad_spirit", "ad_captain", "ad_rookie",
+             "ad_fox", "ad_hunter", "ad_maid", "ad_cook", "ad_clerk",
+             "ad_noble", "ad_dragon", "ad_cat", "ad_ranger", "ad_amazon")
     ci = 0
 
     def add(name, type_, match, desc):

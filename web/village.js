@@ -19,6 +19,8 @@ const CHARS = [
   "ad_support", "ad_warrior", "ad_rogue", "ad_paladin", "ad_bard",
   "ad_alche", "ad_beast", "ad_spear", "ad_darkmg", "ad_dancer",
   "ad_priest", "ad_berserk", "ad_spirit", "ad_captain", "ad_rookie",
+  "ad_fox", "ad_hunter", "ad_maid", "ad_cook", "ad_clerk",
+  "ad_noble", "ad_dragon", "ad_cat", "ad_ranger", "ad_amazon",
 ];
 const POSES = ["idle", "work", "walkA", "walkB", "raise", "sleep", "portrait"];
 const H_SPRITE = 128;

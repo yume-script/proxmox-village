@@ -2,37 +2,14 @@
 
 ## 캐릭터 (`web/art/ad_*`)
 
-주민 캐릭터 스프라이트는 **Liberated Pixel Cup (LPC)** 오픈 라이선스 에셋을
-합성(레이어 컴포지트)하여 만든 것입니다. 합성 스크립트는
-`scripts/lpc_characters.py` 이며, 원본 레이어는 아래 LPC 에셋에서 가져왔습니다.
+주민 캐릭터 도트 이미지 30종은 **프로젝트 소유자가 제공한 레퍼런스 아트**(던전·판타지
+치비 캐릭터 시트)에서 각 캐릭터를 잘라내 배경을 투명 처리하고, 마을에서 쓰는
+7자세(idle / walkA / walkB / work / raise / sleep / portrait)로 가공한 것입니다.
+가공 스크립트: `scripts/sprites_from_reference.py` (단일 정면 스프라이트 →
+가벼운 변형으로 걷기·작업·휴식 자세, 머리 크롭으로 초상).
 
-원본 레이어 저장소:
-<https://github.com/LiberatedPixelCup/Universal-LPC-Spritesheet-Character-Generator>
-
-라이선스: 각 레이어는 아래 중 하나 이상의 라이선스로 배포됩니다 — 본 프로젝트는
-**CC-BY-SA 3.0** 조건(저작자 표시 + 동일 조건 변경 허락)으로 재배포합니다.
-
-사용한 레이어와 저작자:
-
-| 레이어 | 저작자 | 라이선스 |
-|---|---|---|
-| Body (female base) | Benjamin K. Smith (BenCreating), bluecarrot16, TheraHedwig, Evert, MuffinElZangano, Durrani, Pierre Vigier (pvigier), ElizaWy, Matthew Krohn (makrohn), Johannes Sjölund (wulax), Stephen Challener (Redshrike) | OGA-BY 3.0 / CC-BY-SA 3.0 / GPL 3.0 |
-| Eyes (LPC base assets) | Stephen Challener (Redshrike), Lanea Zimmerman (Sharm) 및 LPC 기여자 | OGA-BY 3.0 / CC-BY-SA 3.0 / GPL 3.0 |
-| Hair — "long" | JaidynReiman, Manuel Riecke (MrBeast) | CC-BY-SA 3.0 / GPL 3.0 |
-| Torso — "blouse" (female) | bluecarrot16, ElizaWy, Lanea Zimmerman (Sharm) | OGA-BY 3.0 / CC-BY-SA 3.0 / GPL 3.0 |
-| Legs — "skirt (belle)" | bluecarrot16, Matthew Krohn (makrohn), Lanea Zimmerman (Sharm) | OGA-BY 3.0 / CC-BY-SA 3.0 / GPL 3.0 |
-| Feet — "boots (basic)" | JaidynReiman, bluecarrot16, Nila122 | OGA-BY 3.0 / CC-BY-SA 3.0 / GPL 2.0 / GPL 3.0 |
-
-참고 URL:
-- <https://opengameart.org/content/liberated-pixel-cup-lpc-base-assets-sprites-map-tiles>
-- <https://opengameart.org/content/lpc-ladies>
-- <https://opengameart.org/content/lpc-7-womens-shirts>
-- <https://opengameart.org/content/lpc-expanded-hair>
-- <https://opengameart.org/content/lpc-dress-in-combat-poses>
-- <https://opengameart.org/content/lpc-expanded-socks-shoes>
-
-머리 색과 의상 색은 PIL 색상 회전/팔레트 교체로 변형했습니다(파생물). 파생물 또한
-동일한 CC-BY-SA 3.0 조건으로 배포됩니다.
+원본 레퍼런스 이미지의 저작권·라이선스는 프로젝트 소유자가 관리합니다. 이 저장소는
+사설 홈랩 대시보드용으로만 사용합니다.
 
 ## 배경 (`web/art/background.png`)
 

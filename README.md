@@ -25,10 +25,12 @@ SSH 접속**(호스트의 `village-ctl.sh top`에 묶인 키)을 그대로 재�
 ```
 
 - `type`: docker·app·bot·cron·rclone·media·proxmox·db·web·process (명패 아이콘)
-- `char`: 던전·판타지 여성 모험가 20종 중 하나(생략 시 이름 해시로 자동 배정) —
+- `char`: 던전·판타지 캐릭터 30종 중 하나(생략 시 이름 해시로 자동 배정) —
   `ad_sword`, `ad_goddess`, `ad_smith`, `ad_mage`, `ad_elf`, `ad_support`, `ad_warrior`,
   `ad_rogue`, `ad_paladin`, `ad_bard`, `ad_alche`, `ad_beast`, `ad_spear`, `ad_darkmg`,
-  `ad_dancer`, `ad_priest`, `ad_berserk`, `ad_spirit`, `ad_captain`, `ad_rookie`.
+  `ad_dancer`, `ad_priest`, `ad_berserk`, `ad_spirit`, `ad_captain`, `ad_rookie`,
+  `ad_fox`, `ad_hunter`, `ad_maid`, `ad_cook`, `ad_clerk`, `ad_noble`, `ad_dragon`,
+  `ad_cat`, `ad_ranger`, `ad_amazon`.
   `hide`: true 면 숨김
 - `roster.json` 은 각자 환경용이라 저장소에 올라가지 않습니다(`.gitignore`).
 
@@ -128,11 +130,11 @@ PROXMOX_VILLAGE_HOST=0.0.0.0 python3 run.py --no-browser
 
 ## 아트
 
-- **캐릭터(던전·판타지 여성 모험가 20종)**는 오픈 라이선스 에셋 **Liberated Pixel Cup (LPC)**
-  레이어를 합성하여 만들었습니다(여성 바디 + 머리/의상/신발 레이어, 남향 프레임 추출 → 7자세).
-  합성 스크립트: `scripts/lpc_characters.py` — LPC 레이어를 받은 뒤
-  `python3 scripts/lpc_characters.py <LPC_spritesheets_dir> web/art` 로 다시 생성합니다.
-  라이선스는 CC-BY-SA 3.0 등이며 저작자 표시가 필요합니다 — `web/art/ATTRIBUTION.md` 참고.
+- **캐릭터(던전·판타지 치비 30종)**는 프로젝트 소유자가 제공한 레퍼런스 아트에서
+  각 캐릭터를 잘라 배경을 투명 처리하고 7자세로 가공한 것입니다.
+  가공 스크립트: `scripts/sprites_from_reference.py`
+  (`python3 scripts/sprites_from_reference.py <cells_dir> web/art`).
+  저작권·라이선스는 `web/art/ATTRIBUTION.md` 참고.
 - **마을 배경**(`web/art/background.png`, 던전 바닥)은 이 저장소의 오리지널 이미지입니다.
   절차적 생성 스크립트: `scripts/dungeon_bg.py` (`python3 scripts/dungeon_bg.py web/art/background.png`).
 - 일부 소품(`web/art/props/`)은 오픈소스 **agent-village**

@@ -719,6 +719,7 @@ def chat_complete(cid, messages):
                "temperature": chat.get("temperature", 0.6),
                "max_tokens": int(chat.get("max_tokens") or 512), "stream": False}
     import urllib.request
+    import urllib.error
     headers = {"Content-Type": "application/json"}
     if LITELLM_KEY:
         headers["Authorization"] = "Bearer " + LITELLM_KEY
@@ -728,6 +729,29 @@ def chat_complete(cid, messages):
                                      headers=headers, method="POST")
         with urllib.request.urlopen(req, timeout=CHAT_TIMEOUT) as r:
             resp = json.loads(r.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as he:
+        # litellm 이 에러를 돌려준 경우: 상태코드 + 본문 메시지를 그대로 보여 준다
+        detail = ""
+        try:
+            raw = he.read().decode("utf-8", "replace")
+            try:
+                j = json.loads(raw)
+                err = j.get("error") if isinstance(j, dict) else None
+                detail = (err.get("message") if isinstance(err, dict) else None) or (
+                    j.get("message") if isinstance(j, dict) else None) or raw
+            except ValueError:
+                detail = raw
+        except Exception:
+            pass
+        detail = str(detail).strip().replace("\n", " ")[:300]
+        hint = ""
+        if he.code == 404 or (detail and ("model" in detail.lower() and "not" in detail.lower())):
+            hint = f" · 모델 '{model}' 이 litellm 에 등록돼 있는지 확인하세요"
+        elif he.code in (401, 403):
+            hint = " · API 키(PROXMOX_VILLAGE_LITELLM_KEY)를 확인하세요"
+        return {"ok": False, "error": f"litellm HTTP {he.code}: {detail or '(본문 없음)'}{hint}"}
+    except urllib.error.URLError as ue:
+        return {"ok": False, "error": f"litellm 연결 실패: {ue.reason} · URL(PROXMOX_VILLAGE_LITELLM_URL) 확인"}
     except Exception as e2:
         return {"ok": False, "error": f"litellm 호출 실패: {type(e2).__name__}"}
     try:

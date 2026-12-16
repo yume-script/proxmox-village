@@ -216,6 +216,23 @@ body {
 .fe .fm .fa { display: block; color: #bfe8c8; margin-top: 2px; }
 .fe .fm .fa::before { content: "↳ "; color: var(--dim); }
 
+/* 전용 대화 창(#chatfeed): 주민 간 대화를 말풍선 카드로 누적해 보여 준다 */
+.ce {
+  padding: 9px 2px 10px; border-bottom: 1px solid rgba(36,50,72,.6);
+  animation: feedin .28s ease;
+}
+.ce-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 5px; }
+.ce-from { font-size: 13px; font-weight: 700; color: var(--ink); word-break: break-all; }
+.ce-arrow { font-size: 12px; color: var(--dim); }
+.ce-to { font-size: 13px; font-weight: 700; color: #ffd27a; word-break: break-all; }
+.ce-time { margin-left: auto; font-size: 11px; color: var(--dim); white-space: nowrap; }
+.ce-q, .ce-a {
+  font-size: 12.5px; line-height: 1.5; border-radius: 10px; padding: 6px 9px;
+  margin: 3px 0; max-width: 92%; word-break: break-word; white-space: pre-wrap;
+}
+.ce-q { color: #e8eef7; background: #1c2a40; border: 1px solid var(--line); }
+.ce-a { color: #d7f2de; background: #16281d; border: 1px solid #244a33; margin-left: auto; }
+
 /* 주민 상세 카드 */
 .pcard { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .pcard .portrait {

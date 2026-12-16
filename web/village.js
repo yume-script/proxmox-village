@@ -130,9 +130,11 @@ function applyRoster(p) {
  */
 let SLOTS = [];
 function feedWidthPx() {
-  if (!feedOpen) return 0;
-  const el = document.getElementById("feed");
-  if (el && !el.hidden) { const w = el.getBoundingClientRect().width; if (w) return w; }
+  // 일지·대화 창은 둘 다 오른쪽에 도킹하며 동시에 열리지 않는다(상호 배타).
+  const el = feedOpen ? document.getElementById("feed")
+           : (cfeedOpen ? document.getElementById("chatfeed") : null);
+  if (!el) return 0;
+  if (!el.hidden) { const w = el.getBoundingClientRect().width; if (w) return w; }
   return Math.min(340, Wc * 0.88);
 }
 function visibleWorldRect() {
@@ -590,17 +592,10 @@ async function pollEvents() {
     const fromVk = vkByName(e.from), toVk = vkByName(e.to);
     const icon = e.icon || "📨";
     if (toVk) fireTransfer(fromVk, toVk, icon, e.say || "", e.reply || "");
-    // 캐릭터 대화(비서 중계 등): ① 대상 주민 대화창을 띄워 누적, ② 마을 일지에도
-    // 질문·답변 텍스트를 남겨 말풍선이 사라져도 기록이 쌓이게 한다.
+    // 캐릭터 대화(비서 중계 등)는 '마을 일지'가 아니라 전용 '대화 창'에만 쌓는다.
+    // 말풍선(fireTransfer)으로 잠깐 떠올랐다 사라져도, 대화 창에 기록이 남는다.
     if (e.kind === "ask") {
-      if (toVk) { const tv = residents.get(toVk); if (tv) showAskConversation(tv, e.say || "", e.reply || ""); }
-      const q = (e.say || "").trim(), a = (e.reply || "").trim();
-      const nm = e.to || e.from || "";
-      if (nm || q) {
-        const body = `<span class="fq">${esc(q || "(질문)")}</span>`
-                   + (a ? `<span class="fa">${esc(a)}</span>` : "");
-        pushEvent(toVk || fromVk, "💬", nm, "chat", body);
-      }
+      pushChat(e.from, e.to, e.say || "", e.reply || "");
       continue;
     }
     const nm = e.to || e.from || "";
@@ -627,6 +622,88 @@ let feedUnread = 0, feedOpen = false;
 const feedEl = () => document.getElementById("feed");
 const feedListEl = () => document.getElementById("feed-list");
 const feedEmptyEl = () => document.getElementById("feed-empty");
+
+/* ---------- 대화 창(주민 간 대화 전용, 일지와 분리) ---------- */
+const CFEED_KEY = "pv_chat_v1", CFEED_OPEN_KEY = "pv_chat_open", CFEED_MAX = 200;
+let cfeed = loadCFeed();        // 오래된→최신 순  [{t, from, to, q, a}]
+let cfeedUnread = 0, cfeedOpen = false;
+const cfeedListEl = () => document.getElementById("chatfeed-list");
+const cfeedEmptyEl = () => document.getElementById("chatfeed-empty");
+function loadCFeed() {
+  try { const a = JSON.parse(localStorage.getItem(CFEED_KEY) || "[]"); return Array.isArray(a) ? a.slice(-CFEED_MAX) : []; }
+  catch (e) { return []; }
+}
+function saveCFeed() { try { localStorage.setItem(CFEED_KEY, JSON.stringify(cfeed.slice(-CFEED_MAX))); } catch (e) {} }
+function cfRowHtml(ev) {
+  const head = `<div class="ce-head">`
+    + `<span class="ce-from">${esc(ev.from || "주민")}</span>`
+    + (ev.to ? `<span class="ce-arrow">→</span><span class="ce-to">${esc(ev.to)}</span>` : "")
+    + `<span class="ce-time">${fmtClock(ev.t)}</span></div>`;
+  const q = ev.q ? `<div class="ce-q">${esc(ev.q)}</div>` : "";
+  const a = ev.a ? `<div class="ce-a">${esc(ev.a)}</div>` : "";
+  return head + q + a;
+}
+function appendCFRow(ev, live) {
+  const list = cfeedListEl(); if (!list) return;
+  const em = cfeedEmptyEl(); if (em) em.hidden = true;
+  const near = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+  const el = document.createElement("div"); el.className = "ce"; el.innerHTML = cfRowHtml(ev);
+  list.appendChild(el);
+  while (list.children.length > CFEED_MAX) list.removeChild(list.firstChild);
+  if (live && (near || cfeedOpen)) list.scrollTop = list.scrollHeight;
+}
+function renderCFeedAll() {
+  const list = cfeedListEl(); if (!list) return;
+  list.innerHTML = "";
+  for (const ev of cfeed) { const el = document.createElement("div"); el.className = "ce"; el.innerHTML = cfRowHtml(ev); list.appendChild(el); }
+  const em = cfeedEmptyEl(); if (em) em.hidden = cfeed.length > 0;
+  list.scrollTop = list.scrollHeight;
+  updateCFCount();
+}
+function updateCFCount() { const c = document.getElementById("chatfeed-count"); if (c) c.textContent = cfeed.length; }
+function updateCFBadge() {
+  const b = document.getElementById("chat-badge"); if (!b) return;
+  if (cfeedOpen || cfeedUnread <= 0) { b.hidden = true; }
+  else { b.hidden = false; b.textContent = cfeedUnread > 99 ? "99+" : String(cfeedUnread); }
+}
+// 주민 간 대화(ask) 한 건을 대화 창에 쌓는다. 새 대화가 오면 창을 자동으로 띄운다.
+function pushChat(from, to, q, a) {
+  const ev = { t: Date.now(), from: (from || "").trim(), to: (to || "").trim(), q: (q || "").trim(), a: (a || "").trim() };
+  if (!ev.q && !ev.a) return;
+  cfeed.push(ev); if (cfeed.length > CFEED_MAX) cfeed = cfeed.slice(-CFEED_MAX);
+  saveCFeed();
+  appendCFRow(ev, true);
+  updateCFCount();
+  if (cfeedOpen) return;                              // 이미 대화 창을 보는 중
+  if (feedOpen) { cfeedUnread++; updateCFBadge(); }   // 일지를 보는 중엔 뺏지 않고 배지만
+  else openChatFeed();                                // 아무 창도 없으면 대화 창을 자동으로 띄운다
+}
+function openChatFeed() {
+  if (feedOpen) closeFeed();   // 일지와 상호 배타(둘 다 오른쪽 도킹)
+  cfeedOpen = true;
+  const el = document.getElementById("chatfeed"); if (el) el.hidden = false;
+  const tog = document.getElementById("chat-toggle"); if (tog) tog.setAttribute("aria-pressed", "true");
+  cfeedUnread = 0; updateCFBadge();
+  const l = cfeedListEl(); if (l) l.scrollTop = l.scrollHeight;
+  try { localStorage.setItem(CFEED_OPEN_KEY, "1"); } catch (e) {}
+  relayout();
+  repositionOpenPanel();
+}
+function closeChatFeed() {
+  cfeedOpen = false;
+  const el = document.getElementById("chatfeed"); if (el) el.hidden = true;
+  const tog = document.getElementById("chat-toggle"); if (tog) tog.setAttribute("aria-pressed", "false");
+  try { localStorage.setItem(CFEED_OPEN_KEY, "0"); } catch (e) {}
+  relayout();
+  repositionOpenPanel();
+}
+function wireChatFeed() {
+  document.getElementById("chat-toggle").addEventListener("click", () => cfeedOpen ? closeChatFeed() : openChatFeed());
+  document.getElementById("chatfeed-close").addEventListener("click", closeChatFeed);
+  document.getElementById("chatfeed-clear").addEventListener("click", () => { cfeed = []; saveCFeed(); renderCFeedAll(); });
+  renderCFeedAll();
+  if (localStorage.getItem(CFEED_OPEN_KEY) === "1") openChatFeed();
+}
 
 function loadFeed() {
   try { const a = JSON.parse(localStorage.getItem(FEED_KEY) || "[]"); return Array.isArray(a) ? a.slice(-FEED_MAX) : []; }
@@ -728,7 +805,7 @@ function drawBubble(cx, baseY, bub, now) {
   const rise = (1 - Math.min(1, elapsed / 220)) * 7;
   // 화면 위/옆으로 잘리지 않게 말풍선을 보이는 영역 안으로 민다(위 주민은 특히 상단에서 잘림).
   const by = Math.max(4 * SCALE, baseY - bh - 4 + rise);
-  const bx = Math.max(6, Math.min(cx - bw / 2, (feedOpen ? Wc - feedWidthPx() : Wc) - bw - 6));
+  const bx = Math.max(6, Math.min(cx - bw / 2, ((feedOpen || cfeedOpen) ? Wc - feedWidthPx() : Wc) - bw - 6));
   const tailX = Math.max(bx + 8, Math.min(cx, bx + bw - 8));   // 꼬리는 캐릭터 쪽을 가리키되 풍선 안에서
   ctx.globalAlpha = a;
   ctx.fillStyle = "rgba(255,255,255,0.97)";
@@ -742,6 +819,7 @@ function drawBubble(cx, baseY, bub, now) {
 }
 
 function openFeed() {
+  if (cfeedOpen) closeChatFeed();   // 대화 창과 상호 배타(둘 다 오른쪽 도킹)
   feedOpen = true; feedEl().hidden = false;
   document.getElementById("feed-toggle").setAttribute("aria-pressed", "true");
   feedUnread = 0; updateBadge();
@@ -1515,6 +1593,7 @@ resize();
 loadImages(() => resize());
 requestAnimationFrame(draw);
 wireFeed();
+wireChatFeed();
 (async () => { await loadRoster(); resize(); refresh(); })();
 // 실제 이벤트 훅 폴링(읽기 전용). 첫 호출은 기준만 잡고 이후 새 이벤트만 연출.
 pollEvents();

@@ -283,7 +283,14 @@ def get_apps_snapshot():
                 # 엔드포인트·키는 서버만 들고 있고, cid(=a#이름) 로만 조회받는다.
                 c = cfg_by_name.get(a.get("name"))
                 if c:
-                    annotate_status_chat(a, c, "a#" + str(a.get("name")))
+                    cid = "a#" + str(a.get("name"))
+                    annotate_status_chat(a, c, cid)
+                    # status.live 가 있으면 "지금 재생 중" 같은 상태를 서버가 백그라운드로
+                    # 가볍게 확인해 live(true/false)만 실어 준다(머리 위 오버레이용). 세부
+                    # 내용(사용자 등)은 내보내지 않는다.
+                    lv = get_app_live(cid, c)
+                    if lv is not None:
+                        a["live"] = lv
             payload = {"ok": True, "configured": len(cfg), "host": host,
                        "ts": now, "ttl": CACHE_TTL, "apps": apps, "peers": peers}
         except Exception as e:  # /proc 읽기 실패 등은 치명적이지 않게
@@ -669,6 +676,91 @@ def get_status_for(cid):
     out = {"ok": ok, "ts": time.time()}
     out["text" if ok else "error"] = text
     return out
+
+
+# ---- "지금 재생 중" 등 라이브 상태 → 머리 위 오버레이용 boolean ----------------
+# status.live 가 있는 앱만, /api/apps 틱에서 가볍게 확인한다. 상태 조회(MCP/HTTP)는
+# 느릴 수 있으므로 백그라운드로 갱신하고 직전 값을 바로 돌려줘 메인 피드를 막지 않는다.
+# 내보내는 건 live(true/false) 뿐 — 사용자명·제목 등 세부 내용은 내보내지 않는다.
+_live_cache = {}          # cid -> {"ts","live","refreshing"}
+_live_lock = threading.Lock()
+
+
+def _truthy(v):
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return v != 0
+    if isinstance(v, str):
+        return v.strip().lower() not in ("", "0", "false", "none", "no", "off")
+    if isinstance(v, (list, dict, tuple)):
+        return len(v) > 0
+    return v is not None
+
+
+def _eval_live(status_cfg, text):
+    """상태 결과(JSON 문자열)에서 '재생/활성 여부' boolean 을 뽑는다.
+    status.live 가 {"field":"playing"} 이면 그 필드의 truthy 여부,
+    live:true 면 흔한 필드(playing/sessions/...)를 순서대로 본다. 못 뽑으면 None."""
+    live = status_cfg.get("live")
+    if isinstance(live, dict) and live.get("field"):
+        fields = [live["field"]]
+    elif live is True:
+        fields = ["playing", "is_playing", "now_playing", "active", "sessions", "count"]
+    else:
+        return None
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    for f in fields:
+        if f in data:
+            return bool(_truthy(data[f]))
+    return False
+
+
+def _probe_status_text(e):
+    st = e.get("status") or {}
+    if isinstance(st.get("mcp"), dict):
+        ok, text = mcp_tool_call(st["mcp"], STATUS_TIMEOUT)
+    elif isinstance(st.get("http"), dict):
+        ok, text = http_status_fetch(st["http"], STATUS_TIMEOUT)
+    else:
+        return None
+    return text if ok else None
+
+
+def get_app_live(cid, e):
+    """status.live 가 설정된 앱의 현재 live 값. 없으면 None. 캐시가 신선하면 그대로,
+    오래됐으면 백그라운드 스레드로 갱신하고 직전 값(없으면 False)을 즉시 돌려준다."""
+    st = e.get("status") or {}
+    live_cfg = st.get("live")
+    if not st or live_cfg in (None, False):
+        return None
+    try:
+        refresh = max(3, int(st.get("refresh") or 6))
+    except (ValueError, TypeError):
+        refresh = 6
+    now = time.time()
+    with _live_lock:
+        c = _live_cache.get(cid)
+        if c and now - c["ts"] < refresh:
+            return c["live"]
+        if c and c.get("refreshing"):
+            return c["live"]
+        last = c["live"] if c else False
+        _live_cache[cid] = {"ts": (c["ts"] if c else 0), "live": last, "refreshing": True}
+
+    def _refresh():
+        text = _probe_status_text(e)
+        val = _eval_live(st, text) if text is not None else None
+        with _live_lock:
+            _live_cache[cid] = {"ts": time.time(), "live": bool(val), "refreshing": False}
+
+    threading.Thread(target=_refresh, daemon=True).start()
+    return last
 
 
 # ---- litellm 대화 (OpenAI 호환) -------------------------------------------

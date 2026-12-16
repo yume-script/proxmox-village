@@ -303,6 +303,8 @@ function buildResidents(top, appsData) {
   for (const [vk, v] of residents) {
     const ex = outside.get(vk);
     if (ex) { v.wx = ex.wx; v.wy = ex.wy; continue; }   // 외곽에 나가 있으면 그 자리 유지
+    // host top 프로세스로 자동 생성된 주민(=앱 아님)은 늘 마을 외곽 띠에만 머문다.
+    if (!v.unit._app) { const to = outsideTarget(v); v.wx = to.wx; v.wy = to.wy; continue; }
     // 사용자가 끌어 둔 위치는 '보이는 영역' 안으로 가둔다(배경 확장 전 옛 좌표나
     // 초광각 화면에서 잘린 띠 밖으로 나가 안 보이는 데 생기지 않게).
     const cp = customPos.get(vk);
@@ -352,9 +354,9 @@ function vkByName(name) {
 function fireTransfer(fromVk, toVk, icon, say, reply) {
   if (!toVk) return;
   const toV = residents.get(toVk);
-  if (!toV || outside.has(toVk)) return;              // 외곽에 나간 주민에겐 심부름을 보내지 않음
+  if (!toV || isOutside(toV)) return;                 // 외곽에 있는 주민에겐 심부름을 보내지 않음
   const fromV = (fromVk && fromVk !== toVk) ? residents.get(fromVk) : null;
-  if (fromV && outside.has(fromVk)) return;           // 외곽에 나간 주민은 심부름꾼이 되지 않음
+  if (fromV && isOutside(fromV)) return;              // 외곽에 있는 주민은 심부름꾼이 되지 않음
   if (fromV) {
     if (fromV.courier) return;   // 이미 심부름 중이면 겹치지 않게
     fromV.courier = { toVk, icon: icon || "📦", say: say || "", reply: reply || "",
@@ -491,6 +493,11 @@ function callBack(v) {
 }
 function callBackAll() {
   for (const v of residents.values()) if (v.unit && outside.has(v.unit._vk)) callBack(v);
+}
+// 외곽에 있는가? apps.json 주민이 아니면(=host top 프로세스로 자동 생성된 주민) 항상 외곽에서만
+// 지낸다. apps.json 주민은 사용자가 수동으로 내보냈을 때(outside 에 등록)만 외곽으로 친다.
+function isOutside(v) {
+  return !!(v && v.unit && (!v.unit._app || outside.has(v.unit._vk)));
 }
 
 function headPoint(v) {
@@ -1156,6 +1163,7 @@ function wirePanelTabs() {
 
 // 캐릭터 상태창 하단에 명령 버튼을 붙인다. 외곽에 나가 있으면 '불러오기', 아니면 '내보내기'.
 function appendResidentActions(v, container) {
+  if (!v.unit._app) return;   // 자동 생성 주민은 늘 외곽에서만 지냄 — 내보내기/불러오기 없음
   const vk = v.unit._vk, out = outside.has(vk);
   const box = document.createElement("div");
   box.className = "pactions";

@@ -83,6 +83,14 @@ def _int_env(key: str, default: int) -> int:
         return default
 
 
+def _clean_env(key: str) -> str:
+    """환경변수 값에서 '같은 줄 끝 주석'(공백+#...)과 둘러싼 따옴표·공백을 제거한다.
+    systemd EnvironmentFile 은 줄 끝 주석을 값에 그대로 넣으므로(예:
+    'http://host:4000   # 설명'), 이를 안 떼면 URL 의 # 가 fragment 로 잘려 엉뚱한
+    주소로 요청이 간다. 공백 없는 # 는 키 값에 들어갈 수 있어 건드리지 않는다."""
+    return re.split(r"\s+#", os.getenv(key, ""), maxsplit=1)[0].strip().strip("'\"")
+
+
 PORT = _int_env("PROXMOX_VILLAGE_PORT", 8770)
 BIND_HOST = os.getenv("PROXMOX_VILLAGE_HOST", "127.0.0.1").strip() or "127.0.0.1"
 CACHE_TTL = max(1, _int_env("PROXMOX_VILLAGE_TTL", 3))
@@ -106,9 +114,9 @@ APP_PEERS = [_norm_peer(u) for u in os.getenv("PROXMOX_VILLAGE_APP_PEERS", "").s
 #   PROXMOX_VILLAGE_LITELLM_URL   예: http://127.0.0.1:4000  (/v1/chat/completions 는 서버가 붙임)
 #   PROXMOX_VILLAGE_LITELLM_KEY   Bearer 로 보낼 API 키
 #   PROXMOX_VILLAGE_LITELLM_MODEL 캐릭터가 모델을 지정하지 않을 때 쓸 기본 모델
-LITELLM_URL = os.getenv("PROXMOX_VILLAGE_LITELLM_URL", "").strip()
-LITELLM_KEY = os.getenv("PROXMOX_VILLAGE_LITELLM_KEY", "").strip()
-LITELLM_MODEL = os.getenv("PROXMOX_VILLAGE_LITELLM_MODEL", "").strip()
+LITELLM_URL = _clean_env("PROXMOX_VILLAGE_LITELLM_URL")
+LITELLM_KEY = _clean_env("PROXMOX_VILLAGE_LITELLM_KEY")
+LITELLM_MODEL = _clean_env("PROXMOX_VILLAGE_LITELLM_MODEL")
 ROSTER_PATH = os.path.join(BASE_DIR, "roster.json")
 STATUS_TIMEOUT = max(2, _int_env("PROXMOX_VILLAGE_STATUS_TIMEOUT", 6))   # MCP/HTTP 상태 조회 제한(초)
 CHAT_TIMEOUT = max(5, _int_env("PROXMOX_VILLAGE_CHAT_TIMEOUT", 60))      # litellm 응답 제한(초)
@@ -665,7 +673,8 @@ def get_status_for(cid):
 
 # ---- litellm 대화 (OpenAI 호환) -------------------------------------------
 def _litellm_endpoint():
-    u = LITELLM_URL.rstrip("/")
+    # 혹시 값에 공백/조각(#...)이 남아 있어도 base 만 안전하게 쓴다(엉뚱한 주소 방지).
+    u = LITELLM_URL.split("#", 1)[0].strip().rstrip("/")
     if u.endswith("/chat/completions"):
         return u
     if u.endswith("/v1"):

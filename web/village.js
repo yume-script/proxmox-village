@@ -203,6 +203,7 @@ function buildResidents(top, appsData) {
       _cid: (a.cid != null) ? String(a.cid) : null,       // 통합 상태/대화 조회용 식별자
       _hasStatus: !!a.has_status, _hasChat: !!a.has_chat,
       _statusLabel: a.status_label || "", _statusRefresh: a.status_refresh || 6,
+      _live: !!a.live,                                    // status.live(재생중 등) → 머리 위 오버레이
       _state: a.running ? busyBucket(a.cpu_percent || 0) : "down",
       _prio: 0,
     });
@@ -874,9 +875,10 @@ function drawResident(v, now) {
     ctx.globalAlpha = 1;
   }
 
-  // 머리 위 오버레이: 활동(바쁨) 중이면 담당 화면/아이콘을 띄운다(예: 📺, ☁️).
+  // 머리 위 오버레이: 활동(바쁨) 중이거나, status.live(재생중 등)가 켜졌으면
+  // 담당 화면/아이콘을 띄운다(예: 📺, ☁️). live 는 CPU 와 무관하게 실제 상태 기준.
   let topY = y - 2 * SCALE;
-  if (u._overlay && (st === "busy" || st === "hot")) {
+  if (u._overlay && (st === "busy" || st === "hot" || u._live)) {
     drawOverlay(cx, y, u._overlay, now, v.phase);
     topY = y - 30 * SCALE;
   }

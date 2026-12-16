@@ -83,6 +83,24 @@ SSH 접속**(호스트의 `village-ctl.sh top`에 묶인 키)을 그대로 재�
   JSON(또는 텍스트)을 그대로 보여 줍니다.
 - `label`(섹션 제목)·`refresh`(갱신 주기 초, 기본 6)는 선택.
 
+#### 머리 위 "재생중" 뱃지 — `status.live`
+
+캐릭터 머리 위 `overlay`(예: `📺 재생중`)는 기본적으로 **CPU가 바쁠 때**만 뜹니다. 스트리밍처럼
+CPU를 거의 안 쓰면 재생 중이어도 안 뜨죠. `status.live` 를 넣으면 **상태 결과에서 "지금 재생/활성
+중"인지 boolean 을 뽑아 CPU와 무관하게** overlay 를 켭니다.
+
+```json
+{ "name": "YM 플레이어", "char": "ad_dancer", "match": ["/mnt/ym_player", "ym_player"],
+  "overlay": { "icon": "📺", "label": "재생중" },
+  "status": { "mcp": { "url": "http://127.0.0.1:8899/mcp", "tool": "now_watching", "args": {} },
+              "live": { "field": "playing" }, "label": "지금 재생 중", "refresh": 5 } }
+```
+
+- `live: { "field": "playing" }` — 상태 JSON의 그 필드가 truthy(숫자 0 아님·빈 배열 아님 등)면 재생중.
+- `live: true` — `playing`/`sessions` 등 흔한 필드를 자동으로 봅니다.
+- 서버가 `refresh` 주기로 **백그라운드에서 가볍게** 확인하고, 브라우저엔 `live`(true/false)만
+  내려갑니다. 상태 박스에 뜨는 세부 내용(사용자명·제목 등)은 뱃지 판정에만 쓰고 지도에는 안 나갑니다.
+
 ### 대화 — `chat` (litellm, OpenAI 호환 프록시)
 
 `chat` 을 넣으면 **대화 탭**이 생겨, 그 캐릭터와 대화할 수 있습니다. 공통 연결(URL·키·기본

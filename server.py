@@ -80,7 +80,16 @@ TOP_CMD = os.getenv("PROXMOX_VILLAGE_TOP_CMD", "").strip()
 # 다른 컨테이너에서 도는 앱 수집기(같은 앱)의 주소들. 각자 자기 /proc 만 보므로,
 # 메인 마을이 이웃 컨테이너의 /api/apps 를 받아 합친다. 예:
 #   PROXMOX_VILLAGE_APP_PEERS="http://192.168.0.27:8770,http://plex01:8770"
-APP_PEERS = [u.strip().rstrip("/") for u in os.getenv("PROXMOX_VILLAGE_APP_PEERS", "").split(",") if u.strip()]
+# 베이스 URL 을 적으면 되고(뒤에 /api/apps 는 서버가 붙인다), 실수로 /api/apps 를
+# 붙여 적어도 동작하도록 끝의 경로를 정규화한다.
+def _norm_peer(u):
+    u = u.strip().rstrip("/")
+    for suffix in ("/api/apps", "/api"):
+        if u.endswith(suffix):
+            u = u[: -len(suffix)].rstrip("/")
+            break
+    return u
+APP_PEERS = [_norm_peer(u) for u in os.getenv("PROXMOX_VILLAGE_APP_PEERS", "").split(",") if u.strip()]
 
 
 # ---------------------------------------------------------------------------

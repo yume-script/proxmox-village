@@ -11,7 +11,7 @@ apps.json 의 각 항목을 먼저 docker 컨테이너에 맞춰 보고, 없으�
 - cmdline 전체는 밖으로 내보내지 않는다(토큰이 인자로 들어갈 수 있다). 매칭에만 쓴다.
 
 [설정] apps.json (앱 폴더). 없으면 빈 목록.
-  [{ "name": "YM Player", "type": "media", "char": "gemini", "desc": "...",
+  [{ "name": "YM Player", "type": "media", "char": "ad_dancer", "desc": "...",
      "match": ["ym_player", "/mnt/ym_player"] },
    { "name": "vaultwarden", "type": "db", "match": ["vaultwarden"] }]
   match: docker 컨테이너 이름/이미지 또는 프로세스 명령줄/comm 에 대한 부분일치(대소문자 무시).

@@ -19,7 +19,7 @@ SSH 접속**(호스트의 `village-ctl.sh top`에 묶인 키)을 그대로 재�
 
 ```json
 { "residents": [
-  { "match": "rclone", "name": "백업요정 rclone", "type": "rclone", "char": "gemini", "desc": "원격 저장소로 파일을 실어 나르는 주민" },
+  { "match": "rclone", "name": "백업요정 rclone", "type": "rclone", "char": "ad_support", "desc": "원격 저장소로 파일을 실어 나르는 주민" },
   { "match": "pvedaemon", "hide": true }
 ] }
 ```
@@ -128,9 +128,13 @@ PROXMOX_VILLAGE_HOST=0.0.0.0 python3 run.py --no-browser
 
 ## 아트
 
-- **캐릭터(던전·판타지 여성 모험가 20종)와 마을 배경**은 이 저장소의 오리지널 도트 아트입니다.
-  `scripts/gen_village_art.py` 가 PIL 로 생성합니다(특정 작품의 캐릭터를 베끼지 않은 장르 느낌의 창작).
-  다시 뽑으려면: `python3 scripts/gen_village_art.py` (검수 시트는 `--sheet`).
+- **캐릭터(던전·판타지 여성 모험가 20종)**는 오픈 라이선스 에셋 **Liberated Pixel Cup (LPC)**
+  레이어를 합성하여 만들었습니다(여성 바디 + 머리/의상/신발 레이어, 남향 프레임 추출 → 7자세).
+  합성 스크립트: `scripts/lpc_characters.py` — LPC 레이어를 받은 뒤
+  `python3 scripts/lpc_characters.py <LPC_spritesheets_dir> web/art` 로 다시 생성합니다.
+  라이선스는 CC-BY-SA 3.0 등이며 저작자 표시가 필요합니다 — `web/art/ATTRIBUTION.md` 참고.
+- **마을 배경**(`web/art/background.png`, 던전 바닥)은 이 저장소의 오리지널 이미지입니다.
+  절차적 생성 스크립트: `scripts/dungeon_bg.py` (`python3 scripts/dungeon_bg.py web/art/background.png`).
 - 일부 소품(`web/art/props/`)은 오픈소스 **agent-village**
   (https://github.com/kangCCCC/agent-village, MIT, 저작자 강C) 아트를 재사용했습니다.
   자세한 고지는 `web/art/ATTRIBUTION.md` 참고.

@@ -7,6 +7,6 @@
     { "name": "vaultwarden",    "type": "db",    "char": "codex",  "desc": "비밀번호 금고(docker)", "match": ["vaultwarden"] },
     { "name": "디스코드봇",       "type": "bot",   "char": "codex",  "desc": "Proxmox 관리 봇", "match": ["discord_bot_v2", "/mnt/discord_bot_v2"] },
     { "name": "YM Player",      "type": "media", "char": "gemini", "desc": "미디어 서버", "match": ["/mnt/ym_player", "ym_player"], "show_down": false, "overlay": { "icon": "📺", "label": "재생중" } },
-    { "name": "책 비서",         "type": "bot",   "char": "gemini", "desc": "들어온 책을 담당 웹에 전달", "match": ["/mnt/bookoasis_assistant"], "links": [{ "to": "BookOasis", "icon": "📚" }] }
+    { "name": "책 비서",         "type": "bot",   "char": "gemini", "desc": "들어온 책을 담당 웹에 전달", "match": ["/mnt/bookoasis_assistant"], "links": [{ "to": "BookOasis", "icon": "📚", "say": "새 책 왔어요!", "reply": "고마워요, 정리할게요!" }] }
   ]
 }

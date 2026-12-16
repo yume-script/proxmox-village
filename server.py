@@ -304,7 +304,8 @@ def add_event(d):
         _event_seq += 1
         ev = {"id": f"{host}:{_event_seq}", "ts": now,
               "from": _clip(d.get("from")), "to": _clip(d.get("to")),
-              "kind": _clip(d.get("kind"), 24), "icon": _clip(d.get("icon"), 8)}
+              "kind": _clip(d.get("kind"), 24), "icon": _clip(d.get("icon"), 8),
+              "say": _clip(d.get("say"), 60), "reply": _clip(d.get("reply"), 60)}
         _events.append(ev)
         # 오래된 것·초과분 정리
         cutoff = now - EVENT_TTL

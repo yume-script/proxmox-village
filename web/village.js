@@ -60,7 +60,7 @@ function normLinks(v) {
   for (const e of arr) {
     if (!e) continue;
     if (typeof e === "string") { out.push({ to: e, icon: "📦" }); continue; }
-    if (e.to) out.push({ to: String(e.to), icon: e.icon || "📦", kind: e.kind || "" });
+    if (e.to) out.push({ to: String(e.to), icon: e.icon || "📦", kind: e.kind || "", say: e.say || "", reply: e.reply || "" });
   }
   return out.length ? out : null;
 }
@@ -285,7 +285,11 @@ let seenEventIds = new Set();
 let eventsPrimed = false;
 const TRANSFER_MS = 1500, ARRIVE_MS = 2600;
 // 심부름꾼 동작 구간(ms): 달려감 → 전달·대화 → 복귀 (천천히 걷는 느낌)
-const COURIER_GO = 2200, COURIER_TALK = 1500, COURIER_BACK = 2200;
+const COURIER_GO = 2200, COURIER_TALK = 1800, COURIER_BACK = 2200;
+// 전달할 때 주고받는 기본 대사(링크/이벤트에 say·reply가 없을 때 사용)
+const SAY_LINES = ["새 자료 왔어요!", "이거 받아 주세요!", "처리 좀 부탁해요~", "따끈한 거 왔어요!", "여기요, 방금 들어왔어요!"];
+const REPLY_LINES = ["고마워요, 처리할게요!", "잘 받았어요 ✨", "바로 할게요!", "맡겨 주세요!", "오, 딱 기다렸어요!"];
+const pick = (arr, seed) => arr[Math.abs(seed | 0) % arr.length];
 
 function vkByName(name) {
   if (!name) return null;
@@ -296,16 +300,18 @@ function vkByName(name) {
 }
 // 전달: 보내는 캐릭터가 '직접' 대상에게 달려가 건네주고 돌아온다(심부름꾼).
 // 보내는 쪽을 모르면(하늘에서 뚝) 아이콘만 날아가는 토큰으로 대체한다.
-function fireTransfer(fromVk, toVk, icon) {
+function fireTransfer(fromVk, toVk, icon, say, reply) {
   if (!toVk) return;
   const toV = residents.get(toVk);
   if (!toV) return;
   const fromV = (fromVk && fromVk !== toVk) ? residents.get(fromVk) : null;
   if (fromV) {
     if (fromV.courier) return;   // 이미 심부름 중이면 겹치지 않게
-    fromV.courier = { toVk, icon: icon || "📦", start: performance.now(), delivered: false };
+    fromV.courier = { toVk, icon: icon || "📦", say: say || "", reply: reply || "",
+                      start: performance.now(), delivered: false, replied: false };
   } else {
-    transfers.push({ fromVk: null, toVk, icon: icon || "📦", start: performance.now(), dur: TRANSFER_MS });
+    transfers.push({ fromVk: null, toVk, icon: icon || "📦", reply: reply || "",
+                     start: performance.now(), dur: TRANSFER_MS });
     if (transfers.length > 60) transfers.splice(0, transfers.length - 60);
   }
 }
@@ -325,11 +331,16 @@ function courierPos(v, now) {
     return { wx: hx + (tx - hx) * p, wy: hy + (ty - hy) * p, moving: true, talking: false, dir: Math.sign(tx - hx) };
   }
   if (e < COURIER_GO + COURIER_TALK) {
-    if (!c.delivered) {   // 도착 순간: 대상에게 '받았어요' + 내 머리 위 말풍선
+    const seed = Math.floor(c.start);
+    if (!c.delivered) {   // 도착 순간: 대상에게 '받았어요' 배지 + 내 머리 위 대사
       c.delivered = true;
       arrivals.set(c.toVk, { icon: c.icon, until: now + ARRIVE_MS });
-      bubbles.set(v.unit._vk, { emoji: c.icon, until: now + COURIER_TALK });
+      setBubble(v.unit._vk, { emoji: c.icon, text: c.say || pick(SAY_LINES, seed), dur: COURIER_TALK + 500 });
       toV.recv = now;
+    }
+    if (!c.replied && e > COURIER_GO + 520) {   // 받는 쪽이 살짝 뒤에 대답
+      c.replied = true;
+      setBubble(c.toVk, { emoji: "", text: c.reply || pick(REPLY_LINES, seed + 3), dur: COURIER_TALK - 200 });
     }
     return { wx: tx, wy: ty, moving: false, talking: true, dir: Math.sign(toV.wx - tx) };
   }
@@ -356,7 +367,7 @@ async function pollEvents() {
     seenEventIds.add(e.id);
     const fromVk = vkByName(e.from), toVk = vkByName(e.to);
     const icon = e.icon || "📨";
-    if (toVk) fireTransfer(fromVk, toVk, icon);
+    if (toVk) fireTransfer(fromVk, toVk, icon, e.say || "", e.reply || "");
     const nm = e.to || e.from || "";
     const msg = e.from && e.to ? `${esc(e.from)} → ${esc(e.to)} ${esc(e.kind || "")}`.trim()
                                : `${esc(e.kind || "데이터")}`;
@@ -370,7 +381,12 @@ const FEED_KEY = "pv_feed_v1", FEED_OPEN_KEY = "pv_feed_open", FEED_MAX = 200, B
 let feed = loadFeed();          // 오래된→최신 순
 let prevAct = new Map();        // vk -> {cls, ...}
 let primed = false;
-const bubbles = new Map();      // vk -> {emoji, until}  (performance.now 기준)
+const bubbles = new Map();      // vk -> {emoji, text, born, dur}  (performance.now 기준)
+function setBubble(vk, opt) {
+  if (!vk) return;
+  bubbles.set(vk, { emoji: opt.emoji || "", text: opt.text || "",
+                    born: performance.now(), dur: opt.dur || BUBBLE_MS });
+}
 let feedUnread = 0, feedOpen = false;
 
 const feedEl = () => document.getElementById("feed");
@@ -424,7 +440,7 @@ function pushEvent(vk, icon, name, type, msg, emoji) {
   const ev = { t: Date.now(), icon, name, type, msg };
   feed.push(ev); if (feed.length > FEED_MAX) feed = feed.slice(-FEED_MAX);
   saveFeed();
-  if (vk && emoji) bubbles.set(vk, { emoji, until: performance.now() + BUBBLE_MS });
+  if (vk && emoji) setBubble(vk, { emoji });
   appendRow(ev, true);
   updateCount();
   if (!feedOpen) { feedUnread++; updateBadge(); }
@@ -451,7 +467,7 @@ function detectEvents() {
     else if (cls === "busy") {
       pushEvent(vk, ic, nm, ty, `바빠지기 시작했어요 · <b>${esc(activityPct(u))}</b>`, "💪");
       // CPU 기반 자동 전달: 바빠진 캐릭터가 설정된 대상에게 데이터를 넘긴다.
-      if (u._links) for (const ln of u._links) fireTransfer(vk, vkByName(ln.to), ln.icon);
+      if (u._links) for (const ln of u._links) fireTransfer(vk, vkByName(ln.to), ln.icon, ln.say, ln.reply);
     }
     else pushEvent(vk, ic, nm, ty, "한숨 돌리는 중", "😌");
   }
@@ -459,25 +475,31 @@ function detectEvents() {
 }
 
 function drawBubble(cx, baseY, bub, now) {
-  const elapsed = now - (bub.until - BUBBLE_MS), life = bub.until - now;
+  const born = bub.born, dur = bub.dur || BUBBLE_MS;
+  const elapsed = now - born, life = born + dur - now;
   let a = 1;
   if (elapsed < 180) a = elapsed / 180; else if (life < 400) a = Math.max(0, life / 400);
-  const em = bub.emoji;
-  const fs = Math.round(19 * Math.min(SCALE, 1.5));
+  const em = bub.emoji || "", text = bub.text || "";
+  const label = (em && text) ? `${em} ${text}` : (text || em);
+  const fs = Math.round((text ? 15 : 19) * Math.min(SCALE, 1.5));
   ctx.save();
-  ctx.font = `${fs}px -apple-system, "Apple Color Emoji", sans-serif`;
-  const tw = ctx.measureText(em).width;
-  const padX = 8, bw = tw + padX * 2, bh = Math.round(fs * 1.5);
+  ctx.font = `${fs}px -apple-system, "Apple Color Emoji", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
+  const tw = ctx.measureText(label).width;
+  const padX = text ? 11 : 8, padY = text ? 6 : Math.round(fs * 0.25);
+  const bw = tw + padX * 2, bh = fs + padY * 2;
   const rise = (1 - Math.min(1, elapsed / 220)) * 7;
-  const bx = cx - bw / 2, by = baseY - bh - 4 + rise;
+  // 화면 위/옆으로 잘리지 않게 말풍선을 보이는 영역 안으로 민다(위 주민은 특히 상단에서 잘림).
+  const by = Math.max(4 * SCALE, baseY - bh - 4 + rise);
+  const bx = Math.max(6, Math.min(cx - bw / 2, (feedOpen ? Wc - feedWidthPx() : Wc) - bw - 6));
+  const tailX = Math.max(bx + 8, Math.min(cx, bx + bw - 8));   // 꼬리는 캐릭터 쪽을 가리키되 풍선 안에서
   ctx.globalAlpha = a;
   ctx.fillStyle = "rgba(255,255,255,0.97)";
   roundRect(bx, by, bw, bh, 9); ctx.fill();
   ctx.strokeStyle = "rgba(0,0,0,0.16)"; ctx.lineWidth = 1.5; ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(cx - 5, by + bh - 1); ctx.lineTo(cx + 5, by + bh - 1); ctx.lineTo(cx, by + bh + 7); ctx.closePath();
+  ctx.beginPath(); ctx.moveTo(tailX - 5, by + bh - 1); ctx.lineTo(tailX + 5, by + bh - 1); ctx.lineTo(tailX, by + bh + 7); ctx.closePath();
   ctx.fillStyle = "rgba(255,255,255,0.97)"; ctx.fill();
   ctx.fillStyle = "#1a2436"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.fillText(em, cx, by + bh / 2 + 1);
+  ctx.fillText(label, bx + bw / 2, by + bh / 2 + 1);
   ctx.restore();
 }
 
@@ -572,6 +594,7 @@ function drawTransfers(now) {
     const p = (now - t.start) / t.dur;
     if (p >= 1) {
       arrivals.set(t.toVk, { icon: t.icon, until: now + ARRIVE_MS });   // 받았어요!
+      setBubble(t.toVk, { emoji: "", text: t.reply || pick(REPLY_LINES, Math.floor(t.start)), dur: 2000 });
       if (toV) toV.recv = now;
       transfers.splice(k, 1);
       continue;
@@ -650,6 +673,19 @@ function drawResident(v, now) {
   if (selectedVk === u._vk) { ctx.strokeStyle = "#ffd27a"; ctx.lineWidth = 2; ctx.strokeRect(x - 3, y - 3, w + 6, h + 6); }
   ctx.globalAlpha = 1;
 
+  // 심부름 중 '자료를 들고 가는' 아이콘: 진행 방향 손 높이에서 살짝 흔들린다.
+  if (v.courier && ep.moving) {
+    const fs = Math.round(17 * Math.min(SCALE, 1.6));
+    const carry = Math.sin(now * 0.02 + v.phase) * 2 * SCALE;
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.font = `${fs}px -apple-system, "Apple Color Emoji", sans-serif`;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(v.courier.icon, cx + (ep.dir < 0 ? -w * 0.36 : w * 0.36), y + h * 0.52 + carry);
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
   // 머리 위 오버레이: 활동(바쁨) 중이면 담당 화면/아이콘을 띄운다(예: 📺, ☁️).
   let topY = y - 2 * SCALE;
   if (u._overlay && (st === "busy" || st === "hot")) {
@@ -666,7 +702,7 @@ function drawResident(v, now) {
 
   const bub = bubbles.get(u._vk);
   if (bub) {
-    if (now >= bub.until) bubbles.delete(u._vk);
+    if (now >= bub.born + (bub.dur || BUBBLE_MS)) bubbles.delete(u._vk);
     else drawBubble(cx, topY, bub, now);
   }
 

@@ -87,23 +87,62 @@ function applyRoster(p) {
   return null;
 }
 
-/* ---------- 슬롯 ---------- */
+/* ---------- 슬롯 ----------
+ * 주민은 "현재 화면에 실제로 보이는 영역" 안쪽에만 배치한다.
+ * 배경을 꽉 채우며 크롭하기 때문에 배경 좌표의 가장자리는 화면 밖으로 잘릴 수 있다.
+ * 그래서 슬롯을 뷰포트(보이는 월드 영역)에서 계산하고, 캐릭터 1개 높이만큼
+ * 상단 여백을 두어 머리가 잘리지 않게 한다. 일지 패널이 열리면 그 폭만큼
+ * 오른쪽을 비워 이름표가 가려지지 않게 한다. 캐릭터 크기는 바꾸지 않는다.
+ */
 let SLOTS = [];
+function feedWidthPx() {
+  if (!feedOpen) return 0;
+  const el = document.getElementById("feed");
+  if (el && !el.hidden) { const w = el.getBoundingClientRect().width; if (w) return w; }
+  return Math.min(340, Wc * 0.88);
+}
+function visibleWorldRect() {
+  // 현재 화면에 보이는 월드(배경) 좌표 영역 — 배경 밖은 잘라낸다.
+  return {
+    left: Math.max(0, (-OFFX) / SCALE),
+    top: Math.max(0, (-OFFY) / SCALE),
+    right: Math.min(BGW, (Wc - OFFX) / SCALE),
+    bottom: Math.min(BGH, (Hc - OFFY) / SCALE),
+  };
+}
 function buildSlots() {
+  if (!SCALE) { SLOTS = []; return; }
+  const vr = visibleWorldRect();
+  const halfW = 62;                         // 스프라이트 반폭(월드) — 좌우가 안 잘리게
+  const topPad = H_SPRITE + 14;             // 캐릭터 1개 높이만큼 위를 비워 머리 안 잘림
+  const botPad = 44;                         // 발밑 이름표 공간
+  const sidePad = halfW + 10;
+  const feedPad = feedWidthPx() / SCALE;     // 일지 패널 폭(월드 단위)만큼 오른쪽 비움
+  const x0 = vr.left + sidePad;
+  let x1 = vr.right - sidePad - feedPad;
+  if (x1 - x0 < 120) x1 = x0 + 120;          // 너무 좁아지면 최소 폭 보장
+  const y0 = vr.top + topPad;
+  let y1 = vr.bottom - botPad;
+  if (y1 - y0 < 120) y1 = y0 + 120;
+  // f: 세로 비율(0=맨 위, 1=맨 아래), xs: 가로 비율. 가운데는 분수대라 중간 줄은 가장자리만.
   const rows = [
-    { y: 0.17, xs: [0.07, 0.21, 0.35, 0.5, 0.65, 0.79, 0.93] },
-    { y: 0.31, xs: [0.09, 0.24, 0.76, 0.91] },
-    { y: 0.47, xs: [0.07, 0.19, 0.81, 0.93] },
-    { y: 0.63, xs: [0.09, 0.23, 0.77, 0.91] },
-    { y: 0.83, xs: [0.07, 0.21, 0.37, 0.63, 0.79, 0.93] },
+    { f: 0.00, xs: [0.00, 0.17, 0.34, 0.5, 0.66, 0.83, 1.00] },
+    { f: 0.27, xs: [0.00, 0.15, 0.85, 1.00] },
+    { f: 0.52, xs: [0.00, 0.14, 0.86, 1.00] },
+    { f: 0.76, xs: [0.00, 0.15, 0.85, 1.00] },
+    { f: 1.00, xs: [0.00, 0.17, 0.35, 0.65, 0.83, 1.00] },
   ];
   SLOTS = [];
-  for (const r of rows) for (const x of r.xs) SLOTS.push({ x: x * BGW, y: r.y * BGH });
+  for (const r of rows) for (const fx of r.xs)
+    SLOTS.push({ x: x0 + fx * (x1 - x0), y: y0 + r.f * (y1 - y0) });
   SLOTS.sort((a, b) => (hashInt(`${Math.round(a.x)}:${Math.round(a.y)}`) - hashInt(`${Math.round(b.x)}:${Math.round(b.y)}`)));
 }
 
 /* ---------- 주민(앱 + 프로세스 통합 유닛) ---------- */
 const residents = new Map();   // vk -> {unit, wx, wy, phase, appear}
+let LAST_TOP = null, LAST_APPS = null;
+// 뷰포트·일지 상태가 바뀌면 슬롯을 다시 계산하고 주민을 그 자리에 다시 배치한다.
+function relayout() { buildSlots(); if (LAST_TOP) buildResidents(LAST_TOP, LAST_APPS); }
 
 function mkChar(ov, key) {
   return (ov && CHARS.includes(ov)) ? ov : CHARS[hashInt(key) % CHARS.length];
@@ -283,11 +322,13 @@ function openFeed() {
   feedUnread = 0; updateBadge();
   const l = feedListEl(); if (l) l.scrollTop = l.scrollHeight;
   try { localStorage.setItem(FEED_OPEN_KEY, "1"); } catch (e) {}
+  relayout();   // 패널이 덮는 오른쪽을 비워 주민·이름표가 안 가리게 재배치
 }
 function closeFeed() {
   feedOpen = false; feedEl().hidden = true;
   document.getElementById("feed-toggle").setAttribute("aria-pressed", "false");
   try { localStorage.setItem(FEED_OPEN_KEY, "0"); } catch (e) {}
+  relayout();   // 패널이 닫히면 오른쪽까지 다시 사용
 }
 function wireFeed() {
   document.getElementById("feed-toggle").addEventListener("click", () => feedOpen ? closeFeed() : openFeed());
@@ -329,6 +370,7 @@ function resize() {
   SCALE = Math.max(Wc / BGW, Hc / BGH);
   OFFX = (Wc - BGW * SCALE) / 2;
   OFFY = (Hc - BGH * SCALE) / 2;
+  relayout();   // 화면 크기가 바뀌면 보이는 영역 기준으로 슬롯을 다시 잡는다.
 }
 const sx = (x) => OFFX + x * SCALE;
 const sy = (y) => OFFY + y * SCALE;
@@ -514,6 +556,7 @@ async function refresh() {
   if (aR.status === "fulfilled") apps = aR.value;
 
   if (!top) { setPill("stat-conn", "서버 응답 없음", "pill-bad"); schedule(5000); return; }
+  LAST_TOP = top; LAST_APPS = apps;
   if (!SLOTS.length) buildSlots();
   buildResidents(top, apps);
   detectEvents();

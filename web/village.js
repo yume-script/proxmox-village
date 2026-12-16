@@ -273,8 +273,11 @@ function buildResidents(top, appsData) {
   // 슬롯 번호 → 좌표(슬롯 수를 넘으면 바깥 링으로 밀어 배치).
   // 사용자가 마우스로 옮긴 위치(customPos)가 있으면 그걸 우선한다.
   for (const [vk, v] of residents) {
+    const ex = outside.get(vk);
+    if (ex) { v.wx = ex.wx; v.wy = ex.wy; continue; }   // 외곽에 나가 있으면 그 자리 유지
+    // 사용자가 끌어 둔 위치는 마을 영역 안으로 가둔다(배경 확장 전 옛 좌표가 밖으로 나가지 않게).
     const cp = customPos.get(vk);
-    if (cp) { v.wx = cp.wx; v.wy = cp.wy; continue; }
+    if (cp) { const c = clampVillage(cp.wx, cp.wy); v.wx = c.wx; v.wy = c.wy; continue; }
     const i = v.slot || 0;
     const slot = SLOTS.length ? SLOTS[i % SLOTS.length] : { x: BGW / 2, y: BGH / 2 };
     const ring = Math.floor(i / Math.max(1, SLOTS.length));
@@ -320,8 +323,9 @@ function vkByName(name) {
 function fireTransfer(fromVk, toVk, icon, say, reply) {
   if (!toVk) return;
   const toV = residents.get(toVk);
-  if (!toV) return;
+  if (!toV || outside.has(toVk)) return;              // 외곽에 나간 주민에겐 심부름을 보내지 않음
   const fromV = (fromVk && fromVk !== toVk) ? residents.get(fromVk) : null;
+  if (fromV && outside.has(fromVk)) return;           // 외곽에 나간 주민은 심부름꾼이 되지 않음
   if (fromV) {
     if (fromV.courier) return;   // 이미 심부름 중이면 겹치지 않게
     fromV.courier = { toVk, icon: icon || "📦", say: say || "", reply: reply || "",
@@ -368,6 +372,89 @@ function courierPos(v, now) {
   v.courier = null;
   return { wx: hx, wy: hy, moving: false, talking: false, dir: 0 };
 }
+
+/* ---------- 외곽으로 내보내기 / 마을로 불러오기 ----------
+ * 일 없는 주민을 마을 '바깥 외곽'으로 걸어 내보내고(움직임이 보임), 필요하면
+ * 다시 마을로 불러들인다. 나가 있는 주민은 localStorage("pv_outside_v1")에
+ * 좌표로 저장돼 새로고침해도 유지된다. 외곽 좌표는 배경 이미지 안이지만
+ * 평소 화면(마을 영역) 밖이라, 내보내면 걸어서 화면 밖으로 사라진다.
+ */
+const OUTSIDE_KEY = "pv_outside_v1";
+let outside = loadOutside();     // vk -> {wx, wy} (외곽에 나가 있는 주민)
+function loadOutside() {
+  try { return new Map(Object.entries(JSON.parse(localStorage.getItem(OUTSIDE_KEY) || "{}"))); }
+  catch (e) { return new Map(); }
+}
+function saveOutside() {
+  try { localStorage.setItem(OUTSIDE_KEY, JSON.stringify(Object.fromEntries(outside))); } catch (e) {}
+}
+// 좌표를 마을 영역(화면에 보이는 가운데) 안으로 가둔다 — 외곽/옛 좌표가 밖으로 튀는 걸 방지.
+function clampVillage(x, y) {
+  const m = 70, vw = Math.min(VILLAGE_W, BGW), vh = Math.min(VILLAGE_H, BGH);
+  return {
+    wx: Math.max(VX + m, Math.min(VX + vw - m, x)),
+    wy: Math.max(VY + m, Math.min(VY + vh - m, y)),
+  };
+}
+// 주민별로 고르게 흩어진 외곽 목적지(마을 중심에서 방사형으로 바깥으로).
+function outsideTarget(v) {
+  const vw = Math.min(VILLAGE_W, BGW), vh = Math.min(VILLAGE_H, BGH);
+  const cx = VX + vw / 2, cy = VY + vh / 2;
+  const ang = (hashInt(v.unit._vk) % 360) * Math.PI / 180;
+  const R = Math.max(vw, vh) * 0.74;
+  const tx = Math.max(90, Math.min(BGW - 90, cx + Math.cos(ang) * R));
+  const ty = Math.max(90, Math.min(BGH - 90, cy + Math.sin(ang) * R));
+  return { wx: tx, wy: ty };
+}
+// 걸어서 이동하는 애니메이션 시작: 렌더는 moveAnim 으로 보간하고, 논리 위치는 즉시 목표로.
+function startMove(v, to, speed) {
+  const dist = Math.hypot(to.wx - v.wx, to.wy - v.wy);
+  v.moveAnim = { fx: v.wx, fy: v.wy, tx: to.wx, ty: to.wy,
+                 start: performance.now(), dur: Math.max(500, dist / speed * 1000) };
+  v.wx = to.wx; v.wy = to.wy;
+}
+// 주민이 평소 서 있을 '집' 좌표(사용자 지정 위치가 있으면 그것을 마을 안으로 가둔 값, 없으면 슬롯).
+function homePos(v) {
+  const cp = customPos.get(v.unit._vk);
+  if (cp) return clampVillage(cp.wx, cp.wy);
+  const i = v.slot || 0;
+  const slot = SLOTS.length ? SLOTS[i % SLOTS.length] : { x: BGW / 2, y: BGH / 2 };
+  const ring = Math.floor(i / Math.max(1, SLOTS.length));
+  return { wx: slot.x + (ring ? ring * 46 * ((i % 2) ? 1 : -1) : 0),
+           wy: slot.y + (ring ? ring * 10 : 0) };
+}
+// 현재 렌더 위치/상태: 이동 애니메이션 중이면 보간(걷는 모습), 아니면 심부름 위치.
+function residentPos(v, now) {
+  const m = v.moveAnim;
+  if (m) {
+    const p = (now - m.start) / m.dur;
+    if (p < 1) {
+      const e = smooth(p);
+      return { wx: m.fx + (m.tx - m.fx) * e, wy: m.fy + (m.ty - m.fy) * e,
+               moving: true, talking: false, dir: Math.sign(m.tx - m.fx) };
+    }
+    v.moveAnim = null;
+  }
+  return courierPos(v, now);
+}
+function sendOutside(v) {
+  if (!v || !v.unit) return;
+  v.courier = null;                       // 심부름 중이면 취소하고 밖으로
+  const to = outsideTarget(v);
+  outside.set(v.unit._vk, { wx: to.wx, wy: to.wy }); saveOutside();
+  startMove(v, to, 210);                  // 천천히 걸어 나감
+  updateOutsidePill();
+}
+function callBack(v) {
+  if (!v || !v.unit) return;
+  outside.delete(v.unit._vk); saveOutside();
+  startMove(v, homePos(v), 240);          // 걸어서 마을로 복귀
+  updateOutsidePill();
+}
+function callBackAll() {
+  for (const v of residents.values()) if (v.unit && outside.has(v.unit._vk)) callBack(v);
+}
+
 function headPoint(v) {
   // 캐릭터 머리 위 지점(화면 좌표). 심부름 중이면 현재 위치 기준.
   const ep = v._ep || { wx: v.wx, wy: v.wy };
@@ -641,7 +728,7 @@ function draw(now) {
   if (bg && bg.naturalWidth) ctx.drawImage(bg, OFFX, OFFY, BGW * SCALE, BGH * SCALE);
   drawFountain(now);   // 분수 물기둥(호스트 CPU에 비례) — 배경 위, 주민 아래
   const list = Array.from(residents.values());
-  for (const v of list) v._ep = courierPos(v, now);   // 심부름 중이면 이동한 위치
+  for (const v of list) v._ep = residentPos(v, now);  // 외곽 이동·복귀·심부름 중이면 이동한 위치
   list.sort((a, b) => a._ep.wy - b._ep.wy);
   for (const v of list) drawResident(v, now);
   drawTransfers(now);     // (보낸 이가 없는) 하늘 전달 토큰은 맨 위에
@@ -983,8 +1070,71 @@ function openResident(v) {
   const u = v.unit;
   selectedVk = u._vk;
   fillPanel(u);
+  appendResidentActions(v);   // '외곽으로 내보내기' / '마을로 불러오기' 버튼
   panel.hidden = false;
   positionPanel(v);
+}
+
+// 캐릭터 상태창 하단에 명령 버튼을 붙인다. 외곽에 나가 있으면 '불러오기', 아니면 '내보내기'.
+function appendResidentActions(v) {
+  const vk = v.unit._vk, out = outside.has(vk);
+  const box = document.createElement("div");
+  box.className = "pactions";
+  const btn = document.createElement("button");
+  btn.className = "act-btn" + (out ? " act-call" : "");
+  btn.textContent = out ? "🏠 마을로 불러오기" : "🚶 외곽으로 내보내기";
+  btn.title = out ? "이 주민을 마을로 다시 걸어오게 합니다" : "일 없는 주민을 마을 밖 외곽으로 걸어 내보냅니다";
+  btn.addEventListener("click", () => {
+    const vv = residents.get(vk);
+    if (vv) { out ? callBack(vv) : sendOutside(vv); }
+    closePanel();   // 걸어가는 모습이 보이도록 창을 닫는다
+  });
+  box.appendChild(btn);
+  panelBody.appendChild(box);
+}
+
+// 상단 '🏕 외곽 N' 배지 클릭 → 외곽에 나간 주민 목록(개별/전체 불러오기).
+function openOutsideList() {
+  selectedVk = null;
+  const outs = [];
+  for (const v of residents.values()) if (v.unit && outside.has(v.unit._vk)) outs.push(v);
+  let html = `<div class="pcard"><div><h2>🏕 외곽에 나간 주민</h2>`
+    + `<div class="sub">${outs.length}명 · 눌러서 마을로 불러옵니다</div></div></div>`;
+  if (!outs.length) {
+    html += `<p class="desc">외곽에 나간 주민이 없습니다. 주민을 클릭하면 '외곽으로 내보내기'로 마을 밖에 내보낼 수 있어요.</p>`;
+    panelBody.innerHTML = html;
+  } else {
+    html += `<div class="pactions"><button class="act-btn act-call" id="out-all">🏠 전체 불러오기</button></div><div class="outlist">`;
+    for (const v of outs) {
+      const u = v.unit;
+      html += `<div class="outrow" data-vk="${esc(u._vk)}">`
+        + `<img src="/art/${u._char}/portrait.png" alt="">`
+        + `<span>${typeIcon(u._type)} ${esc(u._name)}</span><em>불러오기</em></div>`;
+    }
+    html += `</div>`;
+    panelBody.innerHTML = html;
+    const all = document.getElementById("out-all");
+    if (all) all.addEventListener("click", () => { callBackAll(); openOutsideList(); });
+    for (const row of panelBody.querySelectorAll(".outrow")) {
+      row.addEventListener("click", () => {
+        const vv = residents.get(row.getAttribute("data-vk"));
+        if (vv) callBack(vv);
+        openOutsideList();   // 목록 즉시 갱신
+      });
+    }
+  }
+  panel.hidden = false;
+  positionPanel(null);   // 특정 캐릭터 없음 → 우측 상단
+}
+
+// 외곽에 나가 있는 주민 수를 상단 배지에 반영(0이면 숨김).
+function updateOutsidePill() {
+  let n = 0;
+  for (const v of residents.values()) if (v.unit && outside.has(v.unit._vk)) n++;
+  const el = document.getElementById("stat-outside");
+  if (!el) return;
+  el.textContent = "🏕 외곽 " + n;
+  el.hidden = n === 0;
 }
 
 /* ---------- 상태바/데이터 ---------- */
@@ -1010,6 +1160,7 @@ async function refresh() {
   if (!SLOTS.length) buildSlots();
   buildResidents(top, apps);
   detectEvents();
+  updateOutsidePill();
 
   const appN = (apps && apps.apps) ? apps.apps.length : 0;
   if (top.ok || top.stale) {
@@ -1040,6 +1191,8 @@ function schedule(ms) { clearTimeout(refreshTimer); refreshTimer = setTimeout(re
 
 /* ---------- 시작 ---------- */
 window.addEventListener("resize", resize);
+const outsideBtn = document.getElementById("stat-outside");
+if (outsideBtn) outsideBtn.addEventListener("click", openOutsideList);
 resize();
 loadImages(() => resize());
 requestAnimationFrame(draw);

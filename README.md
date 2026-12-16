@@ -100,6 +100,24 @@ PROXMOX_VILLAGE_HOST=0.0.0.0 python3 run.py --no-browser
 메인은 peer 의 `/api/apps`(읽기 전용 JSON)만 LAN 으로 당겨 와 합칩니다. peer 가 꺼져 있거나 늦으면
 조용히 건너뜁니다. 각 컨테이너에는 그 컨테이너에서 도는 앱만 담은 `apps.json` 을 두면 됩니다.
 
+## 생활 연출 — 데이터 흐름(선택)
+
+마을을 "데이터가 흐르는 생태계"처럼 보이게 하는 연출입니다(읽기 전용).
+
+- **전달 애니메이션(`links`)**: `apps.json`/`roster.json` 항목에
+  `"links": [{ "to": "대상이름", "icon": "📚" }]` 을 넣으면, 그 캐릭터가 **바빠질 때(CPU↑)**
+  대상 주민에게 아이콘이 날아가고 대상은 "받았어요" 배지로 반응합니다.
+- **머리 위 오버레이(`overlay`)**: `"overlay": "📺"` 또는
+  `{ "icon": "📺", "label": "재생중" }` — **활동 중일 때** 머리 위에 작은 화면/아이콘을 띄웁니다.
+- **실제 이벤트 훅**: 정확한 사건은 서버에 직접 알릴 수 있습니다(LAN, 읽기 전용 연출).
+  ```bash
+  curl -s -X POST http://<마을호스트>:8770/api/event \
+    -H 'Content-Type: application/json' \
+    --data '{"from":"백업요정","to":"BookOasis","kind":"책 1권","icon":"📚"}'
+  ```
+  `from`/`to` 는 주민의 **표시 이름**. 메인 마을은 peer 의 `/api/events` 도 함께 모읍니다.
+  (예: rclone 래퍼 스크립트나 봇이 책을 받을 때 이 한 줄을 호출.)
+
 ## 아트 출처
 
 마을 배경·캐릭터·소품 이미지는 오픈소스 **agent-village**

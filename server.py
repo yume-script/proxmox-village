@@ -279,6 +279,62 @@ def get_apps_snapshot():
 
 
 # ---------------------------------------------------------------------------
+# 생활 이벤트 (/api/event 수집, /api/events 조회) — 읽기 전용 연출용
+#   다른 프로세스/봇이 "rclone 이 책을 받아 북오아시스에게 넘김" 같은 사건을
+#   POST /api/event {from,to,kind,icon} 로 알려 주면, 마을에서 캐릭터 간 전달
+#   애니메이션으로 보여 준다. (CPU 기반 자동 연출은 클라이언트가 따로 만든다.)
+# ---------------------------------------------------------------------------
+_events_lock = threading.Lock()
+_events = []            # [{id, ts, from, to, kind, icon}]
+_event_seq = 0
+EVENT_MAX = 120         # 보관 최대 개수
+EVENT_TTL = 120         # 이보다 오래된 이벤트는 버린다(초)
+EVENT_BODY_MAX = 4096   # 요청 본문 상한(바이트)
+
+
+def _clip(s, n=40):
+    return str(s or "")[:n]
+
+
+def add_event(d):
+    global _event_seq
+    now = time.time()
+    host = socket.gethostname()
+    with _events_lock:
+        _event_seq += 1
+        ev = {"id": f"{host}:{_event_seq}", "ts": now,
+              "from": _clip(d.get("from")), "to": _clip(d.get("to")),
+              "kind": _clip(d.get("kind"), 24), "icon": _clip(d.get("icon"), 8)}
+        _events.append(ev)
+        # 오래된 것·초과분 정리
+        cutoff = now - EVENT_TTL
+        del _events[:max(0, len(_events) - EVENT_MAX)]
+        while _events and _events[0]["ts"] < cutoff:
+            _events.pop(0)
+    return ev
+
+
+def get_events_snapshot():
+    now = time.time()
+    cutoff = now - EVENT_TTL
+    with _events_lock:
+        local = [e for e in _events if e["ts"] >= cutoff]
+    out = list(local)
+    # 이웃(peer)의 최근 이벤트도 합친다(실패는 조용히 무시, 짧은 타임아웃).
+    for url in APP_PEERS:
+        try:
+            import urllib.request
+            with urllib.request.urlopen(url + "/api/events", timeout=2) as r:
+                pj = json.loads(r.read().decode("utf-8", "replace"))
+            for e in (pj.get("events") or []):
+                out.append(e)
+        except Exception:
+            pass
+    out.sort(key=lambda e: e.get("ts", 0))
+    return {"ok": True, "ts": now, "events": out[-EVENT_MAX:]}
+
+
+# ---------------------------------------------------------------------------
 # HTTP
 # ---------------------------------------------------------------------------
 _CTYPES = {
@@ -330,6 +386,28 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    def do_POST(self):
+        path = self.path.split("?", 1)[0]
+        if path != "/api/event":
+            self._send(404, "not found", "text/plain; charset=utf-8")
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if n <= 0 or n > EVENT_BODY_MAX:
+            self._send(400, json.dumps({"ok": False, "reason": "bad length"}), "application/json")
+            return
+        try:
+            d = json.loads(self.rfile.read(n).decode("utf-8", "replace"))
+            if not isinstance(d, dict):
+                raise ValueError
+        except ValueError:
+            self._send(400, json.dumps({"ok": False, "reason": "bad json"}), "application/json")
+            return
+        ev = add_event(d)
+        self._send(200, json.dumps({"ok": True, "id": ev["id"]}), "application/json")
+
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         if path == "/api/top":
@@ -338,6 +416,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/apps":
             self._send(200, json.dumps(get_apps_snapshot(), ensure_ascii=False),
+                       "application/json; charset=utf-8")
+            return
+        if path == "/api/events":
+            self._send(200, json.dumps(get_events_snapshot(), ensure_ascii=False),
                        "application/json; charset=utf-8")
             return
         if path == "/api/health":

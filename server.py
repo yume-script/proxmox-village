@@ -288,9 +288,12 @@ def get_apps_snapshot():
                     # status.live 가 있으면 "지금 재생 중" 같은 상태를 서버가 백그라운드로
                     # 가볍게 확인해 live(true/false)만 실어 준다(머리 위 오버레이용). 세부
                     # 내용(사용자 등)은 내보내지 않는다.
-                    lv = get_app_live(cid, c)
-                    if lv is not None:
-                        a["live"] = lv
+                    dyn = get_app_dynamic(cid, c)
+                    if dyn is not None:
+                        if dyn.get("live") is not None:
+                            a["live"] = dyn["live"]
+                        if dyn.get("goto"):
+                            a["goto"] = dyn["goto"]
             payload = {"ok": True, "configured": len(cfg), "host": host,
                        "ts": now, "ttl": CACHE_TTL, "apps": apps, "peers": peers}
         except Exception as e:  # /proc 읽기 실패 등은 치명적이지 않게
@@ -754,6 +757,48 @@ def _eval_live(status_cfg, text):
     return False
 
 
+def _eval_goto(status_cfg, text):
+    """status.goto 설정에 따라 '이 주민이 가 있어야 할 대상 주민 이름'을 뽑는다.
+      goto = {"field":"source",
+              "to":{"movie":"미디어서버", "book":"도서관"},
+              "default": null,                # 아무 값에도 안 맞을 때(없으면 집)
+              "mode":"beside"}                # beside=옆에 서기, visit=가서 대화하고 복귀
+    field 값(중첩 경로 "a.b" 가능)을 문자열로 보고 to 에서 매칭되는 대상 이름을 돌려준다.
+    (대소문자·공백 무시, 정확 일치 우선, 없으면 부분 포함 매칭)
+    내보내는 건 '대상 주민 이름'과 mode 뿐 — 소스 값 등 세부 내용은 내보내지 않는다.
+    대상이 정해지면 {"to": 이름, "mode": 모드}, 아니면 None 을 돌려준다."""
+    goto = status_cfg.get("goto")
+    if not isinstance(goto, dict) or not goto.get("field") or not isinstance(goto.get("to"), dict):
+        return None
+    mode = goto.get("mode") if goto.get("mode") in ("beside", "visit") else "beside"
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    ok, val = _dig(data, goto["field"])
+    target = None
+    if ok and val is not None:
+        key = str(val).strip().lower()
+        to = goto["to"]
+        for k, t in to.items():               # 정확 일치
+            if str(k).strip().lower() == key:
+                target = t
+                break
+        if target is None:                    # 부분 포함(값 "plex-main" ↔ 키 "plex")
+            for k, t in to.items():
+                kk = str(k).strip().lower()
+                if kk and (kk in key or key in kk):
+                    target = t
+                    break
+    if target is None:
+        target = goto.get("default")
+    if not target:
+        return None
+    return {"to": str(target), "mode": mode}
+
+
 def _probe_status_text(e):
     st = e.get("status") or {}
     if isinstance(st.get("mcp"), dict):
@@ -765,12 +810,17 @@ def _probe_status_text(e):
     return text if ok else None
 
 
-def get_app_live(cid, e):
-    """status.live 가 설정된 앱의 현재 live 값. 없으면 None. 캐시가 신선하면 그대로,
-    오래됐으면 백그라운드 스레드로 갱신하고 직전 값(없으면 False)을 즉시 돌려준다."""
+def get_app_dynamic(cid, e):
+    """status.live / status.goto 가 설정된 앱의 현재 동적 상태.
+      - live: "지금 재생/활성" boolean (머리 위 오버레이용). 미설정이면 None.
+      - goto: {"to": 대상 주민 이름, "mode": "beside"|"visit"}. 대상 없으면 None.
+    둘 다 미설정이면 None. 상태 엔드포인트는 한 번만(백그라운드) 조회해 둘 다 계산하고,
+    캐시가 신선하면 그대로, 오래됐으면 직전 값을 즉시 돌려줘 메인 피드를 막지 않는다.
+    내보내는 건 live(bool)·goto(대상 이름/모드) 뿐 — 사용자명·제목 등 세부는 내보내지 않는다."""
     st = e.get("status") or {}
-    live_cfg = st.get("live")
-    if not st or live_cfg in (None, False):
+    live_on = st.get("live") not in (None, False)
+    goto_on = isinstance(st.get("goto"), dict)
+    if not st or (not live_on and not goto_on):
         return None
     try:
         refresh = max(3, int(st.get("refresh") or 6))
@@ -779,21 +829,24 @@ def get_app_live(cid, e):
     now = time.time()
     with _live_lock:
         c = _live_cache.get(cid)
-        if c and now - c["ts"] < refresh:
-            return c["live"]
-        if c and c.get("refreshing"):
-            return c["live"]
-        last = c["live"] if c else False
-        _live_cache[cid] = {"ts": (c["ts"] if c else 0), "live": last, "refreshing": True}
+        if c and (now - c["ts"] < refresh or c.get("refreshing")):
+            return {"live": c.get("live"), "goto": c.get("goto")}
+        last_live = c.get("live") if c else None
+        last_goto = c.get("goto") if c else None
+        _live_cache[cid] = {"ts": (c["ts"] if c else 0), "live": last_live,
+                            "goto": last_goto, "refreshing": True}
 
     def _refresh():
         text = _probe_status_text(e)
-        val = _eval_live(st, text) if text is not None else None
+        live_val = (_eval_live(st, text) if (live_on and text is not None) else None)
+        goto_val = (_eval_goto(st, text) if (goto_on and text is not None) else None)
         with _live_lock:
-            _live_cache[cid] = {"ts": time.time(), "live": bool(val), "refreshing": False}
+            _live_cache[cid] = {"ts": time.time(),
+                                "live": (bool(live_val) if live_on else None),
+                                "goto": goto_val, "refreshing": False}
 
     threading.Thread(target=_refresh, daemon=True).start()
-    return last
+    return {"live": last_live, "goto": last_goto}
 
 
 # ---- litellm 대화 (OpenAI 호환) -------------------------------------------

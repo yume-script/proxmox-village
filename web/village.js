@@ -204,6 +204,8 @@ function buildResidents(top, appsData) {
       _hasStatus: !!a.has_status, _hasChat: !!a.has_chat,
       _statusLabel: a.status_label || "", _statusRefresh: a.status_refresh || 6,
       _live: !!a.live,                                    // status.live(재생중 등) → 머리 위 오버레이
+      _goto: (a.goto && a.goto.to)                        // status.goto → 소스에 따라 대상 주민에게 이동/방문
+        ? { to: String(a.goto.to), mode: (a.goto.mode === "visit" ? "visit" : "beside") } : null,
       _state: a.running ? busyBucket(a.cpu_percent || 0) : "down",
       _prio: 0,
     });
@@ -322,6 +324,10 @@ function buildResidents(top, appsData) {
     const b = (v.unit._base || v.unit._name || "").toLowerCase();
     if (b && !nameIndex.has(b)) nameIndex.set(b, v.unit._vk);
   }
+
+  // status.goto(mode:"beside"): 소스에 따라 대상 주민 '옆'에 서도록 자리를 잡는다.
+  // (대상 위치가 모두 정해진 뒤 + 이름 색인이 만들어진 뒤에 적용)
+  applyGotoBeside();
 }
 
 /* ---------- 생활 연출(데이터 흐름) ----------
@@ -498,6 +504,60 @@ function callBackAll() {
 // 지낸다. apps.json 주민은 사용자가 수동으로 내보냈을 때(outside 에 등록)만 외곽으로 친다.
 function isOutside(v) {
   return !!(v && v.unit && (!v.unit._app || outside.has(v.unit._vk)));
+}
+
+/* ---------- status.goto: 소스에 따라 다른 주민에게 이동/방문 ----------
+ * 서버가 앱의 현재 상태에서 뽑아 준 goto={to:대상이름, mode} 에 따라:
+ *   beside — 대상 주민 옆으로 걸어가 그 자리에 선다(재생 소스가 PLEX면 PLEX 옆 등).
+ *   visit  — 대상 주민에게 걸어가 잠깐 대화하고 돌아온다(심부름 연출 재사용, 반복).
+ * 대상은 '주민 이름'으로만 지정되고(민감 정보 아님), 소스 값 자체는 받지 않는다.
+ */
+// 대상 주민 옆에 설 좌표(여럿이 겹치지 않게 vk 로 좌/우·상하 살짝 분산).
+function besidePos(tv, v) {
+  const h = hashInt(v.unit._vk);
+  const dx = ((h % 2) ? 1 : -1) * 74;
+  const dy = (((h >> 2) % 3) - 1) * 14;
+  return clampVisible(tv.wx + dx, tv.wy + dy);
+}
+// goto 대상 주민의 vk(이름→vk). 자기 자신이거나 못 찾으면 null.
+function gotoTargetVk(v) {
+  const g = v.unit && v.unit._app && v.unit._goto;
+  if (!g || !g.to) return null;
+  const tvk = vkByName(g.to);
+  return (tvk && tvk !== v.unit._vk) ? tvk : null;
+}
+// beside 모드 주민을 대상 옆으로 배치(대상이 바뀌면 걸어서 이동), 대상이 없어지면 집으로 복귀.
+function applyGotoBeside() {
+  for (const v of residents.values()) {
+    const g = v.unit && v.unit._app && v.unit._goto;
+    if (g && g.mode === "beside") {
+      const tvk = gotoTargetVk(v);
+      const tv = tvk && residents.get(tvk);
+      if (tv && !isOutside(tv)) {
+        const to = besidePos(tv, v);
+        const key = tvk + "|" + Math.round(to.wx) + "|" + Math.round(to.wy);
+        if (v._besideKey !== key) { v._besideKey = key; startMove(v, to, 220); }
+        else { v.wx = to.wx; v.wy = to.wy; }
+        continue;
+      }
+    }
+    if (v._besideKey) { v._besideKey = null; startMove(v, homePos(v), 240); }  // 대상 사라짐 → 귀가
+  }
+}
+// visit 모드 주민을 대상에게 보내 잠깐 대화시키고 돌려보낸다(심부름 연출 재사용, 쉬면 또 간다).
+function applyGotoVisit() {
+  const now = performance.now();
+  for (const v of residents.values()) {
+    const g = v.unit && v.unit._app && v.unit._goto;
+    if (!g || g.mode !== "visit") continue;
+    if (v.courier) continue;                              // 이미 방문(심부름) 중
+    if (v._visitCool && now < v._visitCool) continue;     // 직후 재발사 방지
+    const tvk = gotoTargetVk(v);
+    const tv = tvk && residents.get(tvk);
+    if (!tv || isOutside(tv)) continue;
+    fireTransfer(v.unit._vk, tvk, "💬", "", "");
+    v._visitCool = now + 1500;
+  }
 }
 
 function headPoint(v) {
@@ -1357,6 +1417,7 @@ async function refresh() {
   if (!SLOTS.length) buildSlots();
   buildResidents(top, apps);
   detectEvents();
+  applyGotoVisit();     // status.goto(visit): 소스에 따라 대상 주민에게 가서 대화
   updateOutsidePill();
 
   const appN = (apps && apps.apps) ? apps.apps.length : 0;

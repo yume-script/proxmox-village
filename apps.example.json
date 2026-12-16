@@ -6,6 +6,7 @@
   "_status_설명": "status(선택): 세부창에 '현재 상태'를 실시간으로 띄움. MCP 서버가 있으면 status.mcp, 없으면 status.http(JSON/텍스트 폴링). 엔드포인트·토큰은 서버(이 컨테이너)만 들고 있고 브라우저로는 절대 안 나갑니다. label=제목, refresh=갱신 주기(초). 예) \"status\": {\"mcp\": {\"url\": \"http://127.0.0.1:9100/mcp\", \"tool\": \"get_status\", \"args\": {}, \"headers\": {\"Authorization\": \"Bearer ...\"}}, \"label\": \"업로드 상태\", \"refresh\": 5}  또는  \"status\": {\"http\": {\"url\": \"http://127.0.0.1:9200/stats\", \"headers\": {}}, \"label\": \"상태\", \"refresh\": 6}",
   "_status_show_설명": "status.show(선택): 상태 결과(JSON)에서 보여줄 필드만 추립니다(민감한 경로·목록 숨김용). 점(.)으로 중첩 경로 지정. 예) \"show\": [\"worker.alive\", \"counts.pending\", \"today.done\"] → 그 값들만 표시. live.field 도 중첩 경로(\"counts.pending\")를 받습니다.",
   "_status_live_설명": "status.live(선택): 상태 결과(JSON)에서 '지금 활성/재생 중'인지 boolean 을 뽑아, CPU 와 무관하게 캐릭터 머리 위 overlay(예: 📺 재생중)를 켭니다. {\"field\":\"playing\"} 이면 그 필드가 truthy(숫자 0 아님·빈 배열 아님 등)일 때 켜짐. 그냥 true 로 두면 playing/sessions 같은 흔한 필드를 자동으로 봅니다. 서버가 refresh 주기로 가볍게 확인하며, 브라우저엔 live(true/false)만 내려갑니다(사용자명·제목 등 세부 내용은 안 나감). 예) \"status\": { \"mcp\": {\"url\":\"...\",\"tool\":\"now_watching\"}, \"live\": {\"field\":\"playing\"} }, \"overlay\": {\"icon\":\"📺\",\"label\":\"재생중\"}",
+  "_status_goto_설명": "status.goto(선택): 상태 결과(JSON)의 특정 필드 값에 따라 이 주민을 '다른 주민'에게 보냅니다. field=볼 필드(중첩 경로 가능), to={값:대상주민이름} 매칭표(대소문자·공백 무시, 정확일치 우선·부분포함 허용), default=아무 값에도 안 맞을 때 대상(생략 시 제자리), mode=beside(대상 옆에 걸어가 섬) 또는 visit(대상에게 가서 잠깐 대화하고 돌아옴, 반복). 서버가 refresh 주기로 가볍게 확인하며 브라우저엔 '대상 주민 이름'과 mode 만 내려갑니다(소스 값 등 세부는 안 나감). 대상이름은 다른 주민의 표시 이름. 예) \"goto\": { \"field\": \"source\", \"to\": { \"movie\": \"미디어서버\", \"book\": \"도서관\" }, \"mode\": \"visit\" }",
   "_chat_설명": "chat(선택): 세부창에 '대화' 탭을 열어 litellm(OpenAI 호환 프록시)로 캐릭터와 대화. 켜려면 \"chat\": true 또는 세부 설정 객체. litellm 주소·키는 scripts/proxmox-village.env 의 PROXMOX_VILLAGE_LITELLM_* 로 서버에만 둡니다. 예) \"chat\": {\"model\": \"gpt-4o-mini\", \"system\": \"너는 업로드 요정이야\", \"context_status\": true}  (context_status=true 면 위 status 결과를 대화 맥락에 넣어 줌). status·chat 둘 다 없는 캐릭터는 세부창에 상태·대화가 안 보입니다.",
   "_roster_선택": "roster.json 은 이제 선택입니다. 단일 호스트라면 이 apps.json 하나로 상태·대화까지 다 됩니다. host-wide `top` 프로세스 이름만 꾸미고 싶을 때(앱 수집기로 못 집는 것)에만 roster.json 을 추가로 쓰세요. roster.example.json 참고.",
   "apps": [
@@ -13,12 +14,14 @@
     { "name": "vaultwarden",    "type": "db",    "char": "ad_rogue",  "desc": "비밀번호 금고(docker)", "match": ["vaultwarden"] },
     { "name": "디스코드봇",       "type": "bot",   "char": "ad_bard",   "desc": "Proxmox 관리 봇", "match": ["discord_bot_v2", "/mnt/discord_bot_v2"] },
     { "name": "YM Player",      "type": "media", "char": "ad_dancer", "desc": "미디어 서버", "match": ["/mnt/ym_player", "ym_player"], "show_down": false, "overlay": { "icon": "📺", "label": "재생중" },
-      "status": { "mcp": { "url": "http://127.0.0.1:8899/mcp", "tool": "now_watching", "args": {}, "headers": { "Authorization": "Bearer ..." } }, "live": { "field": "playing" }, "label": "지금 재생 중", "refresh": 5 } },
+      "status": { "mcp": { "url": "http://127.0.0.1:8899/mcp", "tool": "now_watching", "args": {}, "headers": { "Authorization": "Bearer ..." } }, "live": { "field": "playing" }, "goto": { "field": "source", "to": { "plex": "미디어서버", "book": "도서관" }, "mode": "beside" }, "label": "지금 재생 중", "refresh": 5 } },
     { "name": "텔레그램 업로더",   "type": "bot",   "char": "ad_fox",     "desc": "텔레그램 업로드 요정", "match": ["tgup", "/mnt/telegram-upload"],
       "status": { "mcp": { "url": "http://127.0.0.1:9100/mcp", "tool": "get_status", "args": {} }, "label": "업로드 상태", "refresh": 5 },
       "chat": { "system": "너는 '텔레그램 업로더' 캐릭터야. 업로드 진행 상황을 친근하게 알려 줘.", "context_status": true } },
     { "name": "백업요정",         "type": "backup", "char": "ad_support", "desc": "rclone 백업", "match": ["rclone"],
       "status": { "http": { "url": "http://127.0.0.1:9200/stats" }, "label": "백업 진행", "refresh": 8 } },
-    { "name": "책 비서",         "type": "bot",   "char": "ad_support", "desc": "들어온 책을 담당 웹에 전달", "match": ["/mnt/bookoasis_assistant"], "links": [{ "to": "BookOasis", "icon": "📚", "say": "새 책 왔어요!", "reply": "고마워요, 정리할게요!" }] }
+    { "name": "책 비서",         "type": "bot",   "char": "ad_support", "desc": "들어온 자료를 소스별 담당에게 전달", "match": ["/mnt/bookoasis_assistant"],
+      "status": { "mcp": { "url": "http://127.0.0.1:5931/mcp", "tool": "get_status", "args": {}, "headers": { "Authorization": "Bearer ..." } },
+                  "goto": { "field": "uploading.target", "to": { "book": "도서관", "movie": "미디어서버" }, "mode": "visit" }, "label": "지금 하는 중", "refresh": 6 } }
   ]
 }

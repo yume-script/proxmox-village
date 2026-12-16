@@ -504,27 +504,39 @@ def _secretary_name():
 
 def _find_cid_by_name(name):
     """표시 이름(또는 그 일부)으로 주민을 찾아 (cid, 표시이름) 을 돌려준다.
-    먼저 정확히(대소문자 무시), 없으면 느슨하게(부분일치) 찾는다. 못 찾으면 (None, None)."""
+    /api/apps 스냅샷(로컬 + 다른 컨테이너 peer 가 병합된 목록)에서 cid 가 붙은
+    (= 상태/대화를 열어 둔) 주민을 본다. 그래서 peer 주민(cid 가 p#…)도 이름으로
+    찾을 수 있고, chat_complete 가 그 peer 로 프록시한다. 대화(chat) 가능한 주민을
+    먼저, 없으면 상태만 있는 주민을 고른다. 정확 일치 우선·부분 일치 허용.
+    못 찾으면 (None, None)."""
     want = str(name or "").strip().lower()
     if not want:
         return (None, None)
-    apps = _load_apps_cfg()
-    roster = _load_roster_cfg()["entries"]
-    # 1) 정확 일치
-    for a in apps:
-        if a.get("name") and str(a["name"]).lower() == want and (a.get("chat") or a.get("status")):
-            return ("a#" + str(a["name"]), str(a["name"]))
-    for i, e in enumerate(roster):
-        if e.get("name") and str(e["name"]).lower() == want:
-            return ("r#" + str(i), str(e["name"]))
-    # 2) 부분 일치(한쪽이 다른 쪽을 포함)
-    for a in apps:
-        n = str(a.get("name") or "").lower()
-        if n and (want in n or n in want) and (a.get("chat") or a.get("status")):
-            return ("a#" + str(a["name"]), str(a["name"]))
-    for i, e in enumerate(roster):
+    try:
+        apps = (get_apps_snapshot() or {}).get("apps") or []
+    except Exception:
+        apps = []
+
+    def pick(pred):
+        for a in apps:   # 정확 일치
+            if a.get("cid") and str(a.get("name") or "").lower() == want and pred(a):
+                return (str(a["cid"]), str(a["name"]))
+        for a in apps:   # 부분 일치(한쪽이 다른 쪽을 포함)
+            n = str(a.get("name") or "").lower()
+            if a.get("cid") and n and (want in n or n in want) and pred(a):
+                return (str(a["cid"]), str(a["name"]))
+        return (None, None)
+
+    hit = pick(lambda a: a.get("has_chat"))        # 대화 가능한 주민 우선
+    if hit[0]:
+        return hit
+    hit = pick(lambda a: True)                      # 그 외 상태만 있는 주민
+    if hit[0]:
+        return hit
+    # 보조: 로컬 로스터(top 프로세스 꾸밈)에만 있는 주민
+    for i, e in enumerate(_load_roster_cfg()["entries"]):
         n = str(e.get("name") or "").lower()
-        if n and (want in n or n in want):
+        if n and (n == want or want in n or n in want) and (e.get("chat") or e.get("status")):
             return ("r#" + str(i), str(e["name"]))
     return (None, None)
 

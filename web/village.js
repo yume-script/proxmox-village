@@ -590,6 +590,11 @@ async function pollEvents() {
     const fromVk = vkByName(e.from), toVk = vkByName(e.to);
     const icon = e.icon || "📨";
     if (toVk) fireTransfer(fromVk, toVk, icon, e.say || "", e.reply || "");
+    // 캐릭터 대화(비서 중계 등)가 오면 그 주민의 대화창을 자동으로 띄운다.
+    if (e.kind === "ask" && toVk) {
+      const tv = residents.get(toVk);
+      if (tv) showAskConversation(tv, e.say || "", e.reply || "");
+    }
     const nm = e.to || e.from || "";
     const msg = e.from && e.to ? `${esc(e.from)} → ${esc(e.to)} ${esc(e.kind || "")}`.trim()
                                : `${esc(e.kind || "데이터")}`;
@@ -1215,6 +1220,22 @@ function openResident(v) {
   }
   panel.hidden = false;
   positionPanel(v);
+}
+
+// 외부(디스코드 등)에서 온 캐릭터 대화(ask)가 도착하면 그 주민의 대화창을 띄우고,
+// 주고받은 내용을 대화 로그에 남긴다. 이미 그 주민 창이 열려 있으면 로그만 갱신.
+function showAskConversation(v, question, answer) {
+  const u = v && v.unit;
+  if (!u || !u._hasChat || u._cid == null) return;
+  const cid = u._cid;
+  const hist = chatHist.get(cid) || [];
+  if (question) hist.push({ role: "user", content: String(question) });
+  if (answer) hist.push({ role: "assistant", content: String(answer) });
+  chatHist.set(cid, hist);
+  if (selectedVk !== u._vk || panel.hidden) openResident(v);   // 대화창 띄우기
+  const tab = panelBody.querySelector('.ptab[data-pane="chat"]');
+  if (tab) tab.click();                                        // 대화 탭 활성화
+  renderChatLog(cid);
 }
 
 // 프로필/대화 탭 전환 배선.

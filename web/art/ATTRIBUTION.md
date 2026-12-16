@@ -13,11 +13,11 @@
 
 ## 배경 (`web/art/background.png`)
 
-마을 배경(분수대가 있는 산속 마을)은 오픈소스 프로젝트 **agent-village**
-(<https://github.com/kangCCCC/agent-village>) 의 기본 아트를 재사용한 것입니다.
-
-- 저작자: 강C
-- 라이선스: MIT (`LICENSE-agent-village` 참고)
+- **가운데 분수대 마을**: 오픈소스 프로젝트 **agent-village**
+  (<https://github.com/kangCCCC/agent-village>) 의 기본 아트를 재사용했습니다.
+  저작자 강C, 라이선스 MIT (`LICENSE-agent-village` 참고).
+- **바깥 외곽**(풀밭·숲·바깥 길, 화면 밖 여백): 이 저장소에서 절차적으로 생성해
+  덧붙인 오리지널 이미지입니다(`scripts/extend_background.py`). 제3자 에셋 없음.
 
 ## 소품 (`web/art/props/`)
 

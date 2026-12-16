@@ -127,7 +127,14 @@ def parse_top(out: str):
         p["machine_percent"] = round(p["cpu_percent"] / cores_div, 1)
     guests.sort(key=lambda g: g["cpu_percent"], reverse=True)
     procs.sort(key=lambda p: p["cpu_percent"], reverse=True)
-    return {"cores": cores, "guests": guests, "processes": procs}
+    # 호스트 전체 CPU(%) — 게스트 합을 코어 수로 나눠 머신 대비로. 게스트가 없으면
+    # 최상위 프로세스 합으로 근사. 분수대 물높이·헤더 표시에 쓰인다.
+    base = guests if guests else procs
+    host_percent = None
+    if base is not None:
+        host_percent = round(min(100.0, sum(x["cpu_percent"] for x in base) / cores_div), 1)
+    return {"cores": cores, "guests": guests, "processes": procs,
+            "host_percent": host_percent}
 
 
 def _collect_top():
@@ -183,7 +190,7 @@ def get_snapshot():
             "ts": now,
             "ttl": CACHE_TTL,
             "source": "local" if TOP_CMD else ("ssh:" + (_ssh_target() or "?")),
-            **(data or {"cores": None, "guests": [], "processes": []}),
+            **(data or {"cores": None, "guests": [], "processes": [], "host_percent": None}),
         }
         # ssh가 잠깐 실패하면 직전 성공 스냅샷을 stale 표시로 유지한다.
         if data is None and cached and cached.get("ok"):

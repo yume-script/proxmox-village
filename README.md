@@ -8,6 +8,8 @@ Proxmox 호스트에서 **지금 돌고 있는 프로세스를 "마을 주민"�
 - 바쁜 프로세스일수록 주민이 빠르게 움직이고 붉게 달아오릅니다. 클릭하면 상세(소속 게스트·CPU)를 봅니다.
 - 픽셀아트 마을 화면 — 주민은 귀여운 캐릭터로, 상태에 따라 자세(한가함/작업/쉬는 중)와 색이 바뀝니다.
 - **주민을 마우스로 끌어** 원하는 자리에 둘 수 있고(브라우저에 저장됨), **더블클릭**하면 자동 배치로 되돌립니다.
+- 가운데 **분수대의 물높이가 호스트 CPU 부하에 비례**합니다(바쁠수록 물이 높이 솟음).
+- 마을 **바깥 외곽 지역**까지 배경이 확장돼 있습니다(평소 화면 밖). 추후 일이 없는 주민을 외부로 보낼 공간입니다.
 
 이 앱은 Discord 봇과 **완전히 독립**입니다. 봇은 그대로 두고, 봇이 쓰던 것과 **같은 읽기 전용
 SSH 접속**(호스트의 `village-ctl.sh top`에 묶인 키)을 그대로 재사용하면 됩니다.
@@ -135,8 +137,10 @@ PROXMOX_VILLAGE_HOST=0.0.0.0 python3 run.py --no-browser
   가공 스크립트: `scripts/sprites_from_reference.py`
   (`python3 scripts/sprites_from_reference.py <cells_dir> web/art`).
   저작권·라이선스는 `web/art/ATTRIBUTION.md` 참고.
-- **마을 배경**(`web/art/background.png`, 분수대가 있는 산속 마을)은 오픈소스 **agent-village**
-  (https://github.com/kangCCCC/agent-village, MIT, 저작자 강C) 아트를 재사용했습니다.
+- **마을 배경**(`web/art/background.png`) — 가운데 분수대 마을은 오픈소스 **agent-village**
+  (https://github.com/kangCCCC/agent-village, MIT, 저작자 강C) 아트를 재사용했고, 그 **바깥 외곽**
+  (풀밭·숲·바깥 길)은 이 저장소에서 생성해 덧붙인 것입니다. 생성 스크립트: `scripts/extend_background.py`
+  (`python3 scripts/extend_background.py <마을PNG> web/art/background.png`).
 - 일부 소품(`web/art/props/`)은 오픈소스 **agent-village**
   (https://github.com/kangCCCC/agent-village, MIT, 저작자 강C) 아트를 재사용했습니다.
   자세한 고지는 `web/art/ATTRIBUTION.md` 참고.

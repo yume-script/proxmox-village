@@ -175,7 +175,8 @@ function buildSlots() {
 }
 
 /* ---------- 주민(앱 + 프로세스 통합 유닛) ---------- */
-const residents = new Map();   // vk -> {unit, wx, wy, phase, appear}
+const residents = new Map();   // vk -> {unit, wx, wy, phase, appear, goneAt}
+const LINGER_MS = 30000;       // top 프로세스 주민이 사라진 뒤 '멈춤'으로 머무는 시간(깜빡임 방지)
 let LAST_TOP = null, LAST_APPS = null;
 // 뷰포트·일지 상태가 바뀌면 슬롯을 다시 계산하고 주민을 그 자리에 다시 배치한다.
 function relayout() { buildSlots(); if (LAST_TOP) buildResidents(LAST_TOP, LAST_APPS); }
@@ -255,8 +256,26 @@ function buildResidents(top, appsData) {
     let v = residents.get(u._vk);
     if (!v) { v = { phase: Math.random() * Math.PI * 2, appear: performance.now(), slot: null }; residents.set(u._vk, v); }
     v.unit = u;
+    v.goneAt = 0;   // 다시 보이면 '사라짐 대기' 해제
   }
-  for (const vk of Array.from(residents.keys())) if (!live.has(vk)) residents.delete(vk);
+  // 사라진 주민 정리. 앱 수집기 주민은 멈춰도 목록에 남으므로, 빠졌다면 바로 제거.
+  // top 프로세스 주민(예: 백업요정 rclone)은 주기적으로 잠깐 실행됐다 끝나며 top 에서
+  // 나타났다 사라지길 반복한다. 즉시 지우면 화면에서 깜빡이므로, 일정 시간(LINGER_MS)
+  // 동안 '멈춤'으로 제자리에 머물다(흐릿하게) 그래도 안 돌아오면 그때 제거한다.
+  const nowMs = performance.now();
+  for (const vk of Array.from(residents.keys())) {
+    if (live.has(vk)) continue;
+    const v = residents.get(vk);
+    if (!v.unit || v.unit._app) { residents.delete(vk); continue; }   // 앱 주민은 즉시 제거
+    if (!v.goneAt) {
+      v.goneAt = nowMs;
+      v.courier = null;                                                // 멈추면 심부름도 중단
+      v.unit = Object.assign({}, v.unit, { _state: "down", _links: null, _overlay: null,
+                                           cpu_percent: 0, machine_percent: 0 });
+    } else if (nowMs - v.goneAt > LINGER_MS) {
+      residents.delete(vk);
+    }
+  }
 
   // 고정 슬롯 배정: 한 번 받은 자리는 계속 유지한다. 이미 가진 자리를 먼저 지키고,
   // 자리 없는(새) 주민에게만 남은 슬롯을 순서대로 준다. → 매 갱신에 자리가 안 바뀜.
@@ -515,6 +534,7 @@ function saveFeed() { try { localStorage.setItem(FEED_KEY, JSON.stringify(feed.s
 
 function activityClass(u) {
   if (u._app && !u.running) return "down";
+  if (u._state === "down") return "down";   // 사라져 '멈춤'으로 머무는 프로세스 주민
   return (u._state === "hot" || u._state === "busy") ? "busy" : "calm";
 }
 function activityPct(u) { return (u.running === false) ? "멈춤" : fmtPct(u.cpu_percent); }

@@ -706,11 +706,18 @@ def _truthy(v):
 
 def _dig(data, dotted):
     """점(.)으로 이어진 중첩 경로로 값을 찾는다. 예: "counts.pending".
+    배열은 숫자 인덱스로 탄다(0 부터, 음수는 뒤에서부터). 예: "sessions.0.kind".
     찾으면 (True, 값), 없으면 (False, None)."""
     cur = data
     for part in str(dotted).split("."):
         if isinstance(cur, dict) and part in cur:
             cur = cur[part]
+        elif isinstance(cur, (list, tuple)) and part.lstrip("-").isdigit():
+            i = int(part)
+            if -len(cur) <= i < len(cur):
+                cur = cur[i]
+            else:
+                return (False, None)
         else:
             return (False, None)
     return (True, cur)

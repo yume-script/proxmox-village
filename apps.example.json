@@ -8,8 +8,13 @@
   "_status_live_설명": "status.live(선택): 상태 결과(JSON)에서 '지금 활성/재생 중'인지 boolean 을 뽑아, CPU 와 무관하게 캐릭터 머리 위 overlay(예: 📺 재생중)를 켭니다. {\"field\":\"playing\"} 이면 그 필드가 truthy(숫자 0 아님·빈 배열 아님 등)일 때 켜짐. 그냥 true 로 두면 playing/sessions 같은 흔한 필드를 자동으로 봅니다. 서버가 refresh 주기로 가볍게 확인하며, 브라우저엔 live(true/false)만 내려갑니다(사용자명·제목 등 세부 내용은 안 나감). 예) \"status\": { \"mcp\": {\"url\":\"...\",\"tool\":\"now_watching\"}, \"live\": {\"field\":\"playing\"} }, \"overlay\": {\"icon\":\"📺\",\"label\":\"재생중\"}",
   "_status_goto_설명": "status.goto(선택): 상태 결과(JSON)의 특정 필드 값에 따라 이 주민을 '다른 주민'에게 보냅니다. field=볼 필드(중첩 경로 가능), to={값:대상주민이름} 매칭표(대소문자·공백 무시, 정확일치 우선·부분포함 허용), default=아무 값에도 안 맞을 때 대상(생략 시 제자리), mode=beside(대상 옆에 걸어가 섬) 또는 visit(대상에게 가서 잠깐 대화하고 돌아옴, 반복). 서버가 refresh 주기로 가볍게 확인하며 브라우저엔 '대상 주민 이름'과 mode 만 내려갑니다(소스 값 등 세부는 안 나감). 대상이름은 다른 주민의 표시 이름. 예) \"goto\": { \"field\": \"source\", \"to\": { \"movie\": \"미디어서버\", \"book\": \"도서관\" }, \"mode\": \"visit\" }",
   "_chat_설명": "chat(선택): 세부창에 '대화' 탭을 열어 litellm(OpenAI 호환 프록시)로 캐릭터와 대화. 켜려면 \"chat\": true 또는 세부 설정 객체. litellm 주소·키는 scripts/proxmox-village.env 의 PROXMOX_VILLAGE_LITELLM_* 로 서버에만 둡니다. 예) \"chat\": {\"model\": \"gpt-4o-mini\", \"system\": \"너는 업로드 요정이야\", \"context_status\": true}  (context_status=true 면 위 status 결과를 대화 맥락에 넣어 줌). status·chat 둘 다 없는 캐릭터는 세부창에 상태·대화가 안 보입니다.",
+  "_role_비서_설명": "role(선택): 주민의 특별 역할. \"secretary\"(비서/메신저)로 지정하면, 대화창에서 누군가에게 말을 걸 때 이 주민이 담당 캐릭터에게 직접 걸어가 질문을 전하고 돌아오는 '심부름' 연출을 맡습니다. 비서는 보통 virtual:true(컨테이너 없이 항상 있는 전용 캐릭터)로 둡니다. 비서가 없으면 연출만 생략되고 대화·답변은 그대로 동작합니다.",
+  "_virtual_설명": "virtual(선택, 기본 false): true 면 docker 컨테이너·프로세스와 무관하게 '항상 있는' 가상 주민으로 둡니다(match 불필요). 전용 비서처럼 실제 프로세스가 없는 캐릭터에 씁니다.",
+  "_ask_중계_설명": "외부(디스코드 봇 등)에서 POST /api/ask {\"to\":\"주민이름 또는 cid\",\"text\":\"질문\"} 를 부르면, 비서가 그 주민에게 다녀오는 연출을 마을에 남기고(답을 받은 뒤 /api/event 로 기록), 그 주민의 답(reply)을 돌려줍니다. 대화 설정(chat)이 있는 주민만 답할 수 있습니다.",
   "_roster_선택": "roster.json 은 이제 선택입니다. 단일 호스트라면 이 apps.json 하나로 상태·대화까지 다 됩니다. host-wide `top` 프로세스 이름만 꾸미고 싶을 때(앱 수집기로 못 집는 것)에만 roster.json 을 추가로 쓰세요. roster.example.json 참고.",
   "apps": [
+    { "name": "비서",           "type": "bot",   "char": "ad_maid",   "desc": "마을 메신저 — 질문을 담당 주민에게 전해 줍니다", "virtual": true, "role": "secretary",
+      "chat": { "system": "너는 마을의 비서야. 어떤 주민에게 무엇을 물어볼지 친절히 안내해 줘.", "context_status": false } },
     { "name": "litellm 프록시",  "type": "web",   "char": "ad_spirit", "desc": "LLM 프록시(docker)", "match": ["litellm"] },
     { "name": "vaultwarden",    "type": "db",    "char": "ad_rogue",  "desc": "비밀번호 금고(docker)", "match": ["vaultwarden"] },
     { "name": "디스코드봇",       "type": "bot",   "char": "ad_bard",   "desc": "Proxmox 관리 봇", "match": ["discord_bot_v2", "/mnt/discord_bot_v2"] },

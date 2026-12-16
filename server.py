@@ -206,6 +206,13 @@ _apps_lock = threading.Lock()
 _apps_cache = {"ts": 0.0, "payload": None}
 _apps_cfg = {"mtime": None, "apps": []}
 
+# peer(이웃 수집기) 응답을 "끈끈하게" 캐시한다. 한 번 성공하면 그 앱 목록을 들고
+# 있다가, 다음 조회가 타임아웃·지연되어 실패해도 직전 성공분을 그대로 보여 준다.
+# (그래야 주민이 깜빡깜빡 나타났다 사라지지 않는다.)
+_peer_cache = {}            # url -> {"ts", "apps", "host"}
+PEER_TIMEOUT = 8            # 이웃 /api/apps HTTP 타임아웃(초). docker stats 가 느릴 수 있어 넉넉히.
+PEER_STICKY_TTL = 90        # 실패 시 직전 성공분을 이 시간(초)까지 유지.
+
 
 def _load_apps_cfg():
     try:
@@ -238,22 +245,33 @@ def get_apps_snapshot():
         except Exception as e:  # /proc 읽기 실패 등은 치명적이지 않게
             payload = {"ok": False, "reason": f"{type(e).__name__}", "host": host,
                        "ts": now, "ttl": CACHE_TTL, "apps": [], "peers": peers}
-        # 이웃 컨테이너의 앱 수집기 합치기(읽기 전용 HTTP, 실패는 조용히 무시)
+        # 이웃 컨테이너의 앱 수집기 합치기(읽기 전용 HTTP). 실패하면 직전 성공분을
+        # 재사용해 주민이 깜빡이지 않게 한다("sticky").
         for url in APP_PEERS:
             info = {"url": url, "ok": False}
+            peer_apps = None
             try:
                 import urllib.request
-                with urllib.request.urlopen(url + "/api/apps", timeout=3) as r:
+                with urllib.request.urlopen(url + "/api/apps", timeout=PEER_TIMEOUT) as r:
                     pj = json.loads(r.read().decode("utf-8", "replace"))
                 phost = pj.get("host") or url
+                peer_apps = []
                 for a in (pj.get("apps") or []):
                     a.setdefault("host", phost)
-                    payload["apps"].append(a)
-                info["ok"] = True
-                info["host"] = phost
-                info["count"] = len(pj.get("apps") or [])
+                    peer_apps.append(a)
+                _peer_cache[url] = {"ts": now, "apps": peer_apps, "host": phost}
+                info.update(ok=True, host=phost, count=len(peer_apps))
             except Exception as e:
-                info["reason"] = type(e).__name__
+                # 실패: 직전 성공분이 아직 신선하면 그대로 사용(깜빡임 방지)
+                cached_peer = _peer_cache.get(url)
+                if cached_peer and now - cached_peer["ts"] < PEER_STICKY_TTL:
+                    peer_apps = cached_peer["apps"]
+                    info.update(ok=True, stale=True, host=cached_peer["host"],
+                                count=len(peer_apps), reason=type(e).__name__)
+                else:
+                    info["reason"] = type(e).__name__
+            if peer_apps:
+                payload["apps"].extend(peer_apps)
             peers.append(info)
         _apps_cache["ts"] = now
         _apps_cache["payload"] = payload

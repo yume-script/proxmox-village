@@ -102,8 +102,20 @@ def load_apps(path):
         apps.append({"name": str(e["name"]), "type": e.get("type", "app"),
                      "char": e.get("char"), "desc": e.get("desc", ""),
                      "hue": e.get("hue"), "match": matches,
-                     "show_down": e.get("show_down", True)})
+                     "show_down": e.get("show_down", True),
+                     # 생활 연출(표시 전용, 읽기 전용): 다른 캐릭터로 전달·머리 위 오버레이.
+                     "links": e.get("links"), "overlay": e.get("overlay")})
     return apps
+
+
+def _present(a):
+    """결과에 실어 보낼 표시 전용 필드(명령줄/match 는 제외)."""
+    out = {}
+    if a.get("links"):
+        out["links"] = a["links"]
+    if a.get("overlay"):
+        out["overlay"] = a["overlay"]
+    return out
 
 
 def _match_app(apps, cmd, comm, exe):
@@ -181,7 +193,7 @@ def scan_docker(apps):
             "name": a["name"], "type": a["type"] or "docker", "char": a["char"],
             "desc": a["desc"], "hue": a["hue"], "source": "docker",
             "running": bool(running), "instances": len(running) or len(matched),
-            "cpu_percent": cpu,
+            "cpu_percent": cpu, **_present(a),
         }
         resolved.add(i)
     return results, resolved
@@ -233,7 +245,7 @@ def scan(apps, interval=0.3):
             "name": a["name"], "type": a["type"], "char": a["char"],
             "desc": a["desc"], "hue": a["hue"], "source": "proc",
             "running": pinst[j] > 0, "instances": pinst[j],
-            "cpu_percent": round(pcpu[j], 1),
+            "cpu_percent": round(pcpu[j], 1), **_present(a),
         }
         j += 1
 

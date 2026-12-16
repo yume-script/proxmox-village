@@ -52,6 +52,25 @@ function bucketColor(b) {
 }
 function fmtPct(v) { return v == null ? "—" : (Math.round(v * 10) / 10) + "%"; }
 
+// 연출 설정 정규화: links=[{to,icon,kind}], overlay={icon,label}
+function normLinks(v) {
+  if (!v) return null;
+  const arr = Array.isArray(v) ? v : [v];
+  const out = [];
+  for (const e of arr) {
+    if (!e) continue;
+    if (typeof e === "string") { out.push({ to: e, icon: "📦" }); continue; }
+    if (e.to) out.push({ to: String(e.to), icon: e.icon || "📦", kind: e.kind || "" });
+  }
+  return out.length ? out : null;
+}
+function normOverlay(v) {
+  if (!v) return null;
+  if (typeof v === "string") return { icon: v, label: "" };
+  if (v.icon) return { icon: String(v.icon), label: v.label || "" };
+  return null;
+}
+
 function inferType(name) {
   const n = (name || "").toLowerCase();
   if (n.includes("rclone")) return "rclone";
@@ -157,11 +176,12 @@ function buildResidents(top, appsData) {
     if (a.host) appHosts.add(String(a.host).toLowerCase());
     units.push({
       _vk: `app||${a.host || ""}||${a.name}`,
-      _name: a.name, _type: a.type || "app", _desc: a.desc || "",
+      _name: a.name, _base: a.name, _type: a.type || "app", _desc: a.desc || "",
       _char: mkChar(a.char, (a.host || "") + a.name),
       _hue: (a.hue != null) ? a.hue : hashHue(a.name),
       _app: true, running: !!a.running, instances: a.instances || 0, _host: a.host || "",
       cpu_percent: a.cpu_percent || 0,
+      _links: normLinks(a.links), _overlay: normOverlay(a.overlay),
       _state: a.running ? busyBucket(a.cpu_percent || 0) : "down",
       _prio: 0,
     });
@@ -185,6 +205,7 @@ function buildResidents(top, appsData) {
         desc: (ov && ov.desc) || "",
         char: mkChar(ov && ov.char, p.guest + p.name),
         hue: (ov && ov.hue != null) ? ov.hue : (hashHue(p.guest) + (hashInt(p.name) % 40) - 20 + 360) % 360,
+        links: normLinks(ov && ov.links), overlay: normOverlay(ov && ov.overlay),
       };
       groups.set(dispName, g);
     }
@@ -197,9 +218,10 @@ function buildResidents(top, appsData) {
     const p = g.rep;
     units.push({
       _vk: `proc||${g.name}`,                          // 표시 이름 기준 고정 키(자리 유지)
-      _name: g.name + (g.count > 1 ? ` ×${g.count}` : ""),
+      _name: g.name + (g.count > 1 ? ` ×${g.count}` : ""), _base: g.name,
       _type: g.type, _desc: g.desc, _char: g.char, _hue: g.hue,
       _app: false, instances: g.count,
+      _links: g.links, _overlay: g.overlay,
       cpu_percent: g.cpu, machine_percent: g.mach,
       guest: p.guest, guest_kind: p.guest_kind, guest_id: p.guest_id, guest_name: p.guest_name, name: p.name,
       _state: busyBucket(g.cpu), _prio: 1,
@@ -239,6 +261,62 @@ function buildResidents(top, appsData) {
     v.wx = slot.x + (ring ? ring * 46 * ((i % 2) ? 1 : -1) : 0);
     v.wy = slot.y + (ring ? ring * 10 : 0);
   }
+
+  // 이름 → vk 색인(연출 대상 찾기용). 표시 기준 이름(_base)으로 매핑.
+  nameIndex.clear();
+  for (const v of residents.values()) {
+    const b = (v.unit._base || v.unit._name || "").toLowerCase();
+    if (b && !nameIndex.has(b)) nameIndex.set(b, v.unit._vk);
+  }
+}
+
+/* ---------- 생활 연출(데이터 흐름) ----------
+ * (A) CPU 기반 자동: 어떤 캐릭터가 '바빠지면' 설정된 대상(links)에게 아이콘을 보낸다.
+ * (B) 이벤트 훅: /api/events 를 폴링해, 실제 사건(from→to)이 오면 전달을 연출한다.
+ * 받는 쪽은 잠깐 반응(말풍선/알림 배지), 활동 중인 캐릭터는 머리 위 오버레이 표시.
+ */
+const nameIndex = new Map();        // lower(name) -> vk
+const transfers = [];               // [{fromVk,toVk,icon,start,dur}]
+const arrivals = new Map();         // vk -> {icon, until}  (받았어요 배지)
+let seenEventIds = new Set();
+let eventsPrimed = false;
+const TRANSFER_MS = 1500, ARRIVE_MS = 2600;
+
+function vkByName(name) {
+  if (!name) return null;
+  const k = String(name).toLowerCase();
+  if (nameIndex.has(k)) return nameIndex.get(k);
+  for (const [n, vk] of nameIndex) if (n.includes(k) || k.includes(n)) return vk;  // 느슨한 매칭
+  return null;
+}
+function fireTransfer(fromVk, toVk, icon) {
+  if (!toVk) return;
+  if (fromVk && fromVk === toVk) fromVk = null;
+  transfers.push({ fromVk, toVk, icon: icon || "📦", start: performance.now(), dur: TRANSFER_MS });
+  if (transfers.length > 60) transfers.splice(0, transfers.length - 60);
+}
+function headPoint(v) {
+  // 캐릭터 머리 위 지점(화면 좌표). 스프라이트 높이는 대략 H_SPRITE*SCALE.
+  return { x: sx(v.wx), y: sy(v.wy) - H_SPRITE * SCALE * 0.92 };
+}
+
+async function pollEvents() {
+  let j = null;
+  try { j = await (await fetch("/api/events", { cache: "no-store" })).json(); } catch (e) { return; }
+  const evs = (j && j.events) || [];
+  if (!eventsPrimed) { for (const e of evs) seenEventIds.add(e.id); eventsPrimed = true; return; }
+  for (const e of evs) {
+    if (!e.id || seenEventIds.has(e.id)) continue;
+    seenEventIds.add(e.id);
+    const fromVk = vkByName(e.from), toVk = vkByName(e.to);
+    const icon = e.icon || "📨";
+    if (toVk) fireTransfer(fromVk, toVk, icon);
+    const nm = e.to || e.from || "";
+    const msg = e.from && e.to ? `${esc(e.from)} → ${esc(e.to)} ${esc(e.kind || "")}`.trim()
+                               : `${esc(e.kind || "데이터")}`;
+    if (nm) pushEvent(toVk || fromVk, icon, nm, "", msg);
+  }
+  if (seenEventIds.size > 800) seenEventIds = new Set(evs.map((x) => x.id));
 }
 
 /* ---------- 마을 일지(활동 피드) + 말풍선 ---------- */
@@ -324,7 +402,11 @@ function detectEvents() {
     if (prev.cls === cls) continue;
     if (cls === "down") pushEvent(vk, ic, nm, ty, "멈췄어요", "💤");
     else if (prev.cls === "down") pushEvent(vk, ic, nm, ty, "다시 깨어났어요", "👋");
-    else if (cls === "busy") pushEvent(vk, ic, nm, ty, `바빠지기 시작했어요 · <b>${esc(activityPct(u))}</b>`, "💪");
+    else if (cls === "busy") {
+      pushEvent(vk, ic, nm, ty, `바빠지기 시작했어요 · <b>${esc(activityPct(u))}</b>`, "💪");
+      // CPU 기반 자동 전달: 바빠진 캐릭터가 설정된 대상에게 데이터를 넘긴다.
+      if (u._links) for (const ln of u._links) fireTransfer(vk, vkByName(ln.to), ln.icon);
+    }
     else pushEvent(vk, ic, nm, ty, "한숨 돌리는 중", "😌");
   }
   prevAct = cur;  // 사라진 프로세스(top 변동)는 조용히 — 소음 방지
@@ -430,7 +512,40 @@ function draw(now) {
   const list = Array.from(residents.values());
   list.sort((a, b) => a.wy - b.wy);
   for (const v of list) drawResident(v, now);
+  drawTransfers(now);     // 캐릭터 간 전달 토큰은 맨 위에
   requestAnimationFrame(draw);
+}
+
+// 전달 애니메이션: from 머리 위 → to 머리 위로 아이콘이 포물선으로 날아간다.
+function drawTransfers(now) {
+  for (let k = transfers.length - 1; k >= 0; k--) {
+    const t = transfers[k];
+    const toV = residents.get(t.toVk);
+    if (!toV) { transfers.splice(k, 1); continue; }
+    const p = (now - t.start) / t.dur;
+    if (p >= 1) {
+      arrivals.set(t.toVk, { icon: t.icon, until: now + ARRIVE_MS });   // 받았어요!
+      if (toV) toV.recv = now;
+      transfers.splice(k, 1);
+      continue;
+    }
+    const to = headPoint(toV);
+    const fromV = t.fromVk && residents.get(t.fromVk);
+    const from = fromV ? headPoint(fromV) : { x: to.x, y: to.y - 90 * SCALE };  // 하늘에서 떨어짐
+    const ease = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+    const x = from.x + (to.x - from.x) * ease;
+    const lift = Math.sin(Math.PI * p) * 46 * SCALE;                      // 포물선
+    const y = from.y + (to.y - from.y) * ease - lift;
+    const fs = Math.round(21 * Math.min(SCALE, 1.6));
+    ctx.save();
+    ctx.globalAlpha = p < 0.12 ? p / 0.12 : (p > 0.88 ? (1 - p) / 0.12 : 1);
+    ctx.font = `${fs}px -apple-system, "Apple Color Emoji", sans-serif`;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    // 살짝 반짝이는 흔적
+    ctx.globalAlpha *= 0.5; ctx.fillText(t.icon, x - (to.x - from.x) * 0.02, y + 3 * SCALE);
+    ctx.globalAlpha /= 0.5; ctx.fillText(t.icon, x, y);
+    ctx.restore();
+  }
 }
 
 function poseFor(state, now, phase) {
@@ -480,13 +595,62 @@ function drawResident(v, now) {
   if (selectedVk === u._vk) { ctx.strokeStyle = "#ffd27a"; ctx.lineWidth = 2; ctx.strokeRect(x - 3, y - 3, w + 6, h + 6); }
   ctx.globalAlpha = 1;
 
+  // 머리 위 오버레이: 활동(바쁨) 중이면 담당 화면/아이콘을 띄운다(예: 📺, ☁️).
+  let topY = y - 2 * SCALE;
+  if (u._overlay && (st === "busy" || st === "hot")) {
+    drawOverlay(cx, y, u._overlay, now, v.phase);
+    topY = y - 30 * SCALE;
+  }
+
+  // 받았어요! 배지: 전달이 도착한 직후 잠깐 아이콘이 통통 뜬다.
+  const arr = arrivals.get(u._vk);
+  if (arr) {
+    if (now >= arr.until) arrivals.delete(u._vk);
+    else drawArrival(cx, topY, arr, now);
+  }
+
   const bub = bubbles.get(u._vk);
   if (bub) {
     if (now >= bub.until) bubbles.delete(u._vk);
-    else drawBubble(cx, y - 2 * SCALE, bub, now);
+    else drawBubble(cx, topY, bub, now);
   }
 
   drawNameplate(cx, footY + 4, u);
+}
+
+// 머리 위 작은 화면/아이콘(오버레이)
+function drawOverlay(cx, spriteTopY, ov, now, phase) {
+  const fs = Math.round(17 * Math.min(SCALE, 1.6));
+  const padX = 7, padY = 4;
+  ctx.save();
+  ctx.font = `${fs}px -apple-system, "Apple Color Emoji", "Apple SD Gothic Neo", sans-serif`;
+  const label = ov.label ? ` ${ov.label}` : "";
+  const text = ov.icon + label;
+  const tw = ctx.measureText(text).width;
+  const bw = tw + padX * 2, bh = fs + padY * 2;
+  const bob = Math.sin(now * 0.005 + phase) * 1.5 * SCALE;
+  const bx = cx - bw / 2, by = spriteTopY - bh - 6 * SCALE + bob;
+  ctx.fillStyle = "rgba(20,28,44,0.92)";
+  roundRect(bx, by, bw, bh, 7); ctx.fill();
+  ctx.strokeStyle = "rgba(120,180,255,0.5)"; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = "#eaf2ff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(text, cx, by + bh / 2 + 0.5);
+  ctx.restore();
+}
+
+// 받았어요! 배지(도착 직후)
+function drawArrival(cx, baseY, arr, now) {
+  const life = arr.until - now, elapsed = ARRIVE_MS - life;
+  const pop = elapsed < 260 ? 0.6 + 0.4 * (elapsed / 260) : 1;
+  const a = life < 500 ? Math.max(0, life / 500) : 1;
+  const fs = Math.round(20 * Math.min(SCALE, 1.6) * pop);
+  const rise = Math.min(1, elapsed / 300) * 6 * SCALE;
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.font = `${fs}px -apple-system, "Apple Color Emoji", sans-serif`;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(arr.icon + "❗", cx, baseY - 10 * SCALE - rise);
+  ctx.restore();
 }
 
 function drawNameplate(cx, topY, u) {
@@ -673,3 +837,6 @@ loadImages(() => resize());
 requestAnimationFrame(draw);
 wireFeed();
 (async () => { await loadRoster(); resize(); refresh(); })();
+// 실제 이벤트 훅 폴링(읽기 전용). 첫 호출은 기준만 잡고 이후 새 이벤트만 연출.
+pollEvents();
+setInterval(pollEvents, 3000);

@@ -705,6 +705,54 @@ function wireChatFeed() {
   if (localStorage.getItem(CFEED_OPEN_KEY) === "1") openChatFeed();
 }
 
+/* ---------- 마을 자율 운영자 상태(한눈 배지) ---------- */
+const OPS_ICON = { throttle: "🐢", unthrottle: "✅", stop: "⛔", start: "▶️", watch: "👀" };
+function renderOps(d) {
+  const pill = document.getElementById("ops-pill");
+  const ro = document.getElementById("ro-badge");
+  if (!pill) return;
+  if (!d || !d.enabled) { pill.hidden = true; }
+  else {
+    pill.hidden = false;
+    const stage = d.stage || "평온";
+    const icon = OPS_ICON[d.action] || "⚙️";
+    const stageIcon = stage === "경보" ? "🔴" : stage === "주의" ? "🟡" : "🟢";
+    pill.textContent = `${stageIcon} ${stage}` + (d.say ? ` · ${icon}` : "");
+    const lines = [];
+    if (d.host_percent != null) lines.push(`호스트 CPU ${d.host_percent}%`);
+    lines.push(d.say ? `${d.by || "운영"}: ${d.say}` : "아직 결정된 지시가 없어요");
+    if (d.reason) lines.push(`근거: ${d.reason}`);
+    if (d.executed && d.executed.verb) {
+      const ex = d.executed.ok === true ? "실행함" : d.executed.ok === null ? "읽기전용(표시만)" : "실행실패";
+      lines.push(`조치: ${d.executed.verb} — ${ex}`);
+    }
+    pill.title = lines.join("\n");
+    pill.className = "pill ops-pill" + (stage === "경보" ? " ops-hot" : stage === "주의" ? " ops-warn" : "");
+  }
+  // 제어가 켜져 있으면 '읽기 전용' 배지를 '자율 운영'으로 정직하게 바꾼다.
+  if (ro) {
+    if (d && d.control) {
+      ro.textContent = "자율 운영";
+      ro.title = "부하가 높을 때 마을이 짐꾼 작업만 늦출 수 있어요 (재생·열람은 건드리지 않음)";
+      ro.classList.add("ro-live");
+    } else {
+      ro.textContent = "읽기 전용";
+      ro.title = "상태를 바꾸는 명령은 없습니다";
+      ro.classList.remove("ro-live");
+    }
+  }
+}
+async function pollDirective() {
+  try { renderOps(await (await fetch("/api/directive", { cache: "no-store" })).json()); }
+  catch (e) {}
+}
+function wireOps() {
+  const pill = document.getElementById("ops-pill");
+  if (pill) pill.addEventListener("click", () => cfeedOpen ? closeChatFeed() : openChatFeed());
+  pollDirective();
+  setInterval(pollDirective, 15000);
+}
+
 function loadFeed() {
   try { const a = JSON.parse(localStorage.getItem(FEED_KEY) || "[]"); return Array.isArray(a) ? a.slice(-FEED_MAX) : []; }
   catch (e) { return []; }
@@ -1594,6 +1642,7 @@ loadImages(() => resize());
 requestAnimationFrame(draw);
 wireFeed();
 wireChatFeed();
+wireOps();
 (async () => { await loadRoster(); resize(); refresh(); })();
 // 실제 이벤트 훅 폴링(읽기 전용). 첫 호출은 기준만 잡고 이후 새 이벤트만 연출.
 pollEvents();

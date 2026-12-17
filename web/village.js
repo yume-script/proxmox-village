@@ -181,7 +181,15 @@ const residents = new Map();   // vk -> {unit, wx, wy, phase, appear, goneAt}
 const LINGER_MS = 30000;       // top 프로세스 주민이 사라진 뒤 '멈춤'으로 머무는 시간(깜빡임 방지)
 let LAST_TOP = null, LAST_APPS = null;
 // 뷰포트·일지 상태가 바뀌면 슬롯을 다시 계산하고 주민을 그 자리에 다시 배치한다.
-function relayout() { buildSlots(); if (LAST_TOP) buildResidents(LAST_TOP, LAST_APPS); }
+function relayout() { buildSlots(); if (LAST_TOP) buildResidents(LAST_TOP, LAST_APPS); positionOpsCard(); }
+// 우측 상단 운영 상태 카드를 헤더 아래·오른쪽 도킹(일지·대화) 왼쪽에 붙인다.
+function positionOpsCard() {
+  const el = document.getElementById("ops-card");
+  if (!el) return;
+  const hb = document.getElementById("topbar");
+  if (hb) el.style.top = (hb.getBoundingClientRect().bottom + 8) + "px";
+  el.style.right = (feedWidthPx() + 12) + "px";
+}
 
 function mkChar(ov, key) {
   return (ov && CHARS.includes(ov)) ? ov : CHARS[hashInt(key) % CHARS.length];
@@ -738,6 +746,36 @@ function renderOps(d) {
     }
     pill.title = lines.join("\n");
     pill.className = "pill ops-pill" + (stage === "경보" ? " ops-hot" : stage === "주의" ? " ops-warn" : "");
+  }
+  // 우측 상단 상시 카드 — "지금 어떻게 낮추는 중인지"를 항상 보여 준다(운영 켜졌을 때).
+  const card = document.getElementById("ops-card");
+  if (card) {
+    if (!d || !d.enabled) { card.hidden = true; }
+    else {
+      card.hidden = false;
+      const stage = d.stage || "평온";
+      const icon = OPS_ICON[d.action] || "⚙️";
+      const stageIcon = stage === "경보" ? "🔴" : stage === "주의" ? "🟡" : "🟢";
+      const sEl = document.getElementById("oc-stage");
+      if (sEl) sEl.textContent = `${stageIcon} ${stage}`;
+      const bEl = document.getElementById("oc-badge");
+      if (bEl) {
+        if (d.stage_to != null) { bEl.hidden = false; bEl.textContent = `${icon} ${d.stage_to}단계 · ${OPS_STAGE_NAMES[d.stage_to] || "?"}`; }
+        else { bEl.hidden = true; }
+      }
+      const sayEl = document.getElementById("oc-say");
+      if (sayEl) sayEl.textContent = d.say ? `${d.by || "운영"}: ${d.say}`
+        : (d.host_percent != null ? `호스트 CPU ${d.host_percent}% — 지켜보는 중` : "아직 결정된 지시가 없어요");
+      const actEl = document.getElementById("oc-act");
+      if (actEl) {
+        if (d.executed && d.executed.verb) {
+          const ex = d.executed.ok === true ? "실행함" : d.executed.ok === null ? "표시만(읽기 전용)" : "실행 실패";
+          actEl.hidden = false; actEl.textContent = `조치: ${d.executed.verb} — ${ex}`;
+        } else { actEl.hidden = true; }
+      }
+      card.className = "ops-card" + (stage === "경보" ? " ops-hot" : stage === "주의" ? " ops-warn" : "");
+    }
+    positionOpsCard();
   }
   // 제어가 켜져 있으면 '읽기 전용' 배지를 '자율 운영'으로 정직하게 바꾼다.
   if (ro) {

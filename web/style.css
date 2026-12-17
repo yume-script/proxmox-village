@@ -43,6 +43,23 @@ body {
 .ops-pill:hover { border-color: var(--accent); color: #dbe7ff; }
 .ops-pill.ops-warn { color: #ffe0a6; border-color: rgba(232,178,58,.5); background: rgba(232,178,58,.12); }
 .ops-pill.ops-hot { color: #ffc9c4; border-color: rgba(230,90,82,.55); background: rgba(230,90,82,.14); }
+/* 우측 상단 상시 운영 상태 카드 — "지금 부하를 어떻게 낮추는 중인지"를 항상 보여 준다. */
+.ops-card {
+  position: absolute; top: 60px; right: 12px; z-index: 5; width: min(300px, 72vw);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 10px 28px rgba(0,0,0,.4); padding: 10px 12px; font-size: 12.5px;
+  color: var(--ink); pointer-events: none;   /* 마을 클릭을 가리지 않게 */
+}
+.ops-card[hidden] { display: none; }
+.ops-card .oc-head { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; flex-wrap: wrap; }
+.ops-card .oc-stage { font-weight: 700; font-size: 13px; }
+.ops-card .oc-badge { font-size: 11px; color: var(--dim); background: var(--pill); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
+.ops-card .oc-say { color: #cfe0f5; line-height: 1.5; }
+.ops-card .oc-act { margin-top: 5px; color: var(--dim); font-size: 11.5px; }
+.ops-card.ops-warn { border-color: rgba(232,178,58,.5); background: rgba(232,178,58,.1); }
+.ops-card.ops-warn .oc-stage { color: #ffe0a6; }
+.ops-card.ops-hot { border-color: rgba(230,90,82,.55); background: rgba(230,90,82,.14); }
+.ops-card.ops-hot .oc-stage { color: #ffc9c4; }
 .pill {
   font-size: 12px; color: var(--ink); background: var(--pill);
   border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px;

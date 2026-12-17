@@ -221,6 +221,7 @@ function buildResidents(top, appsData) {
       _hasStatus: !!a.has_status, _hasChat: !!a.has_chat,
       _statusLabel: a.status_label || "", _statusRefresh: a.status_refresh || 6,
       _live: !!a.live,                                    // status.live(재생중 등) → 머리 위 오버레이
+      _hasLive: !!a.has_live,                             // status.live 추적이 켜진 앱인지(켜졌으면 오버레이는 live 기준만)
       _goto: (a.goto && a.goto.to)                        // status.goto → 소스에 따라 대상 주민에게 이동/방문
         ? { to: String(a.goto.to), mode: (a.goto.mode === "visit" ? "visit" : "beside") } : null,
       _state: a.running ? busyBucket(a.cpu_percent || 0) : "down",
@@ -1276,10 +1277,11 @@ function drawResident(v, now) {
     ctx.globalAlpha = 1;
   }
 
-  // 머리 위 오버레이: 활동(바쁨) 중이거나, status.live(재생중 등)가 켜졌으면
-  // 담당 화면/아이콘을 띄운다(예: 📺, ☁️). live 는 CPU 와 무관하게 실제 상태 기준.
+  // 머리 위 오버레이: status.live 추적이 켜진 앱(_hasLive)은 '실제 재생/활성'(_live)일 때만
+  // 띄운다 — CPU 가 바빠도(인덱싱·웹서버 등) 재생이 아니면 안 뜸. live 추적이 없는 앱은
+  // 예전처럼 활동(바쁨) 중일 때 담당 화면/아이콘을 띄운다(예: 📺, ☁️).
   let topY = y - 2 * SCALE;
-  if (u._overlay && (st === "busy" || st === "hot" || u._live)) {
+  if (u._overlay && (u._hasLive ? u._live : (st === "busy" || st === "hot"))) {
     drawOverlay(cx, y, u._overlay, now, v.phase);
     topY = y - 30 * SCALE;
   }

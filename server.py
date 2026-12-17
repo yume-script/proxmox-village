@@ -294,6 +294,8 @@ def get_apps_snapshot():
                     # 내용(사용자 등)은 내보내지 않는다.
                     dyn = get_app_dynamic(cid, c)
                     if dyn is not None:
+                        if dyn.get("has_live"):
+                            a["has_live"] = True   # live 추적 켜진 앱: 오버레이는 live 기준만(CPU 무관)
                         if dyn.get("live") is not None:
                             a["live"] = dyn["live"]
                         if dyn.get("goto"):
@@ -963,7 +965,7 @@ def get_app_dynamic(cid, e):
     with _live_lock:
         c = _live_cache.get(cid)
         if c and (now - c["ts"] < refresh or c.get("refreshing")):
-            return {"live": c.get("live"), "goto": c.get("goto")}
+            return {"live": c.get("live"), "goto": c.get("goto"), "has_live": live_on}
         last_live = c.get("live") if c else None
         last_goto = c.get("goto") if c else None
         _live_cache[cid] = {"ts": (c["ts"] if c else 0), "live": last_live,
@@ -979,7 +981,7 @@ def get_app_dynamic(cid, e):
                                 "goto": goto_val, "refreshing": False}
 
     threading.Thread(target=_refresh, daemon=True).start()
-    return {"live": last_live, "goto": last_goto}
+    return {"live": last_live, "goto": last_goto, "has_live": live_on}
 
 
 # ---- litellm 대화 (OpenAI 호환) -------------------------------------------

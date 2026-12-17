@@ -340,21 +340,31 @@ export PROXMOX_VILLAGE_OPS=1
 
 ### 실제로 늦추게 하기 — 제어 켜기(선택)
 
-기본은 **읽기 전용**이라 결정을 보여만 줍니다. 마을이 실제로 서비스를 늦추게 하려면:
+기본은 **읽기 전용**이라 결정을 보여만 줍니다. 마을이 실제로 늦추게 하려면 두 방식이 있습니다.
 
-1. 호스트에 제어 래퍼를 둡니다 — `scripts/village-ctl.sh`를 참고해 **늦춰도 되는 '짐꾼'
-   서비스만** `ALLOW`에 적고, 마을의 ssh 키를 `authorized_keys`에 `command="…/village-ctl.sh"`로
-   묶습니다(그 키로는 이 래퍼만 실행됨 — 임의 셸 불가). 재생·열람 서비스는 절대 넣지 마세요.
-2. 마을에 제어를 켜고, 늦출 수 있는 대상을 알려 줍니다:
+**① 단계(stage) 모드 — 권장.** 많은 설정에서 호스트 래퍼(`village-ctl.sh`)가 이미 `stage N`(0~5)
+하나로 업로드·바이러스검사 같은 '짐꾼' 작업을 조절합니다(재생·열람은 안 건드림). 그러면 **래퍼를
+고칠 필요 없이** 회의가 정한 단계를 그대로 보내면 됩니다:
 
 ```bash
+export PROXMOX_VILLAGE_OPS_MODE=stage
+export PROXMOX_VILLAGE_CONTROL=1
+# (디스코드봇의 부하관리는 PORING_LOADSHED=0 으로 끄세요 — 단계를 두 곳이 보내지 않게)
+```
+
+**② 서비스별(ctl) 모드.** 래퍼에 `stage`가 없거나 서비스 단위로 제어하고 싶으면,
+`scripts/village-ctl.sh`를 참고해 **늦춰도 되는 '짐꾼' 서비스만** `ALLOW`에 적고(마을 ssh 키를
+`authorized_keys`에 `command="…/village-ctl.sh"`로 고정), 마을에 대상을 알려 줍니다:
+
+```bash
+export PROXMOX_VILLAGE_OPS_MODE=ctl
 export PROXMOX_VILLAGE_CONTROL=1
 export PROXMOX_VILLAGE_OPS_TARGETS='{"짐꾼":{"svc":"importer.service"}}'
 ```
 
-제어가 켜지면 상단 배지가 **"읽기 전용" → "자율 운영"**으로 바뀝니다. 마을은 목록(`_TARGETS`)에
-있는 대상만, 그것도 호스트 래퍼의 `ALLOW`를 통과한 것만 늦출 수 있습니다(이중 방어선). 모든
-세부 변수는 `scripts/proxmox-village.env.example` 참고.
+제어가 켜지면 상단 배지가 **"읽기 전용" → "자율 운영"**으로 바뀝니다. ctl 모드에선 마을이 목록
+(`_TARGETS`)에 있는 대상만, 그것도 호스트 래퍼의 `ALLOW`를 통과한 것만 늦출 수 있습니다(이중
+방어선). 모든 세부 변수는 `scripts/proxmox-village.env.example` 참고.
 
 ## `top` 데이터 형식
 

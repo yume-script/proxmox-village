@@ -65,6 +65,12 @@ except ValueError:
 
 ACTIONS = ("throttle", "unthrottle", "stop", "start", "watch")
 
+# 동작 방식: "stage" = 호스트 래퍼의 기존 'stage N'(0~5) 하나로 조절(권장 — 튜닝된
+# 로직 재사용, 래퍼 수정 불필요). "ctl" = 서비스별 'ctl <action> <svc>' (TARGETS 필요).
+MODE = (os.getenv("PROXMOX_VILLAGE_OPS_MODE", "ctl").strip() or "ctl").lower()
+STAGE_NAMES = {0: "평시", 1: "경계", 2: "방역 정지", 3: "방어", 4: "짐꾼 늦춤", 5: "짐꾼 최소"}
+STAGE_VERB = os.getenv("PROXMOX_VILLAGE_OPS_STAGE_VERB", "stage").strip() or "stage"
+
 # ---- 주입되는 외부 기능 ---------------------------------------------------
 _deps = {"snapshot": None, "add_event": None, "llm_json": None,
          "ssh_run": None, "ssh_target": ""}
@@ -75,11 +81,13 @@ _state = {
     "at": 0.0, "stage": "평온", "host_percent": None,
     "slow": False, "target": None, "action": "watch",
     "reason": "", "say": "", "by": CHAIR,
-    "control": CONTROL, "enabled": ENABLED,
+    "control": CONTROL, "enabled": ENABLED, "mode": MODE,
+    "stage_to": None,            # 회의가 정한 경보 단계(stage 모드)
     "executed": None,            # {"ok","verb","detail"} 또는 None
 }
 _last_council = 0.0
 _slow_active = False             # 지금 '늦춤' 지시가 살아 있는지
+_last_stage = None               # 마지막으로 호스트에 보낸 단계(중복 전송 방지)
 
 
 def current_directive() -> dict:
@@ -138,7 +146,9 @@ def tick_once(force: bool = False) -> dict | None:
         return None
     _emit(res)
     dec = res.get("decision") or {}
-    if dec.get("action") in ("throttle", "stop"):
+    if MODE == "stage":
+        _slow_active = (dec.get("stage") or 0) >= 2
+    elif dec.get("action") in ("throttle", "stop"):
         _slow_active = True
     elif dec.get("action") in ("unthrottle", "start"):
         _slow_active = False
@@ -146,7 +156,7 @@ def tick_once(force: bool = False) -> dict | None:
     with _lock:
         _state.update(
             slow=bool(dec.get("slow")), target=dec.get("target"),
-            action=(dec.get("action") or "watch"),
+            action=(dec.get("action") or "watch"), stage_to=dec.get("stage"),
             reason=str(dec.get("reason") or "")[:300],
             say=str(dec.get("say") or "")[:300],
             by=str(res.get("chair") or CHAIR)[:40], executed=executed)
@@ -179,43 +189,72 @@ def _council(snap: dict, cpu, high, clear) -> dict | None:
     if not llm:
         return None
     parties = _parties(snap)
-    targets = list(TARGETS.keys())
     facts = _facts(snap, cpu, high, clear)
-    sys_prompt = (
-        "너는 '집스거리' 서버 마을의 부하 대책 회의를 진행·정리하는 운영자다. 주민들이 "
-        "서버 상황을 보고 서로 짧게 의견을 나누고, 사회자가 결론을 낸다. 한국어, 캐릭터 말투로 "
-        "자연스럽게. 다음 규칙은 절대 어기지 않는다: ①시청·독서(재생·열람)는 어떤 경우에도 "
-        "늦추거나 멈추지 않는다. ②늦출 수 있는 대상은 아래 목록뿐이다. ③보는 사람이 없고 서버가 "
-        "위험하지 않으면 괜히 건드리지 말고 '지켜봄'으로 둔다.")
-    user_prompt = (
-        f"[지금 상황]\n{facts}\n\n"
-        f"[회의 참석 주민] {', '.join(parties)}\n"
-        f"[사회자] {CHAIR}\n"
-        f"[늦출 수 있는 대상(이 중에서만 고른다)] {', '.join(targets) if targets else '(설정된 대상 없음 — 지켜봄만 가능)'}\n\n"
-        "아래 JSON 으로만 답한다. lines 는 참석 주민들이 한두 문장씩 나눈 대화, decision 은 사회자의 결론이다.\n"
-        '{"lines":[{"speaker":"주민이름","line":"할 말"}],'
-        '"decision":{"slow":true/false,'
-        '"target":"위 목록 중 하나 또는 null",'
-        '"action":"throttle|unthrottle|stop|start|watch",'
-        '"reason":"한 문장 근거","say":"사회자가 결론을 알리는 1~2문장"},'
-        f'"chair":"{CHAIR}"}}')
+    if MODE == "stage":
+        ladder = " · ".join(f"{k}={v}" for k, v in STAGE_NAMES.items())
+        sys_prompt = (
+            "너는 '집스거리' 서버 마을의 부하 대책 회의를 진행·정리하는 운영자다. 주민들이 "
+            "짧게 의견을 나누고, 사회자가 '경보 단계'(0~5)를 정한다. 한국어, 캐릭터 말투. "
+            "규칙은 절대 어기지 않는다: ①시청·독서(재생·열람)는 어떤 경우에도 늦추지 않는다 — "
+            "단계는 짐꾼(업로드)과 방역(바이러스 검사)만 조절한다. ②부하가 낮거나 위험하지 않으면 "
+            "0~1단계로 둔다. ③부하가 높고 원인이 짐꾼·방역이면 단계를 올려 그쪽만 늦춘다.")
+        user_prompt = (
+            f"[지금 상황]\n{facts}\n\n"
+            f"[회의 참석 주민] {', '.join(parties)}\n[사회자] {CHAIR}\n"
+            f"[경보 단계 뜻] {ladder}\n\n"
+            "아래 JSON 으로만 답한다. lines 는 주민들이 한두 문장씩 나눈 대화, decision.stage 는 0~5 정수다.\n"
+            '{"lines":[{"speaker":"주민이름","line":"할 말"}],'
+            '"decision":{"stage":0,"reason":"한 문장 근거","say":"사회자가 결론을 알리는 1~2문장"},'
+            f'"chair":"{CHAIR}"}}')
+    else:
+        targets = list(TARGETS.keys())
+        sys_prompt = (
+            "너는 '집스거리' 서버 마을의 부하 대책 회의를 진행·정리하는 운영자다. 주민들이 "
+            "서버 상황을 보고 서로 짧게 의견을 나누고, 사회자가 결론을 낸다. 한국어, 캐릭터 말투로 "
+            "자연스럽게. 다음 규칙은 절대 어기지 않는다: ①시청·독서(재생·열람)는 어떤 경우에도 "
+            "늦추거나 멈추지 않는다. ②늦출 수 있는 대상은 아래 목록뿐이다. ③보는 사람이 없고 서버가 "
+            "위험하지 않으면 괜히 건드리지 말고 '지켜봄'으로 둔다.")
+        user_prompt = (
+            f"[지금 상황]\n{facts}\n\n"
+            f"[회의 참석 주민] {', '.join(parties)}\n"
+            f"[사회자] {CHAIR}\n"
+            f"[늦출 수 있는 대상(이 중에서만 고른다)] {', '.join(targets) if targets else '(설정된 대상 없음 — 지켜봄만 가능)'}\n\n"
+            "아래 JSON 으로만 답한다. lines 는 참석 주민들이 한두 문장씩 나눈 대화, decision 은 사회자의 결론이다.\n"
+            '{"lines":[{"speaker":"주민이름","line":"할 말"}],'
+            '"decision":{"slow":true/false,'
+            '"target":"위 목록 중 하나 또는 null",'
+            '"action":"throttle|unthrottle|stop|start|watch",'
+            '"reason":"한 문장 근거","say":"사회자가 결론을 알리는 1~2문장"},'
+            f'"chair":"{CHAIR}"}}')
     out = llm(sys_prompt, user_prompt)
     if not isinstance(out, dict):
         return None
     dec = out.get("decision")
     if not isinstance(dec, dict):
         return None
-    # 안전 검증: action/target 를 허용된 값으로만 통과시킨다.
-    action = str(dec.get("action") or "watch").strip()
-    if action not in ACTIONS:
-        action = "watch"
-    target = dec.get("target")
-    if target is not None and str(target) not in TARGETS:
-        target = None            # 목록에 없는 대상은 버린다(절대 임의 서비스 제어 금지)
-    if action in ("throttle", "unthrottle", "stop", "start") and target is None:
-        action = "watch"          # 대상이 없으면 실제 조치로 치지 않는다
-    dec["action"] = action
-    dec["target"] = (str(target) if target is not None else None)
+    if MODE == "stage":
+        # 안전 검증: 단계는 0~5 정수로만.
+        try:
+            st = int(dec.get("stage"))
+        except (TypeError, ValueError):
+            st = 0
+        st = max(0, min(5, st))
+        dec["stage"] = st
+        dec["slow"] = st >= 2
+        dec["action"] = "throttle" if st >= 2 else "watch"
+        dec["target"] = None
+    else:
+        # 안전 검증: action/target 를 허용된 값으로만 통과시킨다.
+        action = str(dec.get("action") or "watch").strip()
+        if action not in ACTIONS:
+            action = "watch"
+        target = dec.get("target")
+        if target is not None and str(target) not in TARGETS:
+            target = None            # 목록에 없는 대상은 버린다(절대 임의 서비스 제어 금지)
+        if action in ("throttle", "unthrottle", "stop", "start") and target is None:
+            action = "watch"          # 대상이 없으면 실제 조치로 치지 않는다
+        dec["action"] = action
+        dec["target"] = (str(target) if target is not None else None)
     out["decision"] = dec
     return out
 
@@ -242,6 +281,8 @@ def _emit(res: dict) -> None:
 def _execute(dec: dict) -> dict | None:
     """결정이 실제 조치고 제어가 켜져 있으면 호스트 래퍼에 verb 를 보낸다.
     읽기전용(CONTROL=False)이면 아무 것도 실행하지 않고 '표시'만 남긴다."""
+    if MODE == "stage":
+        return _execute_stage(dec)
     action = dec.get("action")
     target = dec.get("target")
     if action not in ("throttle", "unthrottle", "stop", "start") or not target:
@@ -261,4 +302,31 @@ def _execute(dec: dict) -> dict | None:
         ok, outp = ssh_run(tgt, verb)
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "verb": verb, "detail": f"실행 실패: {type(e).__name__}"}
+    return {"ok": bool(ok), "verb": verb, "detail": str(outp or "")[:200]}
+
+
+def _execute_stage(dec: dict) -> dict | None:
+    """stage 모드: 회의가 정한 단계를 호스트 래퍼의 기존 'stage N' 으로 보낸다.
+    래퍼가 알아서 짐꾼·방역만 조절한다(재생·열람은 건드리지 않음). 같은 단계면 다시
+    보내지 않는다(래퍼도 멱등이지만 ssh 를 아낀다)."""
+    global _last_stage
+    st = dec.get("stage")
+    if st is None:
+        return None
+    st = int(st)
+    verb = f"{STAGE_VERB} {st}"
+    if not CONTROL:
+        return {"ok": None, "verb": verb, "detail": "읽기 전용 — 실행 안 함(PROXMOX_VILLAGE_CONTROL=1 로 켜기)"}
+    if st == _last_stage:
+        return {"ok": True, "verb": verb, "detail": f"변동 없음(이미 {st}단계)"}
+    ssh_run = _deps["ssh_run"]
+    tgt = str(_deps["ssh_target"] or "").strip()
+    if not ssh_run or not tgt:
+        return {"ok": False, "verb": verb, "detail": "ssh 대상이 설정되지 않음"}
+    try:
+        ok, outp = ssh_run(tgt, verb)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "verb": verb, "detail": f"실행 실패: {type(e).__name__}"}
+    if ok:
+        _last_stage = st
     return {"ok": bool(ok), "verb": verb, "detail": str(outp or "")[:200]}

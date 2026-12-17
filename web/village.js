@@ -707,6 +707,7 @@ function wireChatFeed() {
 
 /* ---------- 마을 자율 운영자 상태(한눈 배지) ---------- */
 const OPS_ICON = { throttle: "🐢", unthrottle: "✅", stop: "⛔", start: "▶️", watch: "👀" };
+const OPS_STAGE_NAMES = { 0: "평시", 1: "경계", 2: "방역 정지", 3: "방어", 4: "짐꾼 늦춤", 5: "짐꾼 최소" };
 function renderOps(d) {
   const pill = document.getElementById("ops-pill");
   const ro = document.getElementById("ro-badge");
@@ -717,9 +718,12 @@ function renderOps(d) {
     const stage = d.stage || "평온";
     const icon = OPS_ICON[d.action] || "⚙️";
     const stageIcon = stage === "경보" ? "🔴" : stage === "주의" ? "🟡" : "🟢";
-    pill.textContent = `${stageIcon} ${stage}` + (d.say ? ` · ${icon}` : "");
+    const hasStage = d.stage_to != null;
+    pill.textContent = `${stageIcon} ${stage}`
+      + (hasStage ? ` · ${icon}${d.stage_to}단계` : (d.say ? ` · ${icon}` : ""));
     const lines = [];
     if (d.host_percent != null) lines.push(`호스트 CPU ${d.host_percent}%`);
+    if (hasStage) lines.push(`결정 단계: ${d.stage_to} (${OPS_STAGE_NAMES[d.stage_to] || "?"})`);
     lines.push(d.say ? `${d.by || "운영"}: ${d.say}` : "아직 결정된 지시가 없어요");
     if (d.reason) lines.push(`근거: ${d.reason}`);
     if (d.executed && d.executed.verb) {

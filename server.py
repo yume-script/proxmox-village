@@ -298,6 +298,8 @@ def get_apps_snapshot():
                             a["has_live"] = True   # live 추적 켜진 앱: 오버레이는 live 기준만(CPU 무관)
                         if dyn.get("live") is not None:
                             a["live"] = dyn["live"]
+                        if dyn.get("live_title"):
+                            a["live_title"] = dyn["live_title"]   # 재생 중 제목(머리 위 뱃지)
                         if dyn.get("goto"):
                             a["goto"] = dyn["goto"]
             payload = {"ok": True, "configured": len(cfg), "host": host,
@@ -870,16 +872,19 @@ def _apply_show(text, show):
     return json.dumps(out, ensure_ascii=False, indent=2)[:4000]
 
 
+# 재생/활성 자동 감지에 쓰는 흔한 필드(중첩 경로 포함). Plex 는 MediaContainer.size/Metadata 로 본다.
+_LIVE_AUTO_FIELDS = ("playing", "is_playing", "now_playing", "active", "sessions", "count",
+                     "MediaContainer.size", "MediaContainer.Metadata")
+
+
 def _eval_live(status_cfg, text):
     """상태 결과(JSON 문자열)에서 '재생/활성 여부' boolean 을 뽑는다.
-    status.live 가 {"field":"playing"} 이면 그 필드(중첩 경로 "a.b" 도 됨)의 truthy 여부,
-    live:true 면 흔한 필드(playing/sessions/...)를 순서대로 본다. 못 뽑으면 None."""
+    status.live 가 {"field":"playing"} 이면 먼저 그 필드(중첩 경로 "a.b" 도 됨)를 본다.
+    그 필드가 없거나(예: Plex 처럼 형식이 다름) live:true 면, 흔한 필드(Plex MediaContainer 포함)를
+    순서대로 자동 감지한다. 설정이 아예 없으면 None."""
     live = status_cfg.get("live")
-    if isinstance(live, dict) and live.get("field"):
-        fields = [live["field"]]
-    elif live is True:
-        fields = ["playing", "is_playing", "now_playing", "active", "sessions", "count"]
-    else:
+    explicit = live["field"] if (isinstance(live, dict) and live.get("field")) else None
+    if explicit is None and live is not True:
         return None
     try:
         data = json.loads(text)
@@ -887,11 +892,54 @@ def _eval_live(status_cfg, text):
         return None
     if not isinstance(data, dict):
         return None
-    for f in fields:
+    if explicit is not None:
+        ok, val = _dig(data, explicit)
+        if ok:
+            return bool(_truthy(val))
+        # 지정한 필드가 없으면 아래 자동 감지로 폴백(Plex 등 형식이 다른 경우)
+    for f in _LIVE_AUTO_FIELDS:
         ok, val = _dig(data, f)
         if ok:
             return bool(_truthy(val))
     return False
+
+
+def _now_title(text):
+    """상태 결과(JSON)에서 '지금 재생 중인 제목' 한 줄을 뽑는다(머리 위 뱃지용).
+    Plex(MediaContainer.Metadata[0]) 와 흔한 title 필드를 본다. 못 뽑으면 "".
+    세부(사용자명 등)는 넣지 않고, 제목·시즌/화 정도만 60자 이내로 돌려준다."""
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    item = None
+    ok, md = _dig(data, "MediaContainer.Metadata")
+    if ok and isinstance(md, list) and md and isinstance(md[0], dict):
+        item = md[0]
+    else:
+        for k in ("now_playing", "nowPlaying", "current", "playing"):
+            v = data.get(k)
+            if isinstance(v, dict):
+                item = v
+                break
+        if item is None:
+            item = data
+    gp = item.get("grandparentTitle") or item.get("show") or item.get("series") or ""
+    title = item.get("title") or item.get("name") or ""
+    parts = []
+    if gp:
+        parts.append(str(gp))
+    pidx, idx = item.get("parentIndex"), item.get("index")
+    if pidx is not None and idx is not None:
+        try:
+            parts.append("S%d·E%d" % (int(pidx), int(idx)))
+        except (ValueError, TypeError):
+            pass
+    if title and str(title) != str(gp):
+        parts.append(str(title))
+    return " ".join(p for p in parts if p).strip()[:60]
 
 
 def _eval_goto(status_cfg, text):
@@ -967,23 +1015,28 @@ def get_app_dynamic(cid, e):
     with _live_lock:
         c = _live_cache.get(cid)
         if c and (now - c["ts"] < refresh or c.get("refreshing")):
-            return {"live": c.get("live"), "goto": c.get("goto"), "has_live": live_on}
+            return {"live": c.get("live"), "goto": c.get("goto"), "has_live": live_on,
+                    "live_title": c.get("live_title") or ""}
         last_live = c.get("live") if c else None
         last_goto = c.get("goto") if c else None
-        _live_cache[cid] = {"ts": (c["ts"] if c else 0), "live": last_live,
+        last_title = c.get("live_title") if c else ""
+        _live_cache[cid] = {"ts": (c["ts"] if c else 0), "live": last_live, "live_title": last_title,
                             "goto": last_goto, "refreshing": True}
 
     def _refresh():
         text = _probe_status_text(e)
         live_val = (_eval_live(st, text) if (live_on and text is not None) else None)
         goto_val = (_eval_goto(st, text) if (goto_on and text is not None) else None)
+        # 재생 중일 때만 제목 한 줄을 뽑는다(안 켜졌으면 빈 값 — 세부 노출 방지).
+        title_val = (_now_title(text) if (live_on and live_val and text is not None) else "")
         with _live_lock:
             _live_cache[cid] = {"ts": time.time(),
                                 "live": (bool(live_val) if live_on else None),
+                                "live_title": title_val,
                                 "goto": goto_val, "refreshing": False}
 
     threading.Thread(target=_refresh, daemon=True).start()
-    return {"live": last_live, "goto": last_goto, "has_live": live_on}
+    return {"live": last_live, "goto": last_goto, "has_live": live_on, "live_title": last_title}
 
 
 # ---- litellm 대화 (OpenAI 호환) -------------------------------------------

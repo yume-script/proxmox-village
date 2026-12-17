@@ -254,9 +254,10 @@ PEER_STICKY_TTL = 90        # 실패 시 직전 성공분을 이 시간(초)까�
 
 
 def _load_apps_cfg():
-    try:
-        mtime = os.path.getmtime(APPS_PATH)
-    except OSError:
+    # apps.json 과 그것이 참조하는 behavior 파일(config)들의 최신 수정시각을 본다
+    # — behavior 파일만 고쳐도 자동 리로드되도록.
+    mtime = appsource.source_mtime(APPS_PATH)
+    if mtime is None:
         _apps_cfg["mtime"] = None
         _apps_cfg["apps"] = []
         return _apps_cfg["apps"]

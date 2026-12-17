@@ -5,3 +5,5 @@ config.json
 .DS_Store
 roster.json
 apps.json
+apps.d/*.json
+!apps.d/*.example.json

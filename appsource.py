@@ -81,13 +81,36 @@ def _pids():
     return out
 
 
+# 케릭터의 '하는 일'(behavior) 파일로 뺄 수 있는 키. apps.json 엔 신원(이름·캐릭터·match 등)만
+# 두고, 이 키들은 항목의 "config": "apps.d/boa.json" 가 가리키는 파일에 둘 수 있다.
+_BEHAVIOR_KEYS = ("status", "chat", "overlay", "links")
+
+
+def _load_behavior(base_dir, ref):
+    """항목의 config 경로(apps.json 위치 기준 상대, 절대경로도 허용)가 가리키는
+    behavior 파일(dict)을 읽는다. 없거나 깨졌으면 {} (신원만으로 동작)."""
+    if not isinstance(ref, str) or not ref.strip():
+        return {}
+    import json
+    import os
+    p = ref if os.path.isabs(ref) else os.path.join(base_dir, ref)
+    try:
+        with open(p, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
 def load_apps(path):
     import json
+    import os
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
         return []
+    base_dir = os.path.dirname(os.path.abspath(path))
     items = data.get("apps", data) if isinstance(data, dict) else data
     apps = []
     for e in (items or []):
@@ -102,16 +125,50 @@ def load_apps(path):
         # 그 외 항목은 match 가 있어야 한다(없으면 무엇에 붙일지 알 수 없어 건너뜀).
         if not matches and not virtual:
             continue
+        # behavior(status/chat/overlay/links)는 config 파일에서 가져오되,
+        # apps.json 에 같은 키를 인라인으로 두면 그게 우선한다(개별 덮어쓰기).
+        beh = _load_behavior(base_dir, e.get("config"))
+
+        def pick(key, _e=e, _beh=beh):
+            return _e[key] if key in _e else _beh.get(key)
+
         apps.append({"name": str(e["name"]), "type": e.get("type", "app"),
                      "char": e.get("char"), "desc": e.get("desc", ""),
                      "hue": e.get("hue"), "match": matches,
                      "virtual": virtual, "role": e.get("role"),
                      "show_down": e.get("show_down", True),
                      # 생활 연출(표시 전용, 읽기 전용): 다른 캐릭터로 전달·머리 위 오버레이.
-                     "links": e.get("links"), "overlay": e.get("overlay"),
+                     "links": pick("links"), "overlay": pick("overlay"),
                      # 세부창 상태(MCP/HTTP)·대화(litellm) 설정(서버 전용 — 결과엔 안 실림).
-                     "status": e.get("status"), "chat": e.get("chat")})
+                     "status": pick("status"), "chat": pick("chat")})
     return apps
+
+
+def source_mtime(path):
+    """apps.json 과 그것이 참조하는 behavior 파일들의 최신 수정시각(max).
+    behavior 파일만 바뀌어도 서버가 리로드하도록 하는 데 쓴다. 파일 없으면 None."""
+    import json
+    import os
+    try:
+        m = os.path.getmtime(path)
+    except OSError:
+        return None
+    base = os.path.dirname(os.path.abspath(path))
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return m
+    items = data.get("apps", data) if isinstance(data, dict) else data
+    for e in (items or []):
+        ref = e.get("config") if isinstance(e, dict) else None
+        if isinstance(ref, str) and ref.strip():
+            p = ref if os.path.isabs(ref) else os.path.join(base, ref)
+            try:
+                m = max(m, os.path.getmtime(p))
+            except OSError:
+                pass
+    return m
 
 
 def _present(a):

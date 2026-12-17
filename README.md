@@ -392,6 +392,32 @@ export PROXMOX_VILLAGE_OPS_TARGETS='{"짐꾼":{"svc":"importer.service"}}'
 파싱해 보여 줍니다(이름·기본값 없이 현재값만). 실제 서비스 이름·기본값 같은 개인 설정은 이렇게
 `roster.json` 에만 두므로 공개 레포에는 남지 않습니다.
 
+## 편지 받기 — 외부 알림을 우체통/대화창으로 (선택)
+
+RSS 게이트웨이 같은 외부가 `POST /api/mail` 로 소식을 보내면, 마을이 **우체통 알림**을 띄우고
+**비서가 대화 창에 편지로 올려** 줍니다(링크는 클릭 가능). 아무나 못 넣게 **토큰이 필요**하고,
+`PROXMOX_VILLAGE_MAIL_TOKEN` 이 없으면 엔드포인트는 비활성(503)입니다.
+
+```bash
+export PROXMOX_VILLAGE_MAIL_TOKEN='길고-무작위한-토큰'   # 커밋되지 않는 env 에만
+```
+
+요청 형식 — 토큰은 헤더 `X-Village-Token` (또는 `?token=`), 본문은 배치나 단건:
+
+```bash
+curl -X POST https://내빌리지/api/mail \
+  -H 'Content-Type: application/json' -H 'X-Village-Token: 토큰' \
+  -d '{"items":[{"title":"제목","link":"https://...","source":"c_news"}]}'
+```
+
+구글 앱스 스크립트(구글 클라우드)에서 직접 보내려면, 빌리지가 **유효한 인증서의 HTTPS** 로 보여야
+합니다. 같은 호스트의 리버스 프록시/터널(nginx·Caddy·Cloudflare Tunnel 등)이
+`https://내빌리지도메인/ → 127.0.0.1:8770` 으로 넘기게 하면 됩니다(바인드는 그대로 `127.0.0.1`
+로 둬도 됩니다). 그 도메인과 토큰을 앱스 스크립트에 넣어 `.../api/mail` 로 POST 하세요.
+
+> 참고: 이벤트는 서버에 약 120초만 보관되고 브라우저가 폴링해 받습니다. 아무도 마을을 열어 두지
+> 않은 동안 온 편지는 그 브라우저에는 안 뜰 수 있습니다(디스코드 등 다른 알림은 그대로 유지).
+
 ## `top` 데이터 형식
 
 호스트의 `village-ctl.sh top` 이 돌려주는 형식을 그대로 읽습니다 (CPU는 코어 1개 = 100 기준):

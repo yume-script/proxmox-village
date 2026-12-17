@@ -32,6 +32,7 @@ Proxmox 호스트에서 지금 돌고 있는 "프로세스"를 마을 주민으�
   PROXMOX_VILLAGE_STATUS_TIMEOUT 상태(MCP/HTTP) 조회 제한 초 (기본 6)
   PROXMOX_VILLAGE_CHAT_TIMEOUT   litellm 응답 제한 초 (기본 60)
 """
+import hmac
 import json
 import os
 import re
@@ -352,6 +353,13 @@ EVENT_MAX = 120         # 보관 최대 개수
 EVENT_TTL = 120         # 이보다 오래된 이벤트는 버린다(초)
 EVENT_BODY_MAX = 4096   # 요청 본문 상한(바이트)
 
+# 외부(RSS 게이트웨이 등)가 보내는 '편지' 수신. 아무나 못 넣게 토큰이 필요하며,
+# 토큰(PROXMOX_VILLAGE_MAIL_TOKEN)이 설정되지 않으면 엔드포인트는 비활성이다.
+MAIL_TOKEN = os.getenv("PROXMOX_VILLAGE_MAIL_TOKEN", "").strip()
+MAIL_CHAIR = os.getenv("PROXMOX_VILLAGE_MAIL_CHAIR", "비서").strip() or "비서"
+MAIL_BODY_MAX = 16384   # 편지 본문 상한(바이트)
+MAIL_MAX_ITEMS = 10     # 한 번에 받을 편지 최대 개수
+
 
 def _clip(s, n=40):
     return str(s or "")[:n]
@@ -395,6 +403,32 @@ def get_events_snapshot():
             pass
     out.sort(key=lambda e: e.get("ts", 0))
     return {"ok": True, "ts": now, "events": out[-EVENT_MAX:]}
+
+
+def _ingest_mail(items):
+    """외부가 보낸 편지 목록을 마을 이벤트로 바꾼다. 비서가 '도착' 요약을 알리고,
+    편지마다 '우체통→비서' 카드(kind=mail)를 남겨 대화창에 뜨게 한다. 제목/링크만
+    쓰고 제어는 하지 않는다(읽기 전용). 반환: 실제로 넣은 편지 수."""
+    good = []
+    for it in (items or []):
+        if not isinstance(it, dict):
+            continue
+        title = _clip(it.get("title"), 300).strip()
+        link = _clip(it.get("link"), 300).strip()
+        source = _clip(it.get("source"), 40).strip()
+        if not title and not link:
+            continue
+        good.append((title, link, source))
+        if len(good) >= MAIL_MAX_ITEMS:
+            break
+    if not good:
+        return 0
+    add_event({"from": MAIL_CHAIR, "to": "모두", "kind": "mail", "icon": "📬",
+               "say": f"📬 새 편지 {len(good)}통이 도착했어요.", "reply": ""})
+    for title, link, source in good:
+        add_event({"from": f"📮 {source or '우체통'}", "to": MAIL_CHAIR,
+                   "kind": "mail", "icon": "✉️", "say": title, "reply": link})
+    return len(good)
 
 
 # ---------------------------------------------------------------------------
@@ -1185,6 +1219,31 @@ class Handler(BaseHTTPRequestHandler):
                 return
             ev = add_event(d)
             self._send(200, json.dumps({"ok": True, "id": ev["id"]}), "application/json")
+            return
+        # 외부(RSS 게이트웨이 등) 편지 수신 — 토큰 필요. body {items:[{title,link,source}]}
+        #   또는 단건 {title,link,source}. 비서가 대화창에 띄운다. 제어 없음(읽기 전용).
+        if path == "/api/mail":
+            if not MAIL_TOKEN:
+                self._send(503, json.dumps({"ok": False, "reason": "mail ingest disabled (PROXMOX_VILLAGE_MAIL_TOKEN 미설정)"}, ensure_ascii=False),
+                           "application/json; charset=utf-8")
+                return
+            tok = self.headers.get("X-Village-Token") or ""
+            if not tok:
+                from urllib.parse import parse_qs, urlparse
+                tok = (parse_qs(urlparse(self.path).query).get("token") or [""])[0]
+            if not hmac.compare_digest(str(tok), MAIL_TOKEN):
+                self._send(403, json.dumps({"ok": False, "reason": "forbidden"}), "application/json; charset=utf-8")
+                return
+            d, err = self._read_json_body(MAIL_BODY_MAX)
+            if err:
+                self._send(400, json.dumps({"ok": False, "reason": err}), "application/json")
+                return
+            items = d.get("items")
+            if not isinstance(items, list):
+                items = [d] if (d.get("title") or d.get("link")) else []
+            count = _ingest_mail(items)
+            self._send(200, json.dumps({"ok": True, "count": count}, ensure_ascii=False),
+                       "application/json; charset=utf-8")
             return
         # 캐릭터 대화(litellm) — body {id, messages:[{role,content}]}. 서버가 대신
         # litellm(OpenAI 호환)에 물어 답을 돌려준다. 엔드포인트·키는 서버만 가진다.

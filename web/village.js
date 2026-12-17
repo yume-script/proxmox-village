@@ -608,6 +608,12 @@ async function pollEvents() {
       pushChat(e.from, e.to, e.say || "", e.reply || "");
       continue;
     }
+    // 외부에서 온 편지: 우체통 알림을 띄우고, 비서가 대화 창에 올린다.
+    if (e.kind === "mail") {
+      mailboxPing(e);
+      pushChat(e.from, e.to, e.say || "", e.reply || "");
+      continue;
+    }
     const nm = e.to || e.from || "";
     const msg = e.from && e.to ? `${esc(e.from)} → ${esc(e.to)} ${esc(e.kind || "")}`.trim()
                                : `${esc(e.kind || "데이터")}`;
@@ -649,8 +655,8 @@ function cfRowHtml(ev) {
     + `<span class="ce-from">${esc(ev.from || "주민")}</span>`
     + (ev.to ? `<span class="ce-arrow">→</span><span class="ce-to">${esc(ev.to)}</span>` : "")
     + `<span class="ce-time">${fmtClock(ev.t)}</span></div>`;
-  const q = ev.q ? `<div class="ce-q">${esc(ev.q)}</div>` : "";
-  const a = ev.a ? `<div class="ce-a">${esc(ev.a)}</div>` : "";
+  const q = ev.q ? `<div class="ce-q">${linkify(ev.q)}</div>` : "";
+  const a = ev.a ? `<div class="ce-a">${linkify(ev.a)}</div>` : "";
   return head + q + a;
 }
 function appendCFRow(ev, live) {
@@ -1359,6 +1365,31 @@ function closePanel() { stopStatusPoll(); panel.hidden = true; selectedVk = null
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+// 텍스트를 이스케이프하되 http(s) URL 은 클릭 가능한 링크로 바꾼다(편지 링크용).
+function linkify(s) {
+  const parts = String(s == null ? "" : s).split(/(https?:\/\/[^\s]+)/g);
+  return parts.map((p, i) => {
+    if (i % 2 === 1) { const u = esc(p); return `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`; }
+    return esc(p);
+  }).join("");
+}
+// 편지 도착 알림 — 우체통 토스트를 잠깐 띄운다(누르면 대화 기록 창을 연다).
+let _mailToastTimer = null;
+function mailboxPing(e) {
+  let t = document.getElementById("mail-toast");
+  if (!t) {
+    t = document.createElement("div");
+    t.id = "mail-toast"; t.className = "mail-toast";
+    t.title = "눌러서 대화 기록 열기";
+    t.addEventListener("click", () => { if (!cfeedOpen) openChatFeed(); t.classList.remove("show"); });
+    document.body.appendChild(t);
+  }
+  const title = (e && e.say) ? e.say : "새 편지가 도착했어요";
+  t.innerHTML = `<span class="mt-ic">📬</span><span class="mt-tx">${esc(title)}</span>`;
+  t.classList.add("show");
+  if (_mailToastTimer) clearTimeout(_mailToastTimer);
+  _mailToastTimer = setTimeout(() => { t.classList.remove("show"); }, 5000);
 }
 
 function moodText(st) {

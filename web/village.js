@@ -65,6 +65,14 @@ const poseImg = (char, pose) => IMG[`art/${char}/${pose}.png`];
 function hashInt(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) & 0xffffffff; return h >>> 0; }
 function hashHue(s) { return hashInt(s) % 360; }
 function busyBucket(cpu) { return cpu >= 40 ? "hot" : cpu >= 5 ? "busy" : cpu < 0.5 ? "sleep" : "idle"; }
+// status.live(재생·업로드 등)로 '지금 활성'인 앱은 CPU가 거의 0이어도 '쉬는 중/한가함'으로
+// 보이면 안 된다(예: 0% CPU 로 업로드 중). 그럴 땐 최소 '일하는 중(busy)'으로 올려, 포즈·라벨이
+// 머리 위 오버레이('올리는 중' 등)와 어긋나지 않게 한다.
+function effState(running, cpu, live) {
+  if (!running) return "down";
+  const b = busyBucket(cpu || 0);
+  return (live && (b === "sleep" || b === "idle")) ? "busy" : b;
+}
 function bucketColor(b) {
   return b === "hot" ? "#e65a52" : b === "busy" ? "#e8b23a" : b === "down" ? "#9aa3af"
     : b === "sleep" ? "#6f86a8" : "#5ac77a";
@@ -224,7 +232,7 @@ function buildResidents(top, appsData) {
       _hasLive: !!a.has_live,                             // status.live 추적이 켜진 앱인지(켜졌으면 오버레이는 live 기준만)
       _goto: (a.goto && a.goto.to)                        // status.goto → 소스에 따라 대상 주민에게 이동/방문
         ? { to: String(a.goto.to), mode: (a.goto.mode === "visit" ? "visit" : "beside") } : null,
-      _state: a.running ? busyBucket(a.cpu_percent || 0) : "down",
+      _state: effState(a.running, a.cpu_percent, a.live),
       _prio: 0,
     });
   }

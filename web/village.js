@@ -1244,8 +1244,9 @@ function drawResident(v, now) {
   const refH = (refNat && refNat.naturalHeight) ? refNat.naturalHeight : nat.naturalHeight;
   const h = H_SPRITE * SCALE * (nat.naturalHeight / refH);
   const w = h * (nat.naturalWidth / nat.naturalHeight);
-  const bobAmp = ep.moving ? 4.5 : (st === "sleep" || st === "down" ? 0.5 : st === "idle" ? 2 : 3.5);
-  const bob = Math.sin(now * (ep.moving ? 0.013 : 0.004) + v.phase) * bobAmp * SCALE;
+  // 걸을 때만 위아래로 통통 튀게(걷기 연출). 가만히 서 있을 땐 흔들지 않는다.
+  const bobAmp = ep.moving ? 4.5 : 0;
+  const bob = ep.moving ? Math.sin(now * 0.013 + v.phase) * bobAmp * SCALE : 0;
   const cx = sx(ep.wx), footY = sy(ep.wy) + bob;
   const x = cx - w / 2, y = footY - h;
   const fade = Math.min(1, (now - v.appear) / 450);

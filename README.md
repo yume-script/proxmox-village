@@ -87,7 +87,9 @@ SSH 접속**(호스트의 `village-ctl.sh top`에 묶인 키)을 그대로 재�
 
 캐릭터 머리 위 `overlay`(예: `📺 재생중`)는 기본적으로 **CPU가 바쁠 때**만 뜹니다. 스트리밍처럼
 CPU를 거의 안 쓰면 재생 중이어도 안 뜨죠. `status.live` 를 넣으면 **상태 결과에서 "지금 재생/활성
-중"인지 boolean 을 뽑아 CPU와 무관하게** overlay 를 켭니다.
+중"인지 boolean 을 뽑아, 그 값(`live`)이 참일 때만** overlay 를 켭니다. 이때는 **CPU 바쁨으로는 뜨지
+않습니다** — 즉 인덱싱·웹서버 같은 배경 작업으로 CPU를 써도 실제 재생이 아니면 뱃지가 안 뜹니다.
+(`status.live` 가 없는 앱은 예전처럼 CPU가 바쁠 때 뱃지가 뜹니다.)
 
 ```json
 { "name": "YM 플레이어", "char": "ad_dancer", "match": ["/mnt/ym_player", "ym_player"],

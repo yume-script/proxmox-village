@@ -27,6 +27,9 @@
       "status": { "http": { "url": "http://127.0.0.1:9200/stats" }, "label": "백업 진행", "refresh": 8 } },
     { "name": "책 비서",         "type": "bot",   "char": "ad_support", "desc": "들어온 자료를 소스별 담당에게 전달", "match": ["/mnt/bookoasis_assistant"],
       "status": { "mcp": { "url": "http://127.0.0.1:5931/mcp", "tool": "get_status", "args": {}, "headers": { "Authorization": "Bearer ..." } },
-                  "goto": { "field": "uploading.target", "to": { "book": "도서관", "movie": "미디어서버" }, "mode": "visit" }, "label": "지금 하는 중", "refresh": 6 } }
+                  "goto": { "field": "uploading.target", "to": { "book": "도서관", "movie": "미디어서버" }, "mode": "visit" }, "label": "지금 하는 중", "refresh": 6 } },
+    { "name": "도서관",         "type": "web",   "char": "ad_priest", "desc": "3D 서재 웹앱", "match": ["boa3d", "/mnt/bookoasis_3d", "bookoasis_3d"],
+      "status": { "http": { "url": "http://127.0.0.1:5932/healthz" }, "label": "서재 상태", "refresh": 8 },
+      "chat": { "system": "너는 '도서관' 3D 서재 캐릭터야. 서재 상황을 친근하게 안내해 줘.", "context_status": true } }
   ]
 }

@@ -722,6 +722,19 @@ def mcp_tool_call(mcp, timeout):
             else:
                 raise
         return _mcp_text_from_result(msg)
+    except urllib.error.HTTPError as e:
+        # 상태코드·사유·본문 일부를 드러낸다(401/403=인증, 404=경로, 400=요청, 5xx=서버).
+        body = ""
+        try:
+            body = e.read(300).decode("utf-8", "replace")
+        except Exception:
+            pass
+        body = re.sub(r"\s+", " ", body).strip()
+        reason = re.sub(r"\s+", " ", str(getattr(e, "reason", "") or "")).strip()
+        detail = " ".join(p for p in (reason, body) if p)
+        return False, (f"MCP 호출 실패: HTTP {e.code}" + (f" — {detail}" if detail else ""))[:300]
+    except urllib.error.URLError as e:
+        return False, f"MCP 연결 실패: {re.sub(r'\\s+', ' ', str(getattr(e, 'reason', '') or type(e).__name__)).strip()}"[:200]
     except Exception as e:
         return False, f"MCP 호출 실패: {type(e).__name__}"
 

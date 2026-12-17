@@ -87,9 +87,12 @@ def main():
             print("-" * 60)
             continue
 
-        text = srv._probe_status_text(c)
-        if text is None:
-            print("  ⚠ 조회 응답 없음(실패/타임아웃/인증 오류). 엔드포인트·토큰·타임아웃 확인 필요.")
+        if isinstance(st.get("mcp"), dict):
+            st_ok, text = srv.mcp_tool_call(st["mcp"], srv.STATUS_TIMEOUT)
+        else:
+            st_ok, text = srv.http_status_fetch(st["http"], srv.STATUS_TIMEOUT)
+        if not st_ok:
+            print("  ⚠ 조회 실패:", text)   # 상태코드·사유 포함(값 마스킹 아님 — 서버 메시지)
             print("-" * 60)
             continue
         print("  응답 길이:", len(text), "bytes")

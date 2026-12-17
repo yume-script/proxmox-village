@@ -31,6 +31,10 @@ const VILLAGE_W = 1672, VILLAGE_H = 941;
 let VX = 0, VY = 0;                 // 전체 배경 안에서 마을 영역의 좌상단(resize에서 계산)
 // 분수 분사 지점(마을 좌표 기준) — 물이 여기서 위로 솟고, 높이는 호스트 CPU에 비례.
 const FOUNTAIN = { x: 836, y: 352 };
+// 우체통 위치(마을 좌표 기준) — 편지가 오면 여기에 이펙트를 그린다(배경 그림의 빨간 우체통).
+const MAILBOX = { x: 1087, y: 455 };
+let mailFxAt = 0;                   // 편지 도착 이펙트 시작 시각(performance.now), 0이면 없음
+const MAILFX_MS = 4800;
 let waterLevel = 0;                 // 0~1, 목표(CPU)로 부드럽게 수렴
 
 const KIND_WORD = { ct: "컨테이너", vm: "가상머신", host: "호스트", etc: "기타" };
@@ -506,7 +510,36 @@ function residentPos(v, now) {
     }
     v.moveAnim = null;
   }
+  if (v.mailrun) { const mp = courierToMailbox(v, now); if (mp) return mp; }
   return courierPos(v, now);
+}
+// 비서가 우체통까지 걸어가 편지를 확인하고(→ 대화창에 올림) 돌아오는 심부름.
+const MAILRUN = { go: 950, check: 1200, back: 950 };
+function courierToMailbox(v, now) {
+  const c = v.mailrun;
+  if (!c) return null;
+  const hx = v.wx, hy = v.wy;
+  const side = (MAILBOX.x >= hx) ? -1 : 1;
+  const tx = MAILBOX.x + side * 58, ty = MAILBOX.y + 22;   // 우체통 바로 옆
+  const e = now - c.start;
+  if (e < MAILRUN.go) {
+    const p = smooth(e / MAILRUN.go);
+    return { wx: hx + (tx - hx) * p, wy: hy + (ty - hy) * p, moving: true, talking: false, dir: Math.sign(tx - hx) };
+  }
+  if (e < MAILRUN.go + MAILRUN.check) {
+    if (!c.checked) {                 // 도착: 편지 확인 → 대화창에 올린다
+      c.checked = true;
+      setBubble(v.unit._vk, { emoji: "📬", text: "편지 왔네, 확인할게요", dur: MAILRUN.check });
+      flushMailPending();
+    }
+    return { wx: tx, wy: ty, moving: false, talking: true, dir: Math.sign(MAILBOX.x - tx) };
+  }
+  if (e < MAILRUN.go + MAILRUN.check + MAILRUN.back) {
+    const p = smooth((e - MAILRUN.go - MAILRUN.check) / MAILRUN.back);
+    return { wx: tx + (hx - tx) * p, wy: ty + (hy - ty) * p, moving: true, talking: false, dir: Math.sign(hx - tx) };
+  }
+  v.mailrun = null;
+  return { wx: hx, wy: hy, moving: false, talking: false, dir: 0 };
 }
 function sendOutside(v) {
   if (!v || !v.unit) return;
@@ -601,17 +634,19 @@ async function pollEvents() {
     seenEventIds.add(e.id);
     const fromVk = vkByName(e.from), toVk = vkByName(e.to);
     const icon = e.icon || "📨";
-    if (toVk) fireTransfer(fromVk, toVk, icon, e.say || "", e.reply || "");
+    // 편지(mail)는 비서가 우체통까지 '걸어가' 확인하는 연출을 쓰므로, 날아가는 토큰은 생략한다.
+    if (toVk && e.kind !== "mail") fireTransfer(fromVk, toVk, icon, e.say || "", e.reply || "");
     // 캐릭터 대화(비서 중계 등)는 '마을 일지'가 아니라 전용 '대화 창'에만 쌓는다.
     // 말풍선(fireTransfer)으로 잠깐 떠올랐다 사라져도, 대화 창에 기록이 남는다.
     if (e.kind === "ask") {
       pushChat(e.from, e.to, e.say || "", e.reply || "");
       continue;
     }
-    // 외부에서 온 편지: 우체통 알림을 띄우고, 비서가 대화 창에 올린다.
+    // 외부에서 온 편지: 우체통에 이펙트 → 비서가 걸어가 확인 → 대화 창에 올린다.
     if (e.kind === "mail") {
-      mailboxPing(e);
-      pushChat(e.from, e.to, e.say || "", e.reply || "");
+      mailboxPing(e);                                              // 우체통 이펙트 + 토스트
+      _mailPending.push({ from: e.from, to: e.to, q: e.say || "", a: e.reply || "" });
+      dispatchSecretaryToMailbox();                               // 비서를 우체통으로 보냄(없으면 바로 올림)
       continue;
     }
     const nm = e.to || e.from || "";
@@ -1091,7 +1126,53 @@ function draw(now) {
   list.sort((a, b) => a._ep.wy - b._ep.wy);
   for (const v of list) drawResident(v, now);
   drawTransfers(now);     // (보낸 이가 없는) 하늘 전달 토큰은 맨 위에
+  drawMailFx(now);        // 우체통 편지 도착 이펙트(맨 위)
   requestAnimationFrame(draw);
+}
+
+// 우편물 도착 이펙트 — 우체통 위로 편지가 떠오르고 글로우·반짝임이 잠깐 돈다.
+function drawMailFx(now) {
+  if (!mailFxAt) return;
+  const t = now - mailFxAt;
+  if (t > MAILFX_MS || t < 0) { mailFxAt = 0; return; }
+  const p = t / MAILFX_MS;
+  const alpha = p < 0.1 ? p / 0.1 : (p > 0.78 ? (1 - p) / 0.22 : 1);
+  const bx = sx(VX + MAILBOX.x), by = sy(VY + MAILBOX.y);
+  ctx.save();
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  // 1) 은은한 노란 글로우(맥동)
+  const glowR = (24 + 7 * Math.sin(now / 180)) * SCALE;
+  const g = ctx.createRadialGradient(bx, by, 0, bx, by, glowR * 2.2);
+  g.addColorStop(0, `rgba(255,224,130,${0.34 * alpha})`);
+  g.addColorStop(1, "rgba(255,224,130,0)");
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(bx, by, glowR * 2.2, 0, Math.PI * 2); ctx.fill();
+  // 2) 떠오르는 편지(처음에 통통 튀며 커짐)
+  const rise = Math.min(1, p / 0.42);
+  const bob = Math.sin(now / 210) * 3 * SCALE;
+  const ey = by - 20 * SCALE - 34 * SCALE * rise + bob;
+  const pop = 0.7 + 0.3 * Math.min(1, p / 0.16);
+  const fs = Math.round(22 * Math.min(SCALE, 1.6) * pop);
+  ctx.globalAlpha = alpha;
+  ctx.font = `${fs}px -apple-system, "Apple Color Emoji", "Segoe UI Emoji", sans-serif`;
+  ctx.fillText("✉️", bx, ey);
+  // 3) 반짝임 3개가 편지 주위를 돈다
+  const spark = IMG["art/props/sparkle.png"];
+  for (let i = 0; i < 3; i++) {
+    const ang = now / 420 + i * (Math.PI * 2 / 3);
+    const rr = (16 + 4 * Math.sin(now / 160 + i)) * SCALE;
+    const px2 = bx + Math.cos(ang) * rr, py2 = ey + Math.sin(ang) * rr * 0.8;
+    const tw = 0.45 + 0.55 * Math.abs(Math.sin(now / 130 + i * 2));
+    ctx.globalAlpha = alpha * tw;
+    if (spark && spark.naturalWidth) {
+      const s = 13 * SCALE * (0.6 + 0.4 * tw);
+      ctx.drawImage(spark, px2 - s / 2, py2 - s / 2, s, s);
+    } else {
+      ctx.font = `${Math.round(12 * Math.min(SCALE, 1.6))}px sans-serif`;
+      ctx.fillText("✨", px2, py2);
+    }
+  }
+  ctx.restore();
 }
 
 // 전달 애니메이션: from 머리 위 → to 머리 위로 아이콘이 포물선으로 날아간다.
@@ -1374,9 +1455,28 @@ function linkify(s) {
     return esc(p);
   }).join("");
 }
+// 도착했지만 아직 비서가 대화창에 올리지 않은 편지들(비서가 우체통에서 확인할 때 한꺼번에 올림).
+let _mailPending = [];
+// 대기 중인 편지를 대화창에 올린다(비서가 띄워 줌). 비서가 없거나 바쁘면 바로 호출된다.
+function flushMailPending() {
+  if (!_mailPending.length) return;
+  const items = _mailPending; _mailPending = [];
+  for (const it of items) pushChat(it.from, it.to, it.q, it.a, true);
+  if (!cfeedOpen && !feedOpen) openChatFeed();   // 비서가 대화창을 띄워 준다
+}
+// 비서를 우체통으로 보낸다. 비서가 없거나 이미 다른 일(심부름/외출/이동) 중이면 바로 올린다.
+function dispatchSecretaryToMailbox() {
+  const vk = secretaryVk();
+  if (!vk) { flushMailPending(); return; }
+  const v = residents.get(vk);
+  if (!v || isOutside(v) || v.courier || v.moveAnim) { flushMailPending(); return; }
+  if (v.mailrun) return;                          // 이미 가는 중 — 도착할 때 함께 확인
+  v.mailrun = { start: (typeof performance !== "undefined" ? performance.now() : Date.now()), checked: false };
+}
 // 편지 도착 알림 — 우체통 토스트를 잠깐 띄운다(누르면 대화 기록 창을 연다).
 let _mailToastTimer = null;
 function mailboxPing(e) {
+  mailFxAt = (typeof performance !== "undefined" ? performance.now() : Date.now());  // 우체통 캔버스 이펙트 시작
   let t = document.getElementById("mail-toast");
   if (!t) {
     t = document.createElement("div");

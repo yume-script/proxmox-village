@@ -231,6 +231,7 @@ function buildResidents(top, appsData) {
       _statusLabel: a.status_label || "", _statusRefresh: a.status_refresh || 6,
       _live: !!a.live,                                    // status.live(재생중 등) → 머리 위 오버레이
       _hasLive: !!a.has_live,                             // status.live 추적이 켜진 앱인지(켜졌으면 오버레이는 live 기준만)
+      _liveTitle: (typeof a.live_title === "string") ? a.live_title : "",  // 재생 중 제목(뱃지에 덧붙임)
       _goto: (a.goto && a.goto.to)                        // status.goto → 소스에 따라 대상 주민에게 이동/방문
         ? { to: String(a.goto.to), mode: (a.goto.mode === "visit" ? "visit" : "beside") } : null,
       _state: effState(a.running, a.cpu_percent, a.live),
@@ -1294,7 +1295,13 @@ function drawResident(v, now) {
   // 예전처럼 활동(바쁨) 중일 때 담당 화면/아이콘을 띄운다(예: 📺, ☁️).
   let topY = y - 2 * SCALE;
   if (u._overlay && (u._hasLive ? u._live : (st === "busy" || st === "hot"))) {
-    drawOverlay(cx, y, u._overlay, now, v.phase);
+    // 실제 재생 중이고 제목이 있으면 '재생중 · <제목>'으로 보여 준다(길면 줄임).
+    let ov = u._overlay;
+    if (u._live && u._liveTitle) {
+      const t = u._liveTitle.length > 30 ? u._liveTitle.slice(0, 29) + "…" : u._liveTitle;
+      ov = { icon: u._overlay.icon, label: (u._overlay.label ? u._overlay.label + " · " : "") + t };
+    }
+    drawOverlay(cx, y, ov, now, v.phase);
     topY = y - 30 * SCALE;
   }
 

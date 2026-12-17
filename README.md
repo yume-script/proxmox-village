@@ -248,6 +248,38 @@ IP(컨테이너)마다 한 번씩 돌려 그 컨테이너의 `apps.json` 을 만
   수집기는 `docker ps`·`docker stats` 와 로컬 `/proc` 를 **읽기만** 하고 상태를 바꾸지 않습니다.
 - `apps.json` 역시 각자 환경용이라 저장소에 올라가지 않습니다(`.gitignore`).
 
+### 케릭터가 많아지면 — '하는 일'을 별도 파일로 (`config`)
+
+케릭터가 늘면 `apps.json` 한 파일이 길어집니다. 이때 `apps.json` 은 **누가 마을에 있나(신원)**만
+두고, 각 케릭터의 **하는 일**(`status`·`chat`·`overlay`·`links`)은 **케릭터별 파일**로 뺄 수 있습니다.
+항목에 `"config": "apps.d/<이름>.json"` 를 적으면 그 파일을 읽어 합칩니다(경로는 `apps.json` 위치
+기준 상대, 절대경로도 됨).
+
+```jsonc
+// apps.json — 신원만 (짧게 유지)
+{ "apps": [
+  { "name": "텔레그램 업로더", "type": "bot", "char": "ad_fox",
+    "match": ["tgup"], "config": "apps.d/텔레그램업로더.json" }
+] }
+```
+
+```jsonc
+// apps.d/텔레그램업로더.json — 하는 일
+{ "overlay": { "icon": "📤", "label": "업로드" },
+  "status": { "mcp": { "url": "http://127.0.0.1:9100/mcp", "tool": "get_status",
+                       "headers": { "Authorization": "Bearer ..." } },
+              "narrate": { "watch": ["last_uploaded"] }, "refresh": 5 },
+  "chat": { "system": "너는 업로더 요정이야.", "context_status": true } }
+```
+
+- 뺄 수 있는 키: **`status`·`chat`·`overlay`·`links`**. `apps.json` 엔 `name`·`type`·`char`·
+  `desc`·`match`·`virtual`·`role`·`show_down` 같은 **신원**만 남깁니다.
+- 같은 키를 `apps.json` 항목에 **인라인**으로도 두면 그게 **우선**합니다(개별 덮어쓰기).
+- `config` 없이 지금처럼 전부 **인라인**으로 둬도 그대로 동작합니다(기존 설정 안 바꿔도 됨).
+- **behavior 파일만 고쳐도** 서버가 자동으로 다시 읽습니다(재시작 불필요).
+- behavior 파일에도 토큰이 들어가므로 **커밋하지 말고 호스트에만** 두세요. `.gitignore` 에
+  `apps.d/*.json`(단, `*.example.json` 제외) 규칙이 있습니다. 예시는 `apps.d/텔레그램업로더.example.json`.
+
 ### 앱이 여러 컨테이너에 흩어져 있을 때 — peer
 
 앱이 여러 컨테이너(예: `etc`, `plex01`)에 나뉘어 있으면, **각 컨테이너에서 수집기를 돌리고**(자기

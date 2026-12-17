@@ -1,0 +1,17 @@
+{
+  "_설명": "케릭터 'behavior' 파일 예시. apps.json 항목의 \"config\": \"apps.d/텔레그램업로더.example.json\" 가 이 파일을 가리키면, 아래 status/chat/overlay/links 가 그 케릭터의 '하는 일'로 합쳐집니다. apps.json 엔 name·char·match 같은 신원만 두세요. (status.mcp/http 의 토큰은 이 파일에 두되, 이 파일 역시 커밋하지 말고 호스트에만 두세요.)",
+  "overlay": { "icon": "📤", "label": "업로드" },
+  "links": [
+    { "to": "북오아시스", "icon": "📦", "say": "새 파일 보냈어요!", "reply": "고마워요!" }
+  ],
+  "status": {
+    "mcp": { "url": "http://127.0.0.1:9100/mcp", "tool": "get_status", "args": {}, "headers": { "Authorization": "Bearer ..." } },
+    "narrate": { "watch": ["last_uploaded"], "detail": ["last_uploaded", "today.count"], "min_gap": 20 },
+    "label": "업로드 상태",
+    "refresh": 5
+  },
+  "chat": {
+    "system": "너는 '텔레그램 업로더' 요정이야. 업로드 상황을 짧고 신나게 알려 줘.",
+    "context_status": true
+  }
+}

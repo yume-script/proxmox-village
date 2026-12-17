@@ -667,16 +667,22 @@ function updateCFBadge() {
   else { b.hidden = false; b.textContent = cfeedUnread > 99 ? "99+" : String(cfeedUnread); }
 }
 // 주민 간 대화(ask) 한 건을 대화 창에 쌓는다. 새 대화가 오면 창을 자동으로 띄운다.
-function pushChat(from, to, q, a) {
+// quiet=true 면(내가 주민 창에서 직접 말을 거는 경우 등) 창을 자동으로 띄우지 않고 배지만 올린다.
+function pushChat(from, to, q, a, quiet) {
   const ev = { t: Date.now(), from: (from || "").trim(), to: (to || "").trim(), q: (q || "").trim(), a: (a || "").trim() };
   if (!ev.q && !ev.a) return;
   cfeed.push(ev); if (cfeed.length > CFEED_MAX) cfeed = cfeed.slice(-CFEED_MAX);
   saveCFeed();
   appendCFRow(ev, true);
   updateCFCount();
-  if (cfeedOpen) return;                              // 이미 대화 창을 보는 중
-  if (feedOpen) { cfeedUnread++; updateCFBadge(); }   // 일지를 보는 중엔 뺏지 않고 배지만
-  else openChatFeed();                                // 아무 창도 없으면 대화 창을 자동으로 띄운다
+  if (cfeedOpen) return;                              // 이미 대화 창을 보는 중(실시간으로 추가됨)
+  if (quiet || feedOpen) { cfeedUnread++; updateCFBadge(); }  // 조용히/일지 보는 중엔 배지만
+  else openChatFeed();                               // 아무 창도 없으면 대화 창을 자동으로 띄운다
+}
+// cid 로 주민 표시 이름을 찾는다(없으면 '주민').
+function residentName(cid) {
+  try { const v = residents.get(vkByCid(cid)); if (v && v.unit && v.unit._name) return v.unit._name; } catch (e) {}
+  return "주민";
 }
 function openChatFeed() {
   if (feedOpen) closeFeed();   // 일지와 상호 배타(둘 다 오른쪽 도킹)
@@ -1515,6 +1521,7 @@ async function sendChat(cid) {
   const log = document.getElementById("pc-log");
   let typing = null;
   if (log) { typing = document.createElement("div"); typing.className = "pc-msg bot typing"; typing.textContent = "…"; log.appendChild(typing); log.scrollTop = log.scrollHeight; }
+  let replyText = "";
   try {
     const j = await (await fetch("/api/chat", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -1522,12 +1529,14 @@ async function sendChat(cid) {
     })).json();
     // 비서가 아직 '대답' 말풍선을 안 띄웠으면, 받은 실제 답(요약)을 그 말풍선에 싣는다.
     if (askCourier && !askCourier.replied && j.ok && j.reply) askCourier.reply = String(j.reply).slice(0, 56);
-    if (j.ok) hist.push({ role: "assistant", content: j.reply || "(빈 응답)" });
-    else hist.push({ role: "assistant", content: "⚠ " + (j.error || "답하지 못했어요") });
+    replyText = j.ok ? (j.reply || "(빈 응답)") : ("⚠ " + (j.error || "답하지 못했어요"));
   } catch (e) {
-    hist.push({ role: "assistant", content: "⚠ 연결 실패" });
+    replyText = "⚠ 연결 실패";
   }
+  hist.push({ role: "assistant", content: replyText });
   chatHist.set(cid, hist);
+  // 내가 건 말과 주민의 답을 공용 '대화 기록' 창에도 남긴다(주민 창을 보는 중이라 조용히 배지만).
+  try { pushChat("나", residentName(cid), text, replyText, true); } catch (e) {}
   // 현재도 같은 주민 창이 열려 있을 때만 다시 그린다
   if (document.getElementById("pc-log")) {
     renderChatLog(cid);

@@ -1027,6 +1027,64 @@ def _probe_status_text(e):
     return text if ok else None
 
 
+# ---- 상태 변화 → 대화체 한 줄(narrate) -------------------------------------
+# status.narrate 가 있으면, 서버가 폴링한 상태에서 watch 필드 값이 '바뀔 때'
+# 그 주민이 방금 한 일을 대화체로 한 줄 말한다(대화창에 쌓임). 세부(경로/값)는
+# LLM 프롬프트에만 쓰고, 내보내는 건 완성된 '한 문장'(say)뿐이다.
+def _narrate_fields(narrate, key):
+    v = narrate.get(key)
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, list):
+        return [str(x) for x in v if str(x).strip()]
+    return []
+
+
+def _narrate_sig(narrate, data):
+    """watch(없으면 field) 필드 값들로 '상태 지문'을 만든다. 하나도 없으면 ''(발화 안 함)."""
+    watch = _narrate_fields(narrate, "watch") or _narrate_fields(narrate, "field")
+    vals, any_val = [], False
+    for f in watch:
+        ok, val = _dig(data, f)
+        if ok and val not in (None, "", [], {}):
+            any_val = True
+            vals.append(str(val)[:80])
+        else:
+            vals.append("")
+    return "\u0001".join(vals) if any_val else ""
+
+
+def _narrate_desc(narrate, data):
+    """detail(없으면 watch/field) 필드로 '무슨 일을 했는지' 짧은 설명(경로끝:값)을 만든다."""
+    fields = (_narrate_fields(narrate, "detail")
+              or _narrate_fields(narrate, "watch") or _narrate_fields(narrate, "field"))
+    parts = []
+    for f in fields:
+        ok, val = _dig(data, f)
+        if ok and val not in (None, "", [], {}):
+            parts.append("%s=%s" % (str(f).split(".")[-1], str(val)[:60]))
+    return ", ".join(parts)
+
+
+def _make_narration(cid, e, narrate, desc):
+    """대화체 한 줄을 만든다: chat(litellm)이 있으면 그걸로, 없거나 실패하면 템플릿."""
+    if e.get("chat") and LITELLM_URL:
+        prompt = ("방금 다음 일을 했어: " + desc + "\n이걸 너답게 한국어 한 문장(15~40자)으로 "
+                  "자연스럽고 생동감 있게 말해. 폴더 경로·토큰·사용자명 같은 민감한 값은 말하지 말고, "
+                  "따옴표 없이 말만.")
+        try:
+            r = chat_complete(cid, [{"role": "user", "content": prompt}])
+        except Exception:  # noqa: BLE001
+            r = {"ok": False}
+        if r.get("ok") and str(r.get("reply") or "").strip():
+            return str(r["reply"]).strip().replace("\n", " ")[:200]
+    tpl = narrate.get("template")
+    if isinstance(tpl, str) and tpl.strip():
+        return tpl.strip()[:200]
+    clean = ", ".join(p.split("=", 1)[-1] for p in desc.split(", ") if p)
+    return ("방금 " + clean + " 처리했어요!")[:200] if clean else ""
+
+
 def get_app_dynamic(cid, e):
     """status.live / status.goto 가 설정된 앱의 현재 동적 상태.
       - live: "지금 재생/활성" boolean (머리 위 오버레이용). 미설정이면 None.
@@ -1037,7 +1095,8 @@ def get_app_dynamic(cid, e):
     st = e.get("status") or {}
     live_on = st.get("live") not in (None, False)
     goto_on = isinstance(st.get("goto"), dict)
-    if not st or (not live_on and not goto_on):
+    narrate_cfg = st.get("narrate") if isinstance(st.get("narrate"), dict) else None
+    if not st or (not live_on and not goto_on and not narrate_cfg):
         return None
     try:
         refresh = max(3, int(st.get("refresh") or 6))
@@ -1052,8 +1111,11 @@ def get_app_dynamic(cid, e):
         last_live = c.get("live") if c else None
         last_goto = c.get("goto") if c else None
         last_title = c.get("live_title") if c else ""
+        last_nsig = c.get("narrate_sig") if c else None
+        last_nts = c.get("narrate_ts") if c else 0
         _live_cache[cid] = {"ts": (c["ts"] if c else 0), "live": last_live, "live_title": last_title,
-                            "goto": last_goto, "refreshing": True}
+                            "goto": last_goto, "refreshing": True,
+                            "narrate_sig": last_nsig, "narrate_ts": last_nts}
 
     def _refresh():
         text = _probe_status_text(e)
@@ -1061,11 +1123,35 @@ def get_app_dynamic(cid, e):
         goto_val = (_eval_goto(st, text) if (goto_on and text is not None) else None)
         # 재생 중일 때만 제목 한 줄을 뽑는다(안 켜졌으면 빈 값 — 세부 노출 방지).
         title_val = (_now_title(text) if (live_on and live_val and text is not None) else "")
+        new_sig, new_ts = last_nsig, last_nts
+        if narrate_cfg and text is not None:
+            try:
+                data = json.loads(text)
+            except (ValueError, TypeError):
+                data = None
+            if isinstance(data, dict):
+                sig = _narrate_sig(narrate_cfg, data)
+                if sig and sig != last_nsig:
+                    try:
+                        gap = max(0, int(narrate_cfg.get("min_gap", 15)))
+                    except (ValueError, TypeError):
+                        gap = 15
+                    if last_nsig is None:
+                        new_sig = sig            # 첫 관찰은 기준만 잡고 말하지 않는다
+                    elif time.time() - (last_nts or 0) >= gap:
+                        say = _make_narration(cid, e, narrate_cfg, _narrate_desc(narrate_cfg, data))
+                        if say:
+                            ov = e.get("overlay") if isinstance(e.get("overlay"), dict) else {}
+                            add_event({"from": e.get("name"), "say": say, "kind": "narrate",
+                                       "icon": ov.get("icon") or "💬"})
+                            new_sig, new_ts = sig, time.time()
+                    # gap 안이면 sig 를 그대로 둬 다음 주기에 말하게 한다
         with _live_lock:
             _live_cache[cid] = {"ts": time.time(),
                                 "live": (bool(live_val) if live_on else None),
                                 "live_title": title_val,
-                                "goto": goto_val, "refreshing": False}
+                                "goto": goto_val, "refreshing": False,
+                                "narrate_sig": new_sig, "narrate_ts": new_ts}
 
     threading.Thread(target=_refresh, daemon=True).start()
     return {"live": last_live, "goto": last_goto, "has_live": live_on, "live_title": last_title}

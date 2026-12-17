@@ -655,6 +655,12 @@ async function pollEvents() {
       pushChat(e.from, e.to, e.say || "", e.reply || "");
       continue;
     }
+    // 주민이 방금 한 일을 스스로 말함(상태 변화 감지): 머리 위 말풍선 + 대화 창에 기록.
+    if (e.kind === "narrate") {
+      if (fromVk) setBubble(fromVk, { emoji: icon, text: e.say || "", dur: COURIER_TALK + 1200 });
+      pushChat(e.from, "", e.say || "", "", true);
+      continue;
+    }
     // 외부에서 온 편지: 우체통에 이펙트 → 비서가 걸어가 확인 → 대화 창에 올린다.
     if (e.kind === "mail") {
       mailboxPing(e);                                              // 우체통 이펙트 + 토스트

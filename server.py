@@ -491,6 +491,8 @@ def annotate_status_chat(pub, e, cid):
     if isinstance(st, dict) and (st.get("mcp") or st.get("http")):
         pub["has_status"] = True
         has = True
+        # 상태 소스 종류만 알려 준다(엔드포인트·키는 서버 전용). mcp 는 상태창에 수동 갱신 버튼을 단다.
+        pub["status_kind"] = "mcp" if st.get("mcp") else "http"
         if st.get("label"):
             pub["status_label"] = str(st["label"])[:40]
         try:

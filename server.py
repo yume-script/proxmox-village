@@ -741,9 +741,11 @@ def http_status_fetch(http, timeout):
         return False, f"상태 조회 실패: {type(e).__name__}"
     raw = raw.strip()
     try:
-        return True, json.dumps(json.loads(raw), ensure_ascii=False, indent=2)[:4000]
+        # 전체 JSON 을 그대로(compact) 돌려준다. 표시용 자르기는 호출부에서 한다 —
+        # 여기서 자르면 큰 응답(예: Plex /status/sessions)이 깨져 live/제목 판정이 실패한다.
+        return True, json.dumps(json.loads(raw), ensure_ascii=False)
     except ValueError:
-        return True, raw[:4000]   # JSON 이 아니면 원문 일부
+        return True, raw[:8000]   # JSON 이 아니면 원문 일부
 
 
 def _resolve_cid(cid):
@@ -811,6 +813,9 @@ def get_status_for(cid):
     # status.show 가 있으면 그 필드만 추려 보여 준다(민감한 경로·목록 노출 방지).
     if ok and isinstance(st.get("show"), list):
         text = _apply_show(text, st["show"])
+    # 표시용으로만 길이를 제한한다(조회 원문은 이미 live/제목 판정에 쓰였다).
+    if ok and isinstance(text, str) and len(text) > 4000:
+        text = text[:4000]
     out = {"ok": ok, "ts": time.time()}
     out["text" if ok else "error"] = text
     return out

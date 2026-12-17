@@ -872,9 +872,12 @@ def _apply_show(text, show):
     return json.dumps(out, ensure_ascii=False, indent=2)[:4000]
 
 
-# 재생/활성 자동 감지에 쓰는 흔한 필드(중첩 경로 포함). Plex 는 MediaContainer.size/Metadata 로 본다.
+# 재생/활성 자동 감지에 쓰는 흔한 필드(중첩 경로 포함).
+#  - Plex(원본):     MediaContainer.size / MediaContainer.Metadata
+#  - Tautulli(모니터): response.data.stream_count / response.data.sessions
 _LIVE_AUTO_FIELDS = ("playing", "is_playing", "now_playing", "active", "sessions", "count",
-                     "MediaContainer.size", "MediaContainer.Metadata")
+                     "MediaContainer.size", "MediaContainer.Metadata",
+                     "response.data.stream_count", "response.data.sessions")
 
 
 def _eval_live(status_cfg, text):
@@ -906,7 +909,8 @@ def _eval_live(status_cfg, text):
 
 def _now_title(text):
     """상태 결과(JSON)에서 '지금 재생 중인 제목' 한 줄을 뽑는다(머리 위 뱃지용).
-    Plex(MediaContainer.Metadata[0]) 와 흔한 title 필드를 본다. 못 뽑으면 "".
+    Plex(MediaContainer.Metadata[0]), Tautulli(response.data.sessions[0]), 흔한 title 필드를 본다.
+    카멜(grandparentTitle)·스네이크(grandparent_title) 표기 모두 받는다. 못 뽑으면 "".
     세부(사용자명 등)는 넣지 않고, 제목·시즌/화 정도만 60자 이내로 돌려준다."""
     try:
         data = json.loads(text)
@@ -915,24 +919,34 @@ def _now_title(text):
     if not isinstance(data, dict):
         return ""
     item = None
-    ok, md = _dig(data, "MediaContainer.Metadata")
-    if ok and isinstance(md, list) and md and isinstance(md[0], dict):
-        item = md[0]
-    else:
+    for path in ("MediaContainer.Metadata", "response.data.sessions", "sessions"):
+        ok, arr = _dig(data, path)
+        if ok and isinstance(arr, list) and arr and isinstance(arr[0], dict):
+            item = arr[0]
+            break
+    if item is None:
         for k in ("now_playing", "nowPlaying", "current", "playing"):
             v = data.get(k)
             if isinstance(v, dict):
                 item = v
                 break
-        if item is None:
-            item = data
-    gp = item.get("grandparentTitle") or item.get("show") or item.get("series") or ""
-    title = item.get("title") or item.get("name") or ""
+    if item is None:
+        item = data
+
+    def pick(*keys):
+        for k in keys:
+            v = item.get(k)
+            if v not in (None, ""):
+                return v
+        return ""
+    gp = pick("grandparentTitle", "grandparent_title", "show", "series")
+    title = pick("title", "full_title", "name")
+    pidx = pick("parentIndex", "parent_media_index")
+    idx = pick("index", "media_index")
     parts = []
     if gp:
         parts.append(str(gp))
-    pidx, idx = item.get("parentIndex"), item.get("index")
-    if pidx is not None and idx is not None:
+    if pidx != "" and idx != "":
         try:
             parts.append("S%d·E%d" % (int(pidx), int(idx)))
         except (ValueError, TypeError):

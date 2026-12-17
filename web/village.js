@@ -227,6 +227,7 @@ function buildResidents(top, appsData) {
       _cid: (a.cid != null) ? String(a.cid) : null,       // 통합 상태/대화 조회용 식별자
       _role: a.role ? String(a.role) : "",                 // 역할(secretary=비서/메신저)
       _hasStatus: !!a.has_status, _hasChat: !!a.has_chat,
+      _statusKind: a.status_kind || "",                   // "mcp"|"http"(상태 소스 종류)
       _statusLabel: a.status_label || "", _statusRefresh: a.status_refresh || 6,
       _live: !!a.live,                                    // status.live(재생중 등) → 머리 위 오버레이
       _hasLive: !!a.has_live,                             // status.live 추적이 켜진 앱인지(켜졌으면 오버레이는 live 기준만)
@@ -259,6 +260,7 @@ function buildResidents(top, appsData) {
         cid: (ov && ov.cid != null) ? String(ov.cid) : null, // 통합 상태/대화 조회용 식별자
         role: (ov && ov.role) ? String(ov.role) : "",        // 역할(secretary=비서/메신저)
         hasStatus: !!(ov && ov.has_status), hasChat: !!(ov && ov.has_chat),
+        statusKind: (ov && ov.status_kind) || "",
         statusLabel: (ov && ov.status_label) || "", statusRefresh: (ov && ov.status_refresh) || 6,
       };
       groups.set(dispName, g);
@@ -277,6 +279,7 @@ function buildResidents(top, appsData) {
       _app: false, instances: g.count,
       _links: g.links, _overlay: g.overlay,
       _cid: g.cid, _role: g.role, _hasStatus: g.hasStatus, _hasChat: g.hasChat,
+      _statusKind: g.statusKind,
       _statusLabel: g.statusLabel, _statusRefresh: g.statusRefresh,
       cpu_percent: g.cpu, machine_percent: g.mach,
       guest: p.guest, guest_kind: p.guest_kind, guest_id: p.guest_id, guest_name: p.guest_name, name: p.name,
@@ -1660,7 +1663,12 @@ function appendResidentStatus(v, container) {
   if (!u._hasStatus || u._cid == null) return;
   const box = document.createElement("div");
   box.className = "pstatus";
+  // MCP 로 연결된 주민은 즉시 다시 조회하는 'MCP 갱신' 버튼을 단다(HTTP 상태는 버튼 없이 자동 폴링).
+  const refreshBtn = (u._statusKind === "mcp")
+    ? `<button class="ps-refresh" id="ps-refresh" type="button" title="MCP 다시 조회">↻ MCP 갱신</button>`
+    : "";
   box.innerHTML = `<div class="ps-head"><span class="ps-label">${esc(u._statusLabel || "현재 상태")}</span>`
+    + refreshBtn
     + `<span class="ps-dot" id="ps-dot"></span></div>`
     + `<pre class="ps-body" id="ps-body">불러오는 중…</pre>`;
   (container || panelBody).appendChild(box);
@@ -1677,6 +1685,12 @@ function appendResidentStatus(v, container) {
       if (document.getElementById("ps-body")) { body.textContent = "⚠ 연결 실패"; if (dot) dot.className = "ps-dot bad"; }
     }
   };
+  const rb = document.getElementById("ps-refresh");
+  if (rb) rb.addEventListener("click", () => {
+    rb.disabled = true; rb.classList.add("spin");
+    const dot = document.getElementById("ps-dot"); if (dot) dot.className = "ps-dot";
+    load().finally(() => { rb.disabled = false; rb.classList.remove("spin"); });
+  });
   load();
   stopStatusPoll();
   statusTimer = setInterval(load, Math.max(2, u._statusRefresh || 6) * 1000);

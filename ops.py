@@ -51,6 +51,9 @@ INTERVAL = max(15, _i("PROXMOX_VILLAGE_OPS_INTERVAL", 60))   # 감시 주기(초
 HIGH = _f("PROXMOX_VILLAGE_OPS_HIGH", 85.0)           # 이 % 이상이면 회의를 연다
 CLEAR = _f("PROXMOX_VILLAGE_OPS_CLEAR", 60.0)         # 이 % 아래로 내려오면 '평온'
 GAP = max(60, _i("PROXMOX_VILLAGE_OPS_GAP", 600))     # 회의 최소 간격(초)
+# 고부하인데 아직 늦추지 않은(제어 미작동) 상태면 GAP 전체를 기다리지 않고 이 간격으로
+# 빨리 재소집한다(기본 120초). 일단 늦추기 시작하면 다시 GAP 간격으로 돌아가 과도한 회의를 막는다.
+GAP_HIGH = max(30, _i("PROXMOX_VILLAGE_OPS_GAP_HIGH", 120))
 CHAIR = os.getenv("PROXMOX_VILLAGE_OPS_CHAIR", "비서").strip() or "비서"
 _PARTIES = [s.strip() for s in os.getenv("PROXMOX_VILLAGE_OPS_PARTIES", "").split(",") if s.strip()]
 
@@ -136,7 +139,10 @@ def tick_once(force: bool = False) -> dict | None:
     with _lock:
         _state.update(stage=stage, host_percent=cpu, at=now,
                       control=CONTROL, enabled=ENABLED)
-    trigger = force or (high and (now - _last_council >= GAP)) or \
+    # 고부하인데 아직 늦추는 중이 아니면(제어 미작동) GAP 전체를 기다리지 않고 빨리 재소집한다.
+    under = high and not _slow_active
+    high_gap = GAP_HIGH if under else GAP
+    trigger = force or (high and (now - _last_council >= high_gap)) or \
         (_slow_active and clear and (now - _last_council >= GAP))
     if not trigger:
         return None

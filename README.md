@@ -333,6 +333,10 @@ PROXMOX_VILLAGE_TOP_CMD="cat sample_top.txt" python3 run.py
 늦출지"를 스스로 정하고, 그 대화를 상단 **💬 대화** 창에 남깁니다. 결정은 `GET /api/directive`로도
 보이고, 상단 **⚙️ 운영 배지**에 한눈에 뜹니다. 디스코드봇의 부하 관리(`PORING_LOADSHED`)는 꺼도 됩니다.
 
+회의 간격은 평시 `PROXMOX_VILLAGE_OPS_GAP`(기본 600초)마다지만, **부하가 높은데 아직 안 늦춘
+상태면 `PROXMOX_VILLAGE_OPS_GAP_HIGH`(기본 120초)로 빨리 재소집**해 단계를 올립니다. 일단 늦추기
+시작하면 다시 평시 간격으로 돌아갑니다(불필요한 회의 방지). 더 빨리 반응시키려면 이 값을 줄이세요.
+
 ```bash
 # 회의·표시만(읽기 전용 그대로). litellm 설정이 있어야 회의가 열립니다.
 export PROXMOX_VILLAGE_OPS=1

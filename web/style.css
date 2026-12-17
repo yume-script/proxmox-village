@@ -35,7 +35,14 @@ body {
   background: rgba(90,199,122,.14); border: 1px solid rgba(90,199,122,.4);
   padding: 1px 7px; border-radius: 999px; margin-left: 6px; vertical-align: middle;
 }
+/* 제어가 켜졌을 때(자율 운영): 읽기전용 초록 → 보라빛으로 바꿔 '손이 있음'을 표시 */
+.ro.ro-live { color: #d9c7ff; background: rgba(150,110,255,.16); border-color: rgba(150,110,255,.5); }
 .stats { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+/* 마을 운영 상태 한눈 배지 */
+.ops-pill { cursor: pointer; font: inherit; font-size: 12px; line-height: 1; display: inline-flex; align-items: center; gap: 5px; }
+.ops-pill:hover { border-color: var(--accent); color: #dbe7ff; }
+.ops-pill.ops-warn { color: #ffe0a6; border-color: rgba(232,178,58,.5); background: rgba(232,178,58,.12); }
+.ops-pill.ops-hot { color: #ffc9c4; border-color: rgba(230,90,82,.55); background: rgba(230,90,82,.14); }
 .pill {
   font-size: 12px; color: var(--ink); background: var(--pill);
   border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px;

@@ -326,6 +326,36 @@ PROXMOX_VILLAGE_TOP_CMD="cat sample_top.txt" python3 run.py
 `PROXMOX_VILLAGE_SSH`가 없으면 `STATUS_HOST_SSH`, `PORING_LOADSHED_ZEEPS_SSH` 순으로 찾습니다
 (봇과 같은 변수 이름이라, 봇의 `.env`를 `PROXMOX_VILLAGE_ENV`로 가리키면 그대로 동작합니다).
 
+## 자율 운영 (선택) — 봇이 꺼져 있어도 마을이 부하 관리
+
+마을은 이미 호스트에 ssh로 `top`을 돌려 부하를 **읽습니다**. 여기에 '운영자'를 켜면, 부하가
+오를 때 마을 주민들이 litellm으로 **부하 대책 회의**를 열어 "원고 운반 같은 짐꾼 작업을 잠깐
+늦출지"를 스스로 정하고, 그 대화를 상단 **💬 대화** 창에 남깁니다. 결정은 `GET /api/directive`로도
+보이고, 상단 **⚙️ 운영 배지**에 한눈에 뜹니다. 디스코드봇의 부하 관리(`PORING_LOADSHED`)는 꺼도 됩니다.
+
+```bash
+# 회의·표시만(읽기 전용 그대로). litellm 설정이 있어야 회의가 열립니다.
+export PROXMOX_VILLAGE_OPS=1
+```
+
+### 실제로 늦추게 하기 — 제어 켜기(선택)
+
+기본은 **읽기 전용**이라 결정을 보여만 줍니다. 마을이 실제로 서비스를 늦추게 하려면:
+
+1. 호스트에 제어 래퍼를 둡니다 — `scripts/village-ctl.sh`를 참고해 **늦춰도 되는 '짐꾼'
+   서비스만** `ALLOW`에 적고, 마을의 ssh 키를 `authorized_keys`에 `command="…/village-ctl.sh"`로
+   묶습니다(그 키로는 이 래퍼만 실행됨 — 임의 셸 불가). 재생·열람 서비스는 절대 넣지 마세요.
+2. 마을에 제어를 켜고, 늦출 수 있는 대상을 알려 줍니다:
+
+```bash
+export PROXMOX_VILLAGE_CONTROL=1
+export PROXMOX_VILLAGE_OPS_TARGETS='{"짐꾼":{"svc":"importer.service"}}'
+```
+
+제어가 켜지면 상단 배지가 **"읽기 전용" → "자율 운영"**으로 바뀝니다. 마을은 목록(`_TARGETS`)에
+있는 대상만, 그것도 호스트 래퍼의 `ALLOW`를 통과한 것만 늦출 수 있습니다(이중 방어선). 모든
+세부 변수는 `scripts/proxmox-village.env.example` 참고.
+
 ## `top` 데이터 형식
 
 호스트의 `village-ctl.sh top` 이 돌려주는 형식을 그대로 읽습니다 (CPU는 코어 1개 = 100 기준):
@@ -342,6 +372,11 @@ proc vm:200:smbd 18.0
 ## 안전
 
 - 프로세스는 **이름만** 표시합니다. 명령줄 인자(토큰/비밀번호가 들어갈 수 있음)는 가져오지 않습니다.
-- 어떤 경로로도 호스트의 상태를 바꾸지 않습니다. 제어(시작/정지 등)는 이 앱의 범위가 아닙니다.
+- **기본은 읽기 전용** — 아무 것도 바꾸지 않습니다. 호스트 제어는 **자율 운영 + 제어**를 명시적으로
+  켤 때만(`PROXMOX_VILLAGE_OPS=1`, `PROXMOX_VILLAGE_CONTROL=1`) 동작하고, 그때도 ① 마을이 보낼 수 있는
+  대상은 `PROXMOX_VILLAGE_OPS_TARGETS` 목록뿐, ② 호스트 `village-ctl.sh`의 `ALLOW`를 통과한 '짐꾼'
+  서비스뿐입니다(이중 방어선). 재생·열람 서비스는 어느 목록에도 넣지 마세요.
+- 제어 대상·호스트·SSH·키 같은 개인 설정은 커밋되지 않는 env(`/etc/proxmox-village.env`)에만 두세요.
+  저장소 코드에는 일반적인 verb(`ctl throttle …`)만 있고 비밀값은 없습니다.
 - 기본 바인드는 `127.0.0.1`(로컬 전용)입니다. 다른 기기에서 열려면 역방향 프록시 뒤에 두고
   별도 인증을 붙이세요.

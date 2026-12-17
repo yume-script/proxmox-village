@@ -1048,6 +1048,67 @@ def chat_complete(cid, messages):
     return {"ok": True, "reply": reply, "model": model}
 
 
+# ---- 운영자(ops)용 보조: litellm JSON 호출 · ssh 한 줄 실행 ----------------
+def _ops_llm_json(system_prompt, user_prompt):
+    """litellm 에 system+user 를 보내 '순수 JSON' 응답을 받아 dict 로 돌려준다.
+    실패하면 None. ops.py 가 회의를 열 때 쓴다(기본 모델/키는 server 가 들고 있음)."""
+    if not LITELLM_URL:
+        return None
+    model = (LITELLM_MODEL or "").strip()
+    if not model:
+        return None
+    payload = {"model": model, "stream": False, "temperature": 0.5, "max_tokens": 700,
+               "messages": [{"role": "system", "content": str(system_prompt)[:4000]},
+                            {"role": "user", "content": str(user_prompt)[:8000]}]}
+    import urllib.request
+    import urllib.error
+    headers = {"Content-Type": "application/json"}
+    if LITELLM_KEY:
+        headers["Authorization"] = "Bearer " + LITELLM_KEY
+    try:
+        req = urllib.request.Request(_litellm_endpoint(),
+                                     data=json.dumps(payload).encode("utf-8"),
+                                     headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=CHAT_TIMEOUT) as r:
+            resp = json.loads(r.read().decode("utf-8", "replace"))
+        content = resp["choices"][0]["message"]["content"]
+    except Exception as e:  # noqa: BLE001
+        print(f"[ops] litellm 호출 실패: {type(e).__name__}")
+        return None
+    # ```json ... ``` 펜스나 앞뒤 잡텍스트가 있어도 첫 { ... } 를 뽑아 파싱한다.
+    s = str(content or "").strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", s).strip()
+    try:
+        return json.loads(s)
+    except ValueError:
+        m = re.search(r"\{.*\}", s, re.S)
+        if m:
+            try:
+                return json.loads(m.group(0))
+            except ValueError:
+                return None
+    return None
+
+
+def _ops_ssh_run(ssh_target, command):
+    """호스트 래퍼(village-ctl.sh)에 한 줄 명령(verb)을 ssh 로 보낸다. get_snapshot 의
+    `ssh <target> top` 과 같은 경로·키를 쓴다. 반환 (ok, out). 제어는 ops 가 CONTROL
+    설정일 때만 이 함수를 부른다 — server 자체는 여전히 명령을 '결정'하지 않는다."""
+    ssh_target = str(ssh_target or "").strip()
+    if not ssh_target:
+        return (False, "ssh 대상 없음")
+    try:
+        p = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={SSH_TIMEOUT}",
+             ssh_target, str(command)],
+            capture_output=True, text=True, timeout=SSH_TIMEOUT + 15)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return (False, f"{type(e).__name__}")
+    out = (p.stdout or "").strip() or (p.stderr or "").strip()
+    return (p.returncode == 0, out[:200])
+
+
 # ---------------------------------------------------------------------------
 # HTTP
 # ---------------------------------------------------------------------------
@@ -1146,6 +1207,20 @@ class Handler(BaseHTTPRequestHandler):
             out = ask_relay(d.get("to"), d.get("text"))
             self._send(200, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
             return
+        # 마을 운영자 회의를 지금 한 번 연다(수동 트리거). 부하 문턱·간격을 무시하고
+        # 즉시 회의→결정→(제어 켜져 있으면)실행. 운영자가 꺼져 있으면 비활성 안내.
+        if path == "/api/ops/tick":
+            try:
+                import ops
+                if not ops.ENABLED:
+                    self._send(200, json.dumps({"ok": False, "error": "운영자가 꺼져 있습니다 (PROXMOX_VILLAGE_OPS=1)"}),
+                               "application/json; charset=utf-8")
+                    return
+                out = ops.tick_once(force=True) or {"ok": False, "error": "회의를 열지 못했습니다 (litellm/부하 데이터 확인)"}
+            except Exception as e:  # noqa: BLE001
+                out = {"ok": False, "error": f"{type(e).__name__}"}
+            self._send(200, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
+            return
         self._send(404, "not found", "text/plain; charset=utf-8")
 
     def do_GET(self):
@@ -1164,6 +1239,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/health":
             self._send(200, json.dumps({"ok": True}), "application/json")
+            return
+        # 마을 자율 운영자의 현재 지시(연출·표시용, 비밀값 없음).
+        if path == "/api/directive":
+            try:
+                import ops
+                body = ops.current_directive()
+            except Exception:
+                body = {"enabled": False}
+            self._send(200, json.dumps(body, ensure_ascii=False),
+                       "application/json; charset=utf-8")
             return
         # 캐릭터 상태(MCP/HTTP) 조회 — 세부창이 연 주민만 폴링한다. 엔드포인트·키는
         # 서버만 들고 있고, cid(id) 로만 지목받아 대신 호출해 결과(텍스트)만 돌려준다.
@@ -1202,6 +1287,15 @@ def main():
     print(f"  데이터 출처: {src}   (읽기 전용 · top)")
     if not TOP_CMD and not _ssh_target():
         print("  ⚠ 호스트 접속이 설정되지 않았습니다. PROXMOX_VILLAGE_SSH 를 설정하세요.")
+    # 마을 자율 운영자(ops): 봇이 없어도 마을이 부하를 보고 회의로 결정한다.
+    # 기본은 꺼짐. PROXMOX_VILLAGE_OPS=1 로 켜고, 실제 제어는 PROXMOX_VILLAGE_CONTROL=1.
+    try:
+        import ops
+        if ops.start(get_snapshot, add_event, _ops_llm_json, _ops_ssh_run, _ssh_target()):
+            print(f"  운영자 ON (주기 {ops.INTERVAL}s · 경보 {ops.HIGH}%)"
+                  + ("  · 제어 ON" if ops.CONTROL else "  · 제어 OFF(읽기 전용)"))
+    except Exception as e:  # noqa: BLE001
+        print(f"  운영자 기동 실패: {type(e).__name__}")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

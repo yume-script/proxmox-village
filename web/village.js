@@ -103,6 +103,7 @@ const typeIcon = (t) => TYPE_ICON[t] || "⚙️";
 /* ---------- 로스터(선택, top 프로세스용) ---------- */
 let ROSTER = [];
 let ROSTER_ONLY_NAMED = false;   // roster.json 의 only_named:true → 이름 붙인 주민·내 앱만 표시
+let OPS_CONTROLS = [];           // roster.json 의 ops_controls → 운영 카드의 일꾼별 상태 표시(선택)
 async function loadRoster() {
   try {
     const r = await fetch("/roster.json", { cache: "no-store" });
@@ -110,7 +111,8 @@ async function loadRoster() {
     const j = await r.json();
     ROSTER = Array.isArray(j) ? j : (j.residents || []);
     ROSTER_ONLY_NAMED = !Array.isArray(j) && !!j.only_named;
-  } catch (e) { ROSTER = []; ROSTER_ONLY_NAMED = false; }
+    OPS_CONTROLS = (!Array.isArray(j) && Array.isArray(j.ops_controls)) ? j.ops_controls : [];
+  } catch (e) { ROSTER = []; ROSTER_ONLY_NAMED = false; OPS_CONTROLS = []; }
 }
 function applyRoster(p) {
   for (const e of ROSTER) {
@@ -768,6 +770,7 @@ function renderOps(d) {
       }
       const sayEl = document.getElementById("oc-say");
       if (sayEl) sayEl.textContent = d.say ? `${d.by || "운영"}: ${d.say}` : "지켜보는 중";
+      renderOpsControls(d);
       const actEl = document.getElementById("oc-act");
       if (actEl) {
         if (d.executed && d.executed.verb) {
@@ -791,6 +794,45 @@ function renderOps(d) {
       ro.classList.remove("ro-live");
     }
   }
+}
+// 현재 단계에서 해당 일꾼의 상태값(기본값이면 null). stages 의 키 중 stage 이하에서 가장 큰 것.
+function controlNow(c, stage) {
+  const st = c.stages || {};
+  let best = null, bestK = -1;
+  for (const k of Object.keys(st)) {
+    const kn = parseInt(k, 10);
+    if (!isNaN(kn) && kn <= stage && kn > bestK) { bestK = kn; best = st[k]; }
+  }
+  return best;
+}
+// 운영 카드의 '일꾼별 상태' 줄. roster.json 의 ops_controls 가 있으면 그걸로(기본값 → 현재),
+// 없으면 호스트가 보고한 executed.detail 줄을 그대로 파싱해 보여 준다(폴백).
+function renderOpsControls(d) {
+  const box = document.getElementById("oc-controls");
+  if (!box) return;
+  const rows = [];
+  const stage = (d.stage_to != null) ? d.stage_to : 0;
+  if (OPS_CONTROLS.length) {
+    for (const c of OPS_CONTROLS) {
+      const now = controlNow(c, stage);
+      const on = now != null;
+      const nm = (c.icon ? c.icon + " " : "") + (c.name || "대상");
+      const val = on ? `${c.base ? c.base + " → " : ""}${now}` : `기본값${c.base ? " (" + c.base + ")" : ""}`;
+      rows.push(`<div class="ocr${on ? " on" : ""}"><span class="ocr-ic">${on ? "🐢" : "✅"}</span>`
+        + `<span class="ocr-nm">${esc(nm)}</span><span class="ocr-v">${esc(val)}</span></div>`);
+    }
+  } else if (d.executed && d.executed.detail) {
+    for (const line of String(d.executed.detail).split("\n")) {
+      const t = line.trim().split(/\s+/);
+      if (t.length < 2) continue;
+      const val = t[t.length - 1];
+      const svc = t[t.length - 2].replace(/\.service$/, "");
+      rows.push(`<div class="ocr on"><span class="ocr-ic">⚙️</span>`
+        + `<span class="ocr-nm">${esc(svc)}</span><span class="ocr-v">${esc(val)}</span></div>`);
+    }
+  }
+  if (rows.length) { box.hidden = false; box.innerHTML = rows.join(""); }
+  else { box.hidden = true; box.innerHTML = ""; }
 }
 let lastDirective = null;
 async function pollDirective() {

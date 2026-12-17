@@ -370,6 +370,28 @@ export PROXMOX_VILLAGE_OPS_TARGETS='{"짐꾼":{"svc":"importer.service"}}'
 (`_TARGETS`)에 있는 대상만, 그것도 호스트 래퍼의 `ALLOW`를 통과한 것만 늦출 수 있습니다(이중
 방어선). 모든 세부 변수는 `scripts/proxmox-village.env.example` 참고.
 
+### 운영 카드에 '일꾼별 상태' 보여 주기 (선택)
+
+우측 상단 운영 카드는 기본으로 단계·사회자 발언·조치를 보여 줍니다. 여기에 **일꾼별 현재 상태**
+(예: `🛡️ 방역  60% → 정지`, `📦 짐꾼  전속력 → 512k`)를 더하려면, `roster.json`(gitignore
+됨)에 `ops_controls` 를 적으세요. 단계(`stage_to`)에 따라 `stages` 에서 **그 단계 이하의 가장 큰
+키** 값을 골라 `기본값 → 현재`로 표시합니다. 값이 없으면 `✅ 기본값`으로 둡니다.
+
+```json
+{
+  "only_named": true,
+  "residents": [ /* ... 주민 매핑 ... */ ],
+  "ops_controls": [
+    { "name": "방역", "icon": "🛡️", "base": "60%",    "stages": { "1": "25%", "2": "정지" } },
+    { "name": "짐꾼", "icon": "📦", "base": "전속력", "stages": { "2": "2M", "4": "512k" } }
+  ]
+}
+```
+
+`ops_controls` 를 안 적으면, 호스트가 돌려준 실행 결과(`executed.detail`)의 서비스 줄을 그대로
+파싱해 보여 줍니다(이름·기본값 없이 현재값만). 실제 서비스 이름·기본값 같은 개인 설정은 이렇게
+`roster.json` 에만 두므로 공개 레포에는 남지 않습니다.
+
 ## `top` 데이터 형식
 
 호스트의 `village-ctl.sh top` 이 돌려주는 형식을 그대로 읽습니다 (CPU는 코어 1개 = 100 기준):

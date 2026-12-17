@@ -56,6 +56,14 @@ body {
 .ops-card .oc-badge { font-size: 11px; color: var(--dim); background: var(--pill); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
 .ops-card .oc-say { color: #cfe0f5; line-height: 1.5; }
 .ops-card .oc-act { margin-top: 5px; color: var(--dim); font-size: 11.5px; }
+.ops-card .oc-controls { margin-top: 7px; border-top: 1px solid var(--line); padding-top: 6px; display: flex; flex-direction: column; gap: 3px; }
+.ops-card .oc-controls[hidden] { display: none; }
+.ops-card .ocr { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--dim); }
+.ops-card .ocr-ic { flex: none; }
+.ops-card .ocr-nm { font-weight: 600; color: var(--ink); }
+.ops-card .ocr-v { margin-left: auto; font-variant-numeric: tabular-nums; }
+.ops-card .ocr.on { color: #ffd9c4; }
+.ops-card .ocr.on .ocr-nm { color: #ffd9c4; }
 .ops-card.ops-warn { border-color: rgba(232,178,58,.5); background: rgba(232,178,58,.1); }
 .ops-card.ops-warn .oc-stage { color: #ffe0a6; }
 .ops-card.ops-hot { border-color: rgba(230,90,82,.55); background: rgba(230,90,82,.14); }

@@ -756,16 +756,18 @@ function renderOps(d) {
       const stage = d.stage || "평온";
       const icon = OPS_ICON[d.action] || "⚙️";
       const stageIcon = stage === "경보" ? "🔴" : stage === "주의" ? "🟡" : "🟢";
+      // 헤더와 같은 실시간 호스트 CPU 를 쓴다(directive 의 host_percent 는 마지막 점검
+      // 시점 값이라 헤더와 어긋나 보일 수 있으므로, 최신 top 스냅샷을 우선).
+      const liveCpu = (LAST_TOP && LAST_TOP.host_percent != null) ? LAST_TOP.host_percent : d.host_percent;
       const sEl = document.getElementById("oc-stage");
-      if (sEl) sEl.textContent = `${stageIcon} ${stage}`;
+      if (sEl) sEl.textContent = `${stageIcon} ${stage}` + (liveCpu != null ? ` · CPU ${liveCpu}%` : "");
       const bEl = document.getElementById("oc-badge");
       if (bEl) {
         if (d.stage_to != null) { bEl.hidden = false; bEl.textContent = `${icon} ${d.stage_to}단계 · ${OPS_STAGE_NAMES[d.stage_to] || "?"}`; }
         else { bEl.hidden = true; }
       }
       const sayEl = document.getElementById("oc-say");
-      if (sayEl) sayEl.textContent = d.say ? `${d.by || "운영"}: ${d.say}`
-        : (d.host_percent != null ? `호스트 CPU ${d.host_percent}% — 지켜보는 중` : "아직 결정된 지시가 없어요");
+      if (sayEl) sayEl.textContent = d.say ? `${d.by || "운영"}: ${d.say}` : "지켜보는 중";
       const actEl = document.getElementById("oc-act");
       if (actEl) {
         if (d.executed && d.executed.verb) {
@@ -790,8 +792,9 @@ function renderOps(d) {
     }
   }
 }
+let lastDirective = null;
 async function pollDirective() {
-  try { renderOps(await (await fetch("/api/directive", { cache: "no-store" })).json()); }
+  try { lastDirective = await (await fetch("/api/directive", { cache: "no-store" })).json(); renderOps(lastDirective); }
   catch (e) {}
 }
 function wireOps() {
@@ -1648,6 +1651,7 @@ async function refresh() {
 
   if (!top) { setPill("stat-conn", "서버 응답 없음", "pill-bad"); schedule(5000); return; }
   LAST_TOP = top; LAST_APPS = apps;
+  if (lastDirective) renderOps(lastDirective);   // 카드의 실시간 CPU 를 헤더와 같이 갱신
   if (!SLOTS.length) buildSlots();
   buildResidents(top, apps);
   detectEvents();

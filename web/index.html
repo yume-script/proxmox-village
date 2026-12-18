@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Proxmox Village</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="apple-touch-icon" href="/favicon.svg">
+<meta name="theme-color" content="#2f5d3a">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -13,6 +16,7 @@
       <button id="ops-pill" class="pill ops-pill" title="마을 운영 상태 — 눌러서 대화 기록 보기" hidden>⚙️ 운영</button>
       <button id="feed-toggle" class="pill btn" aria-pressed="false" title="마을 일지 열기/닫기">🗒️ 일지<span id="feed-badge" class="badge" hidden>0</span></button>
       <button id="chat-toggle" class="pill btn" aria-pressed="false" title="대화 기록 열기/닫기">💬 대화<span id="chat-badge" class="badge" hidden>0</span></button>
+      <button id="bg-toggle" class="pill btn" title="마을 배경 바꾸기" hidden>🖼️ 배경</button>
       <button id="stat-outside" class="pill btn" title="외곽에 나가 있는 주민 — 눌러서 불러오기" hidden>🏕 외곽 0</button>
       <span id="stat-conn" class="pill pill-wait">연결 중…</span>
       <span id="stat-host" class="pill">호스트 CPU —</span>
@@ -37,7 +41,14 @@
 
   <main id="stage">
     <canvas id="village"></canvas>
+    <div id="zoom-ctl" class="zoom-ctl" role="group" aria-label="확대/축소">
+      <button id="zoom-in" title="확대 (+)" aria-label="확대">+</button>
+      <span id="zoom-level" class="zoom-level">100%</span>
+      <button id="zoom-out" title="축소 (−)" aria-label="축소">−</button>
+      <button id="zoom-reset" class="zoom-reset" title="원래 크기 (0)" aria-label="원래 크기">⟲</button>
+    </div>
   </main>
+  <div id="bg-menu" class="bg-menu" hidden></div>
 
   <aside id="panel" class="panel" hidden>
     <button id="panel-close" aria-label="닫기">✕</button>
@@ -72,7 +83,7 @@
     <span><i class="dot dot-hot"></i> 매우 바쁨</span>
     <span><i class="dot dot-sleep"></i> 쉬는 중</span>
     <span><i class="dot dot-down"></i> 멈춤(앱)</span>
-    <span class="hint">주민 = 내 앱 + 프로세스 · 색·자세 = 상태 · 클릭하면 상세</span>
+    <span class="hint">주민 = 내 앱 + 프로세스 · 색·자세 = 상태 · 클릭하면 상세 · + / − 휠로 확대 · 빈 곳 끌어 이동</span>
   </footer>
 
   <script src="/village.js"></script>

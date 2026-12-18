@@ -96,20 +96,53 @@ const GENERIC = new Set(["python", "python3", "node", "nodejs", "uvicorn", "guni
 /* ---------- 이미지 ---------- */
 const IMG = {};
 let imgReady = false;
+// 마을 배경: web/art/background*.png 중 하나(선택은 브라우저에 저장). 기본은 background.png.
+const BG_KEY = "pv_bg_v1";
+const BG_DEFAULT = "art/background.png";
+let BG_SRC = (() => { try { return localStorage.getItem(BG_KEY) || BG_DEFAULT; } catch (e) { return BG_DEFAULT; } })();
+// 배경은 해상도와 무관하게 논리 폭 BG_LOGICAL_W로 늘려 쓴다(그리기는 BGW*SCALE로 늘림).
+// → 어떤 크기의 배경으로 갈아도 가운데 VILLAGE_FRAC 영역이 화면을 채우고,
+//   주민 좌표·캐릭터/이펙트 크기는 예전 그대로 유지된다.
+function applyBgSize(im) {
+  BGW = BG_LOGICAL_W; BGH = Math.round(im.naturalHeight * BG_LOGICAL_W / im.naturalWidth);
+}
+// 배경을 바꾼다. 다 읽힌 뒤에 교체하므로 깜빡임이 없고, 못 읽으면 그대로 둔다.
+function setBackground(src, persist) {
+  const swap = (im) => {
+    if (!im.naturalWidth) return false;
+    BG_SRC = src; applyBgSize(im);
+    if (persist) { try { localStorage.setItem(BG_KEY, src); } catch (e) {} }
+    resize();      // 새 배경 크기로 다시 맞추고 주민 자리도 다시 잡는다(relayout)
+    renderBgMenu();
+    return true;
+  };
+  const cur = IMG[src];
+  if (cur && cur.complete && swap(cur)) return;
+  const im = new Image();
+  im.onload = () => { IMG[src] = im; swap(im); };
+  im.src = "/" + src;
+}
 function loadImages(done) {
-  const list = ["art/background.png", "art/props/sparkle.png"];
+  if (!/^art\/background[\w-]*\.(png|jpe?g|webp)$/i.test(BG_SRC)) BG_SRC = BG_DEFAULT;
+  const list = [BG_SRC, "art/props/sparkle.png"];
   for (const c of CHARS) for (const p of POSES) list.push(`art/${c}/${p}.png`);
   let left = list.length;
   for (const src of list) {
     const im = new Image();
     im.onload = im.onerror = () => {
-      if (src.endsWith("background.png") && im.naturalWidth) {
-        // 배경은 해상도와 무관하게 논리 폭 BG_LOGICAL_W로 늘려 쓴다(그리기는 BGW*SCALE로 늘림).
-        // → 어떤 크기의 배경으로 갈아도 가운데 VILLAGE_FRAC 영역이 화면을 채우고,
-        //   주민 좌표·캐릭터/이펙트 크기는 예전 그대로 유지된다.
-        BGW = BG_LOGICAL_W; BGH = Math.round(im.naturalHeight * BG_LOGICAL_W / im.naturalWidth);
+      if (src === BG_SRC && im.naturalWidth) applyBgSize(im);
+      if (--left === 0) {
+        // 저장해 둔 배경이 사라졌으면(파일 삭제) 기본 배경으로 되돌린다.
+        if (!(IMG[BG_SRC] && IMG[BG_SRC].naturalWidth) && BG_SRC !== BG_DEFAULT) {
+          try { localStorage.removeItem(BG_KEY); } catch (e) {}
+          BG_SRC = BG_DEFAULT;
+          const im2 = new Image();
+          im2.onload = im2.onerror = () => { if (im2.naturalWidth) applyBgSize(im2); imgReady = true; done(); };
+          im2.src = "/" + BG_DEFAULT; IMG[BG_DEFAULT] = im2;
+          return;
+        }
+        imgReady = true; done();
       }
-      if (--left === 0) { imgReady = true; done(); }
     };
     im.src = "/" + src;
     IMG[src] = im;
@@ -212,10 +245,11 @@ function visibleWorldRect() {
   // 주민은 '마을 영역'과 '화면에 보이는 영역'의 교집합 안에만 배치(외곽은 비워 둔다).
   const vw = BGW * VILLAGE_FRAC, vh = BGH * VILLAGE_FRAC;
   return {
-    left: Math.max(VX, (-OFFX) / SCALE),
-    top: Math.max(VY, (-OFFY) / SCALE),
-    right: Math.min(VX + vw, (Wc - OFFX) / SCALE),
-    bottom: Math.min(VY + vh, (Hc - OFFY) / SCALE),
+    // 확대/축소·이동과 무관하게 '기본 화면(ZOOM 1)' 기준 — 확대해도 주민 자리가 바뀌지 않는다.
+    left: Math.max(VX, (-BASE_OFFX) / BASE_SCALE),
+    top: Math.max(VY, (-BASE_OFFY) / BASE_SCALE),
+    right: Math.min(VX + vw, (Wc - BASE_OFFX) / BASE_SCALE),
+    bottom: Math.min(VY + vh, (Hc - BASE_OFFY) / BASE_SCALE),
   };
 }
 function buildSlots() {
@@ -1248,6 +1282,58 @@ function tinted(char, pose, hue, gray) {
 
 /* ---------- 뷰 ---------- */
 let DPR = 1, SCALE = 1, OFFX = 0, OFFY = 0, Wc = 0, Hc = 0;
+// 기본 화면(ZOOM 1): 마을 영역이 화면에 맞게 보이는 배율·위치. 주민 배치는 항상 이 기준.
+let BASE_SCALE = 1, BASE_OFFX = 0, BASE_OFFY = 0;
+// 지도처럼 단계별 확대/축소. CAMX/CAMY = 화면 가운데에 오는 월드 좌표(null이면 마을 중심).
+const ZOOM_STEPS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 2.5, 3, 4];
+let ZOOM = 1, CAMX = null, CAMY = null;
+// 배경이 화면을 다 덮는 최소 배율(그보다 작아지면 배경 밖 빈 곳이 보인다).
+function minZoom() { return Math.max(Wc / BGW, Hc / BGH) / BASE_SCALE; }
+// 배율·카메라를 적용(배경 밖이 보이지 않게 카메라를 가둔다).
+function applyView() {
+  ZOOM = Math.max(Math.min(ZOOM, ZOOM_STEPS[ZOOM_STEPS.length - 1]), Math.min(1, minZoom()));
+  SCALE = BASE_SCALE * ZOOM;
+  const vw = BGW * VILLAGE_FRAC, vh = BGH * VILLAGE_FRAC;
+  let cx = CAMX == null ? VX + vw / 2 : CAMX, cy = CAMY == null ? VY + vh / 2 : CAMY;
+  const hw = Wc / 2 / SCALE, hh = Hc / 2 / SCALE;
+  cx = (BGW <= 2 * hw) ? BGW / 2 : Math.max(hw, Math.min(BGW - hw, cx));
+  cy = (BGH <= 2 * hh) ? BGH / 2 : Math.max(hh, Math.min(BGH - hh, cy));
+  if (CAMX != null) { CAMX = cx; CAMY = cy; }
+  OFFX = Wc / 2 - cx * SCALE;
+  OFFY = Hc / 2 - cy * SCALE;
+  updateZoomUi();
+  if (typeof repositionOpenPanel === "function" && typeof panel !== "undefined" && !panel.hidden) repositionOpenPanel();
+}
+// 화면 좌표 (ax, ay) 지점을 고정한 채로 배율을 바꾼다(없으면 화면 가운데).
+function zoomTo(z, ax, ay) {
+  if (ax == null) { ax = Wc / 2; ay = Hc / 2; }
+  const wx = (ax - OFFX) / SCALE, wy = (ay - OFFY) / SCALE;
+  ZOOM = z;
+  const s = BASE_SCALE * Math.max(Math.min(z, ZOOM_STEPS[ZOOM_STEPS.length - 1]), Math.min(1, minZoom()));
+  CAMX = wx - (ax - Wc / 2) / s;
+  CAMY = wy - (ay - Hc / 2) / s;
+  applyView();
+}
+function zoomStep(dir, ax, ay) {
+  const lo = Math.min(1, minZoom());
+  const steps = ZOOM_STEPS.filter((z) => z >= lo - 1e-6);
+  if (!steps.length || steps[0] > lo + 1e-6) steps.unshift(lo);
+  let z;
+  if (dir > 0) z = steps.find((s) => s > ZOOM + 1e-3);
+  else z = [...steps].reverse().find((s) => s < ZOOM - 1e-3);
+  if (z == null) return;
+  zoomTo(z, ax, ay);
+}
+function zoomReset() { ZOOM = 1; CAMX = CAMY = null; applyView(); }
+function updateZoomUi() {
+  const lab = document.getElementById("zoom-level");
+  if (!lab) return;
+  lab.textContent = Math.round(ZOOM * 100) + "%";
+  const lo = Math.min(1, minZoom());
+  document.getElementById("zoom-in").disabled = ZOOM >= ZOOM_STEPS[ZOOM_STEPS.length - 1] - 1e-3;
+  document.getElementById("zoom-out").disabled = ZOOM <= lo + 1e-3;
+  document.getElementById("zoom-reset").disabled = ZOOM === 1 && CAMX == null;
+}
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2);
   const stage = document.getElementById("stage");
@@ -1260,9 +1346,10 @@ function resize() {
   VX = (BGW - vw) / 2; VY = (BGH - vh) / 2;
   // 가로로 넓은 화면에서도 위아래가 잘리지 않게: 세로는 마을 영역 전체(+여백 4%)가 항상 보이도록 상한을 둔다.
   // (그만큼 양옆은 외곽 풀밭이 보인다. 세로로 긴 화면은 예전처럼 좌우를 잘라 채운다.)
-  SCALE = Math.min(Math.max(Wc / vw, Hc / vh), Hc / (vh * 1.08));
-  OFFX = Wc / 2 - (VX + vw / 2) * SCALE;   // 마을 중심을 화면 중심에
-  OFFY = Hc / 2 - (VY + vh / 2) * SCALE;
+  BASE_SCALE = Math.min(Math.max(Wc / vw, Hc / vh), Hc / (vh * 1.08));
+  BASE_OFFX = Wc / 2 - (VX + vw / 2) * BASE_SCALE;   // 마을 중심을 화면 중심에
+  BASE_OFFY = Hc / 2 - (VY + vh / 2) * BASE_SCALE;
+  applyView();  // 현재 확대 단계·이동 위치를 새 화면 크기에 맞춰 다시 적용
   relayout();   // 화면 크기가 바뀌면 보이는 영역 기준으로 슬롯을 다시 잡는다.
   if (typeof repositionOpenPanel === "function") repositionOpenPanel();
 }
@@ -1273,7 +1360,7 @@ const sy = (y) => OFFY + y * SCALE;
 function draw(now) {
   ctx.clearRect(0, 0, Wc, Hc);
   if (!imgReady) { requestAnimationFrame(draw); return; }
-  const bg = IMG["art/background.png"];
+  const bg = IMG[BG_SRC];
   if (bg && bg.naturalWidth) ctx.drawImage(bg, OFFX, OFFY, BGW * SCALE, BGH * SCALE);
   const list = Array.from(residents.values());
   for (const v of list) v._ep = residentPos(v, now);  // 외곽 이동·복귀·심부름 중이면 이동한 위치
@@ -1543,6 +1630,7 @@ function hitTest(mx, my) {
 const CUSTOM_KEY = "pv_pos_v1";
 let customPos = loadCustomPos();     // vk -> {wx, wy}
 let drag = null;                     // {v, dx, dy, moved}
+let pan = null;                      // 빈 곳 드래그로 화면 이동 중 {x, y, cx, cy, moved}
 let justDragged = false;            // 드래그 직후 click 억제
 function loadCustomPos() {
   try { return new Map(Object.entries(JSON.parse(localStorage.getItem(CUSTOM_KEY) || "{}"))); }
@@ -1559,12 +1647,28 @@ canvas.addEventListener("mousedown", (e) => {
   const r = canvas.getBoundingClientRect();
   const mx = e.clientX - r.left, my = e.clientY - r.top;
   const v = hitTest(mx, my);
-  if (!v) return;
+  if (!v) {
+    // 빈 곳을 끌면 지도처럼 화면을 옮긴다.
+    pan = { x: mx, y: my, cx: (Wc / 2 - OFFX) / SCALE, cy: (Hc / 2 - OFFY) / SCALE, moved: false };
+    e.preventDefault();
+    return;
+  }
   // 커서와 발 위치의 차이를 기억해, 잡은 지점이 튀지 않게 한다.
   drag = { v, dx: sx(v.wx) - mx, dy: sy(v.wy) - my, moved: false };
   e.preventDefault();
 });
 window.addEventListener("mousemove", (e) => {
+  if (pan) {
+    const r = canvas.getBoundingClientRect();
+    const dx = e.clientX - r.left - pan.x, dy = e.clientY - r.top - pan.y;
+    if (!pan.moved && Math.abs(dx) + Math.abs(dy) > 4) pan.moved = true;
+    if (pan.moved) {
+      CAMX = pan.cx - dx / SCALE; CAMY = pan.cy - dy / SCALE;
+      applyView();
+      canvas.style.cursor = "grabbing";
+    }
+    return;
+  }
   if (!drag) return;
   const r = canvas.getBoundingClientRect();
   const mx = e.clientX - r.left, my = e.clientY - r.top;
@@ -1577,6 +1681,11 @@ window.addEventListener("mousemove", (e) => {
   canvas.style.cursor = "grabbing";
 });
 window.addEventListener("mouseup", () => {
+  if (pan) {
+    if (pan.moved) { justDragged = true; canvas.style.cursor = "default"; }
+    pan = null;
+    return;
+  }
   if (!drag) return;
   if (drag.moved) { saveCustomPos(); justDragged = true; }   // 옮긴 경우만 저장
   drag = null;
@@ -1584,7 +1693,7 @@ window.addEventListener("mouseup", () => {
 });
 
 canvas.addEventListener("mousemove", (e) => {
-  if (drag) return;
+  if (drag || pan) return;
   const r = canvas.getBoundingClientRect();
   canvas.style.cursor = hitTest(e.clientX - r.left, e.clientY - r.top) ? "grab" : "default";
 });
@@ -1602,6 +1711,69 @@ canvas.addEventListener("dblclick", (e) => {
   if (!v) return;
   if (customPos.delete(v.unit._vk)) { saveCustomPos(); if (LAST_TOP) buildResidents(LAST_TOP, LAST_APPS); }
 });
+// 마우스 휠: 커서 위치를 중심으로 한 단계씩 확대/축소(연속 휠은 잠깐 간격을 둔다).
+let _wheelAt = 0;
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const now = Date.now();
+  if (now - _wheelAt < 120 || Math.abs(e.deltaY) < 1) return;
+  _wheelAt = now;
+  const r = canvas.getBoundingClientRect();
+  zoomStep(e.deltaY < 0 ? 1 : -1, e.clientX - r.left, e.clientY - r.top);
+}, { passive: false });
+document.getElementById("zoom-in").addEventListener("click", () => zoomStep(1));
+document.getElementById("zoom-out").addEventListener("click", () => zoomStep(-1));
+document.getElementById("zoom-reset").addEventListener("click", zoomReset);
+// 키보드: + / - 단계 확대·축소, 0 원래 크기(입력창에 쓰는 중이면 무시).
+window.addEventListener("keydown", (e) => {
+  const t = e.target;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  if (e.key === "+" || e.key === "=") { zoomStep(1); e.preventDefault(); }
+  else if (e.key === "-" || e.key === "_") { zoomStep(-1); e.preventDefault(); }
+  else if (e.key === "0") { zoomReset(); e.preventDefault(); }
+});
+
+/* ---------- 배경 고르기 ---------- */
+let BG_LIST = [];
+function bgLabel(src) {
+  const n = src.replace(/^art\//, "").replace(/\.[a-z]+$/i, "");
+  return n === "background" ? "기본" : n.replace(/^background[-_]?/, "배경 ");
+}
+function renderBgMenu() {
+  const btn = document.getElementById("bg-toggle"), menu = document.getElementById("bg-menu");
+  if (!btn || !menu) return;
+  btn.hidden = BG_LIST.length < 2;              // 고를 게 하나뿐이면 숨김
+  menu.innerHTML = BG_LIST.map((src) =>
+    `<button class="bg-opt${src === BG_SRC ? " on" : ""}" data-src="${esc(src)}">`
+    + `<img src="/${esc(src)}" alt="" loading="lazy"><span>${esc(bgLabel(src))}</span></button>`).join("");
+}
+function loadBgList() {
+  fetch("/api/backgrounds").then((r) => r.json()).then((j) => {
+    BG_LIST = Array.isArray(j && j.backgrounds) ? j.backgrounds : [];
+    renderBgMenu();
+  }).catch(() => {});
+}
+document.getElementById("bg-toggle").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const menu = document.getElementById("bg-menu");
+  if (menu.hidden) loadBgList();                // 새로 넣은 배경도 바로 보이게 열 때마다 다시 읽음
+  const r = e.currentTarget.getBoundingClientRect();
+  menu.style.top = Math.round(r.bottom + 6) + "px";
+  menu.hidden = !menu.hidden;
+});
+document.getElementById("bg-menu").addEventListener("click", (e) => {
+  const b = e.target.closest(".bg-opt");
+  if (!b) return;
+  setBackground(b.dataset.src, true);
+  document.getElementById("bg-menu").hidden = true;
+});
+document.addEventListener("click", (e) => {
+  const menu = document.getElementById("bg-menu");
+  if (!menu.hidden && !e.target.closest("#bg-menu")) menu.hidden = true;
+});
+loadBgList();
+
 document.getElementById("panel-close").addEventListener("click", closePanel);
 function closePanel() { stopStatusPoll(); panel.hidden = true; selectedVk = null; }
 

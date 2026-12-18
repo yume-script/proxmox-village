@@ -1555,6 +1555,21 @@ _CTYPES = {
 }
 
 
+_BG_RE = re.compile(r"^background[A-Za-z0-9_-]*\.(png|jpe?g|webp)$", re.I)
+
+
+def list_backgrounds():
+    """web/art/ 의 background*.png|jpg|webp 목록(마을 배경 후보). 기본 background.png 가 맨 앞."""
+    art = os.path.join(WEB_DIR, "art")
+    try:
+        names = [n for n in os.listdir(art)
+                 if _BG_RE.match(n) and os.path.isfile(os.path.join(art, n))]
+    except OSError:
+        names = []
+    names.sort(key=lambda n: (os.path.splitext(n)[0].lower() != "background", n.lower()))
+    return {"backgrounds": ["art/" + n for n in names]}
+
+
 def _ctype_for(path: str) -> str:
     _, ext = os.path.splitext(path)
     return _CTYPES.get(ext.lower(), "application/octet-stream")
@@ -1694,6 +1709,10 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 since = 0.0
             self._send(200, json.dumps(get_reports_snapshot(since), ensure_ascii=False),
+                       "application/json; charset=utf-8")
+            return
+        if path == "/api/backgrounds":
+            self._send(200, json.dumps(list_backgrounds(), ensure_ascii=False),
                        "application/json; charset=utf-8")
             return
         if path == "/api/events":

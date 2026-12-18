@@ -546,7 +546,7 @@ function cronDone(vk, e) {
   v.cronActive = true;                              // 보고 끝날 때까지는 마을 주민 취급
   const startAt = (v.moveAnim) ? Math.max(now, v.moveAnim.start + v.moveAnim.dur) : now;
   v.courier = { toVk: secVk, hx: v.wx, hy: v.wy,   // 지금 자리(외곽 또는 일하던 자리)에서 출발 icon: e.icon || "✅", say: e.say || "다 했어요!",
-                reply: e.reply || "수고했어요, 기록해 둘게요!",
+                reply: reportReply(e),
                 start: startAt, delivered: false, replied: false,
                 then: (v.unit._home === "outside") ? "outside" : "" };
 }
@@ -750,8 +750,10 @@ async function pollEvents() {
     if (e.kind === "cron_start" || e.kind === "cron_done") {
       if (fromVk) (e.kind === "cron_start" ? cronStart : cronDone)(fromVk, e);
       if (e.kind === "cron_done") {
-        const sv = secretaryVk(), sn = sv && residents.get(sv) ? residents.get(sv).unit._base : "";
-        pushChat(e.from, sn, e.say || "", e.reply || "수고했어요, 기록해 둘게요!");
+        if (!reportSeen.has(e.id)) {             // 지난 보고 채우기가 먼저 올렸으면 건너뜀
+          markReportSeen(e.id);
+          pushChat(e.from, secretaryName(), reportText(e), reportReply(e));
+        }
         pushEvent(fromVk, icon, e.from || "", "cron", esc(e.say || "작업 완료"));
       }
       continue;
@@ -783,6 +785,54 @@ async function pollEvents() {
     if (nm) pushEvent(toVk || fromVk, icon, nm, "", msg);
   }
   if (seenEventIds.size > 800) seenEventIds = new Set(evs.map((x) => x.id));
+}
+
+/* ---------- 크론 보고를 대화 창에 남기기 ----------
+ * 이벤트는 서버에 2분만 머물러, 화면을 안 보고 있을 때 들어온 보고는 사라졌다.
+ * 서버가 보고(cron_done)를 따로 7일 보관하므로(/api/reports), 처음 열 때와 주기적으로
+ * 받아서 아직 못 본 것을 대화 창에 시간순으로 채워 넣는다(본 것은 id 로 기억).
+ */
+const REPORT_SEEN_KEY = "pv_report_seen_v1";
+// 비서의 대답: 실패(⚠️)면 확인이 필요하다고, 성공이면 수고 인사.
+function reportReply(e) {
+  if (e.reply) return e.reply;
+  return (e.icon === "⚠️") ? "앗, 실패했군요. 확인이 필요하다고 적어 둘게요!" : "수고했어요, 기록해 둘게요!";
+}
+let reportSeen = new Set(JSON.parse(localStorage.getItem(REPORT_SEEN_KEY) || "[]"));
+function markReportSeen(id) {
+  if (!id || reportSeen.has(id)) return;
+  reportSeen.add(id);
+  const arr = Array.from(reportSeen).slice(-600);
+  reportSeen = new Set(arr);
+  try { localStorage.setItem(REPORT_SEEN_KEY, JSON.stringify(arr)); } catch (e) {}
+}
+function secretaryName() {
+  const sv = secretaryVk();
+  return (sv && residents.get(sv)) ? residents.get(sv).unit._base : "비서";
+}
+// "무슨 일을 하는 주민인지" + 결과(래퍼가 보낸 문장: 호스트·성공/실패·걸린 시간·마지막 출력).
+function reportText(e) {
+  const vk = vkByName(e.from);
+  const desc = (vk && residents.get(vk) && residents.get(vk).unit._desc) || "";
+  return (e.icon ? e.icon + " " : "") + (desc ? `[${desc}] ` : "") + (e.say || "작업 끝났어요");
+}
+async function pollReports() {
+  let j = null;
+  try { j = await (await fetch("/api/reports", { cache: "no-store" })).json(); } catch (e) { return; }
+  const list = ((j && j.reports) || []).filter((r) => r.id && !reportSeen.has(r.id))
+    .sort((a, b) => a.ts - b.ts).slice(-60);
+  if (!list.length) return;
+  for (const r of list) {
+    markReportSeen(r.id);
+    cfeed.push({ t: Math.round(r.ts * 1000), from: (r.from || "").trim(), to: secretaryName(),
+                 q: reportText(r), a: reportReply(r) });
+  }
+  cfeed.sort((a, b) => a.t - b.t);
+  if (cfeed.length > CFEED_MAX) cfeed = cfeed.slice(-CFEED_MAX);
+  saveCFeed();
+  renderCFeedAll();
+  updateCFCount();
+  if (!cfeedOpen) { cfeedUnread += list.length; updateCFBadge(); }   // 지난 보고는 배지로만 알림
 }
 
 /* ---------- 마을 일지(활동 피드) + 말풍선 ---------- */
@@ -817,7 +867,7 @@ function cfRowHtml(ev) {
   const head = `<div class="ce-head">`
     + `<span class="ce-from">${esc(ev.from || "주민")}</span>`
     + (ev.to ? `<span class="ce-arrow">→</span><span class="ce-to">${esc(ev.to)}</span>` : "")
-    + `<span class="ce-time">${fmtClock(ev.t)}</span></div>`;
+    + `<span class="ce-time">${fmtWhen(ev.t)}</span></div>`;
   const q = ev.q ? `<div class="ce-q">${linkify(ev.q)}</div>` : "";
   const a = ev.a ? `<div class="ce-a">${linkify(ev.a)}</div>` : "";
   return head + q + a;
@@ -1028,6 +1078,11 @@ function activityClass(u) {
 }
 function activityPct(u) { return (u.running === false) ? "멈춤" : fmtPct(u.cpu_percent); }
 
+function fmtWhen(t) {
+  const d = new Date(t), n = new Date();
+  if (d.toDateString() === n.toDateString()) return fmtClock(t);
+  return `${d.getMonth() + 1}/${d.getDate()} ${fmtClock(t)}`;
+}
 function fmtClock(t) { return new Date(t).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }); }
 function rowHtml(ev) {
   return `<span class="fi">${ev.icon || "•"}</span>`
@@ -2036,3 +2091,8 @@ wireOps();
 // 실제 이벤트 훅 폴링(읽기 전용). 첫 호출은 기준만 잡고 이후 새 이벤트만 연출.
 pollEvents();
 setInterval(pollEvents, 3000);
+// 지난 보고 채우기: 주민 목록이 뜬 뒤(설명 붙이기 위해) 곧바로 한 번, 이후 30초마다.
+(function reportLoop() {
+  if (residents.size) { pollReports(); setTimeout(reportLoop, 30000); }
+  else setTimeout(reportLoop, 1000);
+})();

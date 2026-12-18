@@ -177,6 +177,7 @@ body {
 .ps-dot { width: 8px; height: 8px; border-radius: 50%; background: #6b7686; flex: none; }
 .ps-dot.ok { background: #5ac77a; }
 .ps-dot.bad { background: #e65a52; }
+.ps-dot.warn { background: #e0b24a; }
 .ps-refresh {
   margin-left: auto; font-size: 11px; font-weight: 600; color: #cdd6e4;
   background: #16233b; border: 1px solid var(--line); border-radius: 7px;

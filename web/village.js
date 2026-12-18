@@ -1697,7 +1697,10 @@ function appendResidentStatus(v, container) {
     try {
       const j = await (await fetch("/api/status?id=" + encodeURIComponent(cid), { cache: "no-store" })).json();
       if (!document.getElementById("ps-body")) return;
-      if (j.ok) { body.textContent = j.text || "(내용 없음)"; if (dot) dot.className = "ps-dot ok"; }
+      if (j.ok && j.stale) {   // 조회가 늦어/실패해 직전 성공 값을 보여 주는 중
+        body.textContent = `⏳ 응답이 늦어 ${j.stale}초 전 값을 보여 줍니다\n\n` + (j.text || "(내용 없음)");
+        if (dot) dot.className = "ps-dot warn";
+      } else if (j.ok) { body.textContent = j.text || "(내용 없음)"; if (dot) dot.className = "ps-dot ok"; }
       else { body.textContent = "⚠ " + (j.error || "상태를 가져오지 못했습니다"); if (dot) dot.className = "ps-dot bad"; }
     } catch (e) {
       if (document.getElementById("ps-body")) { body.textContent = "⚠ 연결 실패"; if (dot) dot.className = "ps-dot bad"; }

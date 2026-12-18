@@ -160,6 +160,46 @@ CPU를 거의 안 쓰면 재생 중이어도 안 뜨죠. `status.live` 를 넣�
   대신합니다. 브라우저엔 **완성된 한 문장만** 내려갑니다(경로·토큰 등 세부는 LLM 프롬프트에만 쓰고,
   프롬프트가 민감값을 말하지 않도록 지시합니다). 머리 위 말풍선으로도 잠깐 떠오릅니다.
 
+#### stdio MCP 서버 연결 — `status.mcp.command`
+
+HTTP 가 아닌 stdio MCP 서버(npx·uvx·`docker exec -i` 등)는 `url` 대신 `command`/`args` 로 적습니다.
+조회할 때마다 잠깐 띄워 `initialize → tools/call` 후 종료하므로 `refresh` 는 30초 이상을 권장합니다.
+stdio 에서는 `args` 가 **명령 인자**이고, 도구 인자는 `arguments` 로 줍니다.
+
+```json
+"status": { "mcp": { "command": "docker", "args": ["exec", "-i", "bookoasis", "python3", "/app/tools/mcp_server.py"],
+                     "tool": "get_library_stats", "arguments": {} },
+            "label": "서재 통계", "refresh": 120, "timeout": 30 }
+```
+
+디스코드 봇의 `config/mcp_servers.yaml` 에 이미 있는 서버는 `scripts/village-mcp.py`(→ `/usr/local/bin/village-mcp`)로
+이름만 적어 띄울 수 있습니다. 비밀값은 봇 `.env`(없으면 `/etc/village-mcp.env`)에만 두고 apps.json 에는 남지 않습니다.
+`admin_only` 서버는 띄우지 않습니다. 다른 컨테이너에서는 `"command": "ssh", "args": ["-o","BatchMode=yes","root@<etc>","/usr/local/bin/village-mcp","tautulli"]`.
+
+### crontab 작업 주민 — `home: "outside"` + `scripts/village-cron`
+
+crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민으로 적고, crontab 줄을 `village-cron` 으로 감쌉니다.
+
+```json
+{ "name": "Plex DB 백업", "type": "cron", "char": "ad_smith", "virtual": true,
+  "home": "outside", "schedule": "매시 20분", "desc": "RAM의 Plex DB를 백업본으로 동기화" }
+```
+```
+20 * * * * /usr/local/bin/village-cron "Plex DB 백업" 'rsync -av --delete /mnt/plex_db_ram/ /mnt/plex_db_backup/'
+```
+
+- 평소엔 **외곽**에서 지내다가, 작업이 시작되면(`cron_start`) 마을 자기 자리로 걸어 들어와 일하고,
+  끝나면(`cron_done`) **비서에게 걸어가 결과(성공/실패·걸린 시간)를 보고**한 뒤 다시 외곽으로 나갑니다.
+  보고 내용은 대화 창과 일지에 남습니다.
+- 래퍼는 원래 명령을 `sh -c` 로 그대로 실행하고 종료 코드를 그대로 돌려줍니다. 마을이 꺼져 있어도
+  작업에는 영향이 없습니다(알림 최대 3초, 실패 무시). 마을 주소는 `VILLAGE_URL`(또는 `/etc/village-cron.env`).
+
+### 캐릭터는 마을 전체에서 겹치지 않음
+
+설정의 `char` 가 겹치면 뒤에 나온 주민은 다른 캐릭터를 받고(콘솔에 경고), `char` 가 없는 주민과
+자동(top 프로세스) 주민은 아무도 안 쓰는 캐릭터를 **여성 → 성별 모호 → 그 외** 순으로 받습니다.
+30종을 다 쓰면 남는 자동 주민은 캐릭터가 빌 때까지 숨깁니다(바쁜 프로세스 우선).
+
 ### 대화 — `chat` (litellm, OpenAI 호환 프록시)
 
 `chat` 을 넣으면 **대화 탭**이 생겨, 그 캐릭터와 대화할 수 있습니다. 공통 연결(URL·키·기본

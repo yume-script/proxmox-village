@@ -22,6 +22,54 @@ const CHARS = [
   "ad_fox", "ad_hunter", "ad_maid", "ad_cook", "ad_clerk",
   "ad_noble", "ad_dragon", "ad_cat", "ad_ranger", "ad_amazon",
 ];
+// 고유 배정 순서: 이름 붙은 주민은 설정의 char 를 쓰되(겹치면 뒤의 것은 다시 배정),
+// 비어 있거나 겹친 주민·자동(top 프로세스) 주민은 아래 순서로 '아직 아무도 안 쓰는' 캐릭터를
+// 받는다. 여성 캐릭터 → 성별이 모호한 캐릭터 → 그 외 순. 마을 안에서 캐릭터는 절대 겹치지 않는다:
+// 30종을 다 쓰면 남는 '자동(top 프로세스)' 주민은 캐릭터가 빌 때까지 숨긴다(바쁜 프로세스 우선).
+const CHAR_PREF = [
+  "ad_maid", "ad_mage", "ad_goddess", "ad_fox", "ad_amazon", "ad_dancer", "ad_priest", "ad_rookie",
+  "ad_clerk", "ad_elf", "ad_alche", "ad_support", "ad_cook", "ad_smith", "ad_darkmg", "ad_paladin",
+  "ad_noble",                                              // 여성 17
+  "ad_hunter", "ad_spirit", "ad_dragon",                   // 모호
+  "ad_bard", "ad_ranger", "ad_cat", "ad_spear", "ad_rogue", "ad_sword",
+  "ad_captain", "ad_warrior", "ad_beast", "ad_berserk",
+];
+const autoChar = new Map();         // vk -> 자동 배정된 캐릭터(주민이 있는 동안 유지)
+function assignChars(units) {
+  const used = new Set();
+  // (1) 설정에 char 를 명시한 주민(앱 먼저, 설정 순서대로). 겹치면 먼저 나온 쪽이 가진다.
+  for (const u of units) {
+    const want = u._charReq;
+    if (want && CHARS.includes(want) && !used.has(want)) { u._char = want; used.add(want); }
+    else {
+      if (want && used.has(want)) console.warn("[village] 캐릭터 중복:", u._name, want, "→ 다른 캐릭터로 바꿉니다");
+      u._char = null;
+    }
+  }
+  // (2) 이전에 받은 자동 캐릭터가 아직 비어 있으면 그대로 유지(갱신마다 얼굴이 바뀌지 않게).
+  for (const u of units) {
+    if (u._char) continue;
+    const c = autoChar.get(u._vk);
+    if (c && !used.has(c)) { u._char = c; used.add(c); }
+  }
+  // (3) 새로 받을 주민: 이름 붙은 주민(앱) 먼저, 자동 주민은 CPU 많이 쓰는 순으로 남은 캐릭터를 받는다.
+  const pending = units.filter((u) => !u._char)
+    .sort((a, b) => a._prio - b._prio || (b.cpu_percent || 0) - (a.cpu_percent || 0));
+  const overflow = new Set();
+  for (const u of pending) {
+    const c = CHAR_PREF.find((k) => !used.has(k) && CHARS.includes(k));
+    if (c) { u._char = c; used.add(c); autoChar.set(u._vk, c); }
+    else overflow.add(u._vk);                                   // 남은 캐릭터 없음 → 숨김
+  }
+  for (const vk of Array.from(autoChar.keys())) {
+    if (overflow.has(vk) || !units.some((u) => u._vk === vk)) autoChar.delete(vk);
+  }
+  if (overflow.size && overflow.size !== assignChars._lastOverflow) {
+    console.info(`[village] 캐릭터 30종을 모두 써서 자동 주민 ${overflow.size}명을 숨겼습니다(중복 금지)`);
+  }
+  assignChars._lastOverflow = overflow.size;
+  return overflow;
+}
 const POSES = ["idle", "work", "walkA", "walkB", "raise", "sleep", "portrait"];
 const H_SPRITE = 128;
 let BGW = 1672, BGH = 941;
@@ -219,7 +267,9 @@ function buildResidents(top, appsData) {
     units.push({
       _vk: `app||${a.host || ""}||${a.name}`,
       _name: a.name, _base: a.name, _type: a.type || "app", _desc: a.desc || "",
-      _char: mkChar(a.char, (a.host || "") + a.name),
+      _charReq: a.char || "", _char: null,
+      _home: a.home === "outside" ? "outside" : "",       // outside: 평소 외곽에서 지내는 주민(크론 등)
+      _schedule: (typeof a.schedule === "string") ? a.schedule : "",
       _hue: (a.hue != null) ? a.hue : hashHue(a.name),
       _app: true, running: !!a.running, instances: a.instances || 0, _host: a.host || "",
       cpu_percent: a.cpu_percent || 0,
@@ -255,7 +305,7 @@ function buildResidents(top, appsData) {
         name: dispName, count: 0, cpu: 0, mach: 0, rep: p,
         type: (ov && ov.type) || inferType(p.name),
         desc: (ov && ov.desc) || "",
-        char: mkChar(ov && ov.char, p.guest + p.name),
+        char: (ov && ov.char) || "",
         hue: (ov && ov.hue != null) ? ov.hue : (hashHue(p.guest) + (hashInt(p.name) % 40) - 20 + 360) % 360,
         links: normLinks(ov && ov.links), overlay: normOverlay(ov && ov.overlay),
         cid: (ov && ov.cid != null) ? String(ov.cid) : null, // 통합 상태/대화 조회용 식별자
@@ -276,7 +326,7 @@ function buildResidents(top, appsData) {
     units.push({
       _vk: `proc||${g.name}`,                          // 표시 이름 기준 고정 키(자리 유지)
       _name: g.name + (g.count > 1 ? ` ×${g.count}` : ""), _base: g.name,
-      _type: g.type, _desc: g.desc, _char: g.char, _hue: g.hue,
+      _type: g.type, _desc: g.desc, _charReq: g.char, _char: null, _hue: g.hue,
       _app: false, instances: g.count,
       _links: g.links, _overlay: g.overlay,
       _cid: g.cid, _role: g.role, _hasStatus: g.hasStatus, _hasChat: g.hasChat,
@@ -291,6 +341,8 @@ function buildResidents(top, appsData) {
   // 배치 순서(새 주민에게 빈 슬롯을 줄 때만 쓰는 순서). CPU 로 정렬하면 매 갱신마다
   // 자리가 바뀌므로, CPU 가 아니라 안정적인 키(우선순위→vk)로만 정렬한다.
   units.sort((a, b) => a._prio - b._prio || (a._vk < b._vk ? -1 : a._vk > b._vk ? 1 : 0));
+  const overflow = assignChars(units);
+  if (overflow.size) for (let i = units.length - 1; i >= 0; i--) if (overflow.has(units[i]._vk)) units.splice(i, 1);
 
   const live = new Set();
   for (const u of units) {
@@ -298,6 +350,8 @@ function buildResidents(top, appsData) {
     let v = residents.get(u._vk);
     if (!v) { v = { phase: Math.random() * Math.PI * 2, appear: performance.now(), slot: null }; residents.set(u._vk, v); }
     v.unit = u;
+    if (v.cronLast) u._lastRun = `${fmtClock(v.cronLast.at)} ${v.cronLast.icon} ${v.cronLast.say}`;
+    if (u._schedule) u._cronWorking = !!v.cronActive;
     v.goneAt = 0;   // 다시 보이면 '사라짐 대기' 해제
   }
   // 사라진 주민 정리. 앱 수집기 주민은 멈춰도 목록에 남으므로, 빠졌다면 바로 제거.
@@ -308,7 +362,7 @@ function buildResidents(top, appsData) {
   for (const vk of Array.from(residents.keys())) {
     if (live.has(vk)) continue;
     const v = residents.get(vk);
-    if (!v.unit || v.unit._app) { residents.delete(vk); continue; }   // 앱 주민은 즉시 제거
+    if (!v.unit || v.unit._app || overflow.has(vk)) { residents.delete(vk); continue; }   // 앱·숨김 주민은 즉시 제거
     if (!v.goneAt) {
       v.goneAt = nowMs;
       v.courier = null;                                                // 멈추면 심부름도 중단
@@ -338,6 +392,8 @@ function buildResidents(top, appsData) {
     if (ex) { v.wx = ex.wx; v.wy = ex.wy; continue; }   // 외곽에 나가 있으면 그 자리 유지
     // host top 프로세스로 자동 생성된 주민(=앱 아님)은 늘 마을 외곽 띠에만 머문다.
     if (!v.unit._app) { const to = outsideTarget(v); v.wx = to.wx; v.wy = to.wy; continue; }
+    // 외곽이 집인 주민(크론 등): 일하는 중(cronActive)이 아니면 외곽에 머문다.
+    if (v.unit._home === "outside" && !v.cronActive) { const to = outsideTarget(v); v.wx = to.wx; v.wy = to.wy; continue; }
     // 사용자가 끌어 둔 위치는 '보이는 영역' 안으로 가둔다(배경 확장 전 옛 좌표나
     // 초광각 화면에서 잘린 띠 밖으로 나가 안 보이는 데 생기지 않게).
     const cp = customPos.get(vk);
@@ -422,10 +478,12 @@ function courierPos(v, now) {
   if (!c) return { wx: v.wx, wy: v.wy, moving: false, talking: false, dir: 0 };
   const toV = residents.get(c.toVk);
   if (!toV) { v.courier = null; return { wx: v.wx, wy: v.wy, moving: false, talking: false, dir: 0 }; }
-  const hx = v.wx, hy = v.wy;                 // 집(원래 자리)
+  // 집(원래 자리). 출발점을 고정해 둔 심부름(크론 보고)은 그 자리 기준.
+  const hx = (c.hx != null) ? c.hx : v.wx, hy = (c.hy != null) ? c.hy : v.wy;
   const side = (toV.wx >= hx) ? -1 : 1;       // 대상 옆에 서는 쪽
   const tx = toV.wx + side * 64, ty = toV.wy; // 대상 바로 옆
   const e = now - c.start;
+  if (e < 0) return { wx: hx, wy: hy, moving: false, talking: false, dir: 0 };   // 출발 대기(걸어오는 중 등)
   if (e < COURIER_GO) {
     const p = smooth(e / COURIER_GO);
     return { wx: hx + (tx - hx) * p, wy: hy + (ty - hy) * p, moving: true, talking: false, dir: Math.sign(tx - hx) };
@@ -449,7 +507,48 @@ function courierPos(v, now) {
     return { wx: tx + (hx - tx) * p, wy: ty + (hy - ty) * p, moving: true, talking: false, dir: Math.sign(hx - tx) };
   }
   v.courier = null;
+  if (c.then === "outside") {             // 보고를 마친 크론 주민: 외곽으로 걸어 나간다
+    v.cronActive = false;
+    v.wx = hx; v.wy = hy;                 // 실제로 서 있는 자리에서 출발
+    startMove(v, outsideTarget(v), 210);
+    return residentPos(v, now);
+  }
   return { wx: hx, wy: hy, moving: false, talking: false, dir: 0 };
+}
+
+/* ---------- 크론 주민: 일하러 들어옴 → 비서에게 보고 → 외곽으로 ----------
+ * 크론 래퍼(scripts/village-cron)가 /api/event 로 알린다:
+ *   kind "cron_start" {from: 주민 이름, say}  → 외곽에서 마을(자기 자리)로 걸어 들어와 일한다.
+ *   kind "cron_done"  {from, say, reply, icon} → 비서에게 걸어가 결과를 보고하고, 외곽으로 나간다.
+ * 시작 알림을 못 받았어도(새로고침 등) 완료 알림만으로 외곽→비서→외곽 보고가 이뤄진다.
+ */
+function cronStart(vk, e) {
+  const v = residents.get(vk);
+  if (!v || !v.unit) return;
+  v.cronActive = true;
+  v.cronSince = Date.now();
+  if (v.unit._home === "outside" || outside.has(vk)) startMove(v, homePos(v), 230);
+  setBubble(vk, { emoji: e.icon || "⏰", text: e.say || "일하러 왔어요!", dur: 3200 });
+}
+function cronDone(vk, e) {
+  const v = residents.get(vk);
+  if (!v || !v.unit) return;
+  const now = performance.now();
+  v.cronLast = { at: Date.now(), say: e.say || "", icon: e.icon || "✅" };
+  const secVk = secretaryVk();
+  const sec = secVk && residents.get(secVk);
+  if (!sec || secVk === vk || isOutside(sec)) {     // 비서가 없으면 말풍선만 남기고 나간다
+    setBubble(vk, { emoji: e.icon || "✅", text: e.say || "끝났어요!", dur: 3200 });
+    v.cronActive = false;
+    if (v.unit._home === "outside") startMove(v, outsideTarget(v), 210);
+    return;
+  }
+  v.cronActive = true;                              // 보고 끝날 때까지는 마을 주민 취급
+  const startAt = (v.moveAnim) ? Math.max(now, v.moveAnim.start + v.moveAnim.dur) : now;
+  v.courier = { toVk: secVk, hx: v.wx, hy: v.wy,   // 지금 자리(외곽 또는 일하던 자리)에서 출발 icon: e.icon || "✅", say: e.say || "다 했어요!",
+                reply: e.reply || "수고했어요, 기록해 둘게요!",
+                start: startAt, delivered: false, replied: false,
+                then: (v.unit._home === "outside") ? "outside" : "" };
 }
 
 /* ---------- 외곽으로 내보내기 / 마을로 불러오기 ----------
@@ -574,6 +673,7 @@ function callBackAll() {
 // 외곽에 있는가? apps.json 주민이 아니면(=host top 프로세스로 자동 생성된 주민) 항상 외곽에서만
 // 지낸다. apps.json 주민은 사용자가 수동으로 내보냈을 때(outside 에 등록)만 외곽으로 친다.
 function isOutside(v) {
+  if (v && v.unit && v.unit._home === "outside" && !v.cronActive) return true;
   return !!(v && v.unit && (!v.unit._app || outside.has(v.unit._vk)));
 }
 
@@ -647,6 +747,15 @@ async function pollEvents() {
     seenEventIds.add(e.id);
     const fromVk = vkByName(e.from), toVk = vkByName(e.to);
     const icon = e.icon || "📨";
+    if (e.kind === "cron_start" || e.kind === "cron_done") {
+      if (fromVk) (e.kind === "cron_start" ? cronStart : cronDone)(fromVk, e);
+      if (e.kind === "cron_done") {
+        const sv = secretaryVk(), sn = sv && residents.get(sv) ? residents.get(sv).unit._base : "";
+        pushChat(e.from, sn, e.say || "", e.reply || "수고했어요, 기록해 둘게요!");
+        pushEvent(fromVk, icon, e.from || "", "cron", esc(e.say || "작업 완료"));
+      }
+      continue;
+    }
     // 편지(mail)는 비서가 우체통까지 '걸어가' 확인하는 연출을 쓰므로, 날아가는 토큰은 생략한다.
     if (toVk && e.kind !== "mail") fireTransfer(fromVk, toVk, icon, e.say || "", e.reply || "");
     // 캐릭터 대화(비서 중계 등)는 '마을 일지'가 아니라 전용 '대화 창'에만 쌓는다.
@@ -1236,7 +1345,7 @@ function poseFor(state, now, phase) {
 
 function drawResident(v, now) {
   const u = v.unit;
-  const st = u._state;
+  const st = (v.cronActive && !v.courier && u._state !== "down") ? "busy" : u._state;
   const ep = v._ep || { wx: v.wx, wy: v.wy, moving: false, talking: false, dir: 0 };
   // 심부름 중: 이동 중이면 걷기, 전달 중이면 손 드는 포즈
   const pose = ep.moving ? (Math.floor(now / 170) % 2 ? "walkA" : "walkB")
@@ -1547,7 +1656,13 @@ function panelInfoHtml(u) {
   const st = u._state;
   const typeLabel = TYPE_ICON[u._type] ? u._type : (u._app ? "앱" : "프로세스");
   let rows;
-  if (u._app) {
+  if (u._app && u._schedule) {
+    rows = `
+      <div class="kv"><span class="k">일정(crontab)</span><span class="v">${esc(u._schedule)}</span></div>
+      <div class="kv"><span class="k">지금</span><span class="v">${u._cronWorking ? "⏰ 일하는 중" : "🏕 외곽에서 쉬는 중"}</span></div>
+      <div class="kv"><span class="k">최근 보고</span><span class="v">${esc(u._lastRun || "아직 없음(이 화면을 연 뒤 기준)")}</span></div>
+      <p class="sub" style="margin-top:14px">crontab 작업 주민입니다. 작업이 시작되면 마을에 들어와 일하고, 끝나면 비서에게 결과를 보고한 뒤 외곽으로 돌아갑니다.</p>`;
+  } else if (u._app) {
     rows = `
       <div class="kv"><span class="k">위치(컨테이너)</span><span class="v">${esc(u._host || "로컬")}</span></div>
       <div class="kv"><span class="k">상태</span><span class="v">${u.running ? "실행 중" : "멈춤"}${u.running ? ` · ${u.instances}개 프로세스` : ""}</span></div>

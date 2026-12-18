@@ -1,0 +1,53 @@
+#!/bin/sh
+# village-cron — crontab 작업을 감싸 마을(Proxmox Village)에 시작·완료를 알린다.
+#
+#   crontab:  20 * * * * /usr/local/bin/village-cron "Plex DB 백업" 'rsync -av --delete /a/ /b/'
+#
+# - 두 번째 인자(원래 명령)는 sh -c 로 그대로 실행한다(cd, &&, >>, ; 모두 그대로 동작).
+# - 마을이 꺼져 있거나 느려도 작업에는 영향이 없다(알림은 최대 3초, 실패는 무시).
+# - 종료 코드는 원래 명령의 것을 그대로 돌려준다.
+# - 마을 주소: VILLAGE_URL (기본 http://192.168.0.26:8770). /etc/village-cron.env 가 있으면 읽는다.
+# - 마을 화면: cron_start → 주민이 외곽에서 들어와 일함, cron_done → 비서에게 보고 후 외곽으로.
+
+[ -r /etc/village-cron.env ] && . /etc/village-cron.env
+VILLAGE_URL="${VILLAGE_URL:-http://192.168.0.26:8770}"
+
+if [ $# -lt 2 ]; then
+    echo "usage: village-cron <주민 이름> '<명령>'" >&2
+    exit 2
+fi
+NAME="$1"
+shift
+CMD="$*"
+
+# JSON 문자열용으로 따옴표·역슬래시·제어문자를 정리한다.
+_j() { printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+
+_post() {   # kind icon say
+    body=$(printf '{"from":"%s","kind":"%s","icon":"%s","say":"%s"}' \
+        "$(_j "$NAME")" "$1" "$2" "$(_j "$3")")
+    if command -v curl >/dev/null 2>&1; then
+        curl -s -m 3 -o /dev/null -X POST -H 'Content-Type: application/json' \
+            --data-binary "$body" "$VILLAGE_URL/api/event" >/dev/null 2>&1
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -T 3 -t 1 -O /dev/null --header='Content-Type: application/json' \
+            --post-data="$body" "$VILLAGE_URL/api/event" >/dev/null 2>&1
+    fi
+    return 0
+}
+
+HOST=$(hostname 2>/dev/null || echo "?")
+_post cron_start "⏰" "${HOST}에서 일 시작할게요!"
+
+START=$(date +%s)
+sh -c "$CMD"
+RC=$?
+SEC=$(( $(date +%s) - START ))
+if [ "$SEC" -ge 120 ]; then DUR="$((SEC / 60))분 $((SEC % 60))초"; else DUR="${SEC}초"; fi
+
+if [ "$RC" -eq 0 ]; then
+    _post cron_done "✅" "${HOST} 작업 끝났어요 (${DUR})"
+else
+    _post cron_done "⚠️" "${HOST} 작업이 실패했어요 (종료 코드 ${RC}, ${DUR})"
+fi
+exit "$RC"

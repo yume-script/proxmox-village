@@ -217,9 +217,9 @@ function buildSlots() {
   const topPad = H_SPRITE + 14;             // 캐릭터 1개 높이만큼 위를 비워 머리 안 잘림
   const botPad = 44;                         // 발밑 이름표 공간
   const sidePad = halfW + 10;
-  const feedPad = feedWidthPx() / SCALE;     // 일지 패널 폭(월드 단위)만큼 오른쪽 비움
+  // 일지·대화 창을 열고 닫아도 주민 자리는 그대로 둔다(창은 오른쪽 주민 위에 겹쳐 뜬다).
   const x0 = vr.left + sidePad;
-  let x1 = vr.right - sidePad - feedPad;
+  let x1 = vr.right - sidePad;
   if (x1 - x0 < 120) x1 = x0 + 120;          // 너무 좁아지면 최소 폭 보장
   const y0 = vr.top + topPad;
   let y1 = vr.bottom - botPad;
@@ -573,7 +573,7 @@ function clampVisible(x, y) {
   const vr = visibleWorldRect();
   const mx = 70;                              // 좌우 여백(스프라이트 반폭)
   const mTop = H_SPRITE + 14, mBot = 44;      // 머리·이름표가 잘리지 않게
-  const feedPad = feedWidthPx() / SCALE;      // 일지 패널이 덮는 오른쪽은 피함
+  const feedPad = 0;                          // 일지·대화 창을 열어도 자리 고정(창이 겹쳐 뜸)
   const left = vr.left + mx;
   const right = Math.max(left, vr.right - mx - feedPad);
   const top = vr.top + mTop;
@@ -1693,6 +1693,8 @@ function positionPanel(v) {
   const hit = v && v._hit;
   const vis = panel.style.visibility;
   panel.style.visibility = "hidden"; panel.hidden = false;   // 크기 측정용
+  // 창 높이는 마을 화면(stage) 안으로 제한한다 — 넘치는 내용은 창 안에서 스크롤.
+  panel.style.maxHeight = Math.max(160, Hc - 16) + "px";
   const cw = panel.offsetWidth, ch = panel.offsetHeight, pad = 8;
   const rightLimit = Wc - feedWidthPx() - pad;   // 일지 패널 영역은 피한다
   let left, top;
@@ -1705,6 +1707,16 @@ function positionPanel(v) {
   top = Math.max(pad, Math.min(top, Hc - ch - pad));
   panel.style.left = left + "px"; panel.style.top = top + "px"; panel.style.right = "auto";
   panel.style.visibility = vis || "";
+}
+
+// 긴 답변·상태 갱신으로 창 크기가 바뀌면 화면 안으로 다시 맞춘다. 아래쪽 캐릭터의 창이
+// 화면 밖으로 늘어나 페이지가 밀려 올라가던 문제 방지(필요한 만큼만 위로 옮김).
+if (typeof ResizeObserver === "function") {
+  let _panelRO = 0;
+  new ResizeObserver(() => {
+    if (panel.hidden || _panelRO) return;
+    _panelRO = requestAnimationFrame(() => { _panelRO = 0; repositionOpenPanel(); });
+  }).observe(panel);
 }
 
 function panelInfoHtml(u) {

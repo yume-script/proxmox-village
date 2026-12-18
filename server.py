@@ -1429,6 +1429,10 @@ def chat_complete(cid, messages):
     payload = {"model": model, "messages": msgs,
                "temperature": chat.get("temperature", 0.6),
                "max_tokens": int(chat.get("max_tokens") or 512), "stream": False}
+    # 추론 모델(예: gemini-3.7-flash): chat.reasoning_effort("low"|"medium"|"high")를 litellm 에 넘긴다.
+    # 생각 토큰도 max_tokens 에 포함되므로 추론 주민은 max_tokens 를 넉넉히(2048 이상) 둔다.
+    if chat.get("reasoning_effort") in ("minimal", "low", "medium", "high"):
+        payload["reasoning_effort"] = chat["reasoning_effort"]
     import urllib.request
     import urllib.error
     headers = {"Content-Type": "application/json"}

@@ -220,6 +220,9 @@ PROXMOX_VILLAGE_LITELLM_MODEL=gpt-4o-mini            # chat.model 없을 때 기
 ```
 
 - `system`(말투·역할)·`model`(이 캐릭터만 다른 모델)은 선택.
+- `reasoning_effort`(`"low"`·`"medium"`·`"high"`): 추론 모델이면 생각을 거쳐 답하게 합니다(litellm 으로 전달).
+  생각 토큰도 `max_tokens` 에 들어가므로 함께 `"max_tokens": 2048` 정도로 늘리세요.
+  예) 비서: `"chat": {"model": "gemini-free3_1", "reasoning_effort": "high", "max_tokens": 2048, "system": "…"}`
 - `context_status: true` 면 **현재 상태(status)**를 대화 맥락에 함께 넘겨, 상태를 아는 채로
   답하게 합니다.
 - 대화는 서버가 대신 litellm 에 물어 답만 돌려줍니다. 대화 내역은 브라우저 세션 동안만

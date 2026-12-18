@@ -11,7 +11,7 @@
   --accent: #6aa0ff;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
+html, body { margin: 0; height: 100%; overflow: hidden; }   /* 팝오버가 커져도 페이지가 스크롤되며 화면이 밀려 올라가지 않게 */
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo",
                "Malgun Gothic", "Noto Sans KR", sans-serif;
@@ -100,7 +100,7 @@ body {
 }
 .banner.warn { background: rgba(232,178,58,.14); color: #ffe6b0; border-bottom-color: rgba(232,178,58,.35); }
 
-#stage { position: relative; flex: 1; min-height: 0; }
+#stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 #village { display: block; width: 100%; height: 100%; }
 
 .panel {

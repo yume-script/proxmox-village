@@ -1577,8 +1577,10 @@ function panelInfoHtml(u) {
     ${rows}`;
 }
 
-// 클릭으로 열기. 대화창이 있는 주민은 [프로필 | 대화] 탭으로 나눠 보여 준다.
-//  - 프로필 탭: 정보(#pinfo) + 내보내기/불러오기 + 실시간 상태(MCP/HTTP)
+// 클릭으로 열기. 주민이 가진 것에 따라 [프로필 | MCP | 대화] 탭으로 나눠 보여 준다
+// (세로로 길게 쌓여 내려가지 않게). 프로필만 있는 주민은 탭 없이 그대로.
+//  - 프로필 탭: 정보(#pinfo) + 내보내기/불러오기
+//  - MCP 탭: 실시간 상태(MCP). HTTP 로 조회하는 주민은 '상태' 탭으로 표시
 //  - 대화 탭: litellm 대화창
 // 정보 영역만 #pinfo 로 감싸, 데이터 갱신(refresh) 때 그 부분만 다시 그리고
 // 상태창·대화 내역은 유지한다(입력 중이던 글이 날아가지 않게).
@@ -1587,23 +1589,25 @@ function openResident(v) {
   stopStatusPoll();
   selectedVk = u._vk;
   const hasChat = u._hasChat && u._cid != null;
-  if (hasChat) {
+  const hasStatus = u._hasStatus && u._cid != null;
+  if (hasChat || hasStatus) {
+    const statusTab = u._statusKind === "mcp" ? "🔌 MCP" : "📡 상태";
     panelBody.innerHTML =
       `<div class="ptabs">
          <button class="ptab active" type="button" data-pane="profile">프로필</button>
-         <button class="ptab" type="button" data-pane="chat">💬 대화</button>
+         ${hasStatus ? `<button class="ptab" type="button" data-pane="status">${statusTab}</button>` : ""}
+         ${hasChat ? `<button class="ptab" type="button" data-pane="chat">💬 대화</button>` : ""}
        </div>
        <div class="ppane" id="pane-profile"><div id="pinfo">${panelInfoHtml(u)}</div></div>
-       <div class="ppane" id="pane-chat" hidden></div>`;
-    const prof = document.getElementById("pane-profile");
-    appendResidentActions(v, prof);
-    appendResidentStatus(v, prof);
-    appendResidentChat(v, document.getElementById("pane-chat"));
+       ${hasStatus ? `<div class="ppane" id="pane-status" hidden></div>` : ""}
+       ${hasChat ? `<div class="ppane" id="pane-chat" hidden></div>` : ""}`;
+    appendResidentActions(v, document.getElementById("pane-profile"));
+    if (hasStatus) appendResidentStatus(v, document.getElementById("pane-status"));
+    if (hasChat) appendResidentChat(v, document.getElementById("pane-chat"));
     wirePanelTabs();
   } else {
     panelBody.innerHTML = `<div id="pinfo">${panelInfoHtml(u)}</div>`;
     appendResidentActions(v, panelBody);
-    appendResidentStatus(v, panelBody);
   }
   panel.hidden = false;
   positionPanel(v);
@@ -1625,15 +1629,16 @@ function showAskConversation(v, question, answer) {
   renderChatLog(cid);
 }
 
-// 프로필/대화 탭 전환 배선.
+// 프로필/MCP(상태)/대화 탭 전환 배선.
 function wirePanelTabs() {
   const tabs = Array.from(panelBody.querySelectorAll(".ptab"));
   for (const t of tabs) t.addEventListener("click", () => {
     const pane = t.getAttribute("data-pane");
     for (const x of tabs) x.classList.toggle("active", x === t);
-    const pp = document.getElementById("pane-profile"), pc = document.getElementById("pane-chat");
-    if (pp) pp.hidden = pane !== "profile";
-    if (pc) pc.hidden = pane !== "chat";
+    for (const name of ["profile", "status", "chat"]) {
+      const el = document.getElementById("pane-" + name);
+      if (el) el.hidden = pane !== name;
+    }
     if (pane === "chat") {
       const log = document.getElementById("pc-log"); if (log) log.scrollTop = log.scrollHeight;
       const inp = document.getElementById("pc-input"); if (inp) inp.focus();

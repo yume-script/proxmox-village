@@ -813,17 +813,15 @@ def get_status_for(cid):
     kind, data = _resolve_cid(cid)
     if kind == "peer":
         url, sub = data
-        return _peer_get_json(url, "/api/status?id=" + urllib.parse.quote(sub), STATUS_TIMEOUT + 2)
+        # 이웃 쪽 주민의 status.timeout 은 여기서 모르므로 최대치까지 기다린다(이웃이 직전 값으로 빨리 답하는 게 보통)
+        return _peer_get_json(url, "/api/status?id=" + urllib.parse.quote(sub), STATUS_TIMEOUT_MAX + 2)
     if kind != "local" or not data:
         return {"ok": False, "error": "없는 주민"}
     e = data
     st = e.get("status") or {}
-    if isinstance(st.get("mcp"), dict):
-        ok, text = mcp_tool_call(st["mcp"], STATUS_TIMEOUT)
-    elif isinstance(st.get("http"), dict):
-        ok, text = http_status_fetch(st["http"], STATUS_TIMEOUT)
-    else:
+    if not isinstance(st.get("mcp"), dict) and not isinstance(st.get("http"), dict):
         return {"ok": False, "error": "상태 설정 없음"}
+    ok, text, stale = _fetch_status(e)
     # status.show 가 있으면 그 필드만 추려 보여 준다(민감한 경로·목록 노출 방지).
     if ok and isinstance(st.get("show"), list):
         text = _apply_show(text, st["show"])
@@ -832,6 +830,8 @@ def get_status_for(cid):
         text = text[:4000]
     out = {"ok": ok, "ts": time.time()}
     out["text" if ok else "error"] = text
+    if ok and stale:
+        out["stale"] = int(stale)   # 방금 조회가 실패/지연돼 직전 성공 값을 보여 줌(몇 초 전 값인지)
     return out
 
 
@@ -1017,15 +1017,90 @@ def _eval_goto(status_cfg, text):
     return {"to": str(target), "mode": mode}
 
 
+# ---- 상태 조회 공통(세부창·재생중 뱃지·narrate·대화 맥락이 함께 씀) ------------
+# 느린 상태 서버(부하가 큰 호스트의 MCP 등)를 견디도록:
+#  - status.timeout(초)으로 주민별 제한 시간(기본 PROXMOX_VILLAGE_STATUS_TIMEOUT)
+#  - 같은 주민 조회는 한 번에 하나만 나가고(세부창과 백그라운드가 겹쳐 부르지 않게),
+#    refresh 주기 안의 결과는 그대로 재사용
+#  - 실패·시간 초과면 STATUS_STALE_MAX 초 안의 직전 성공 값을 대신 돌려준다(⚠ 깜빡임 방지)
+STATUS_STALE_MAX = 300
+STATUS_TIMEOUT_MAX = 60
+_status_raw = {}          # 주민 이름 -> {"ts": 성공 시각, "text": 원문}
+_status_busy = {}         # 주민 이름 -> threading.Event (진행 중인 조회)
+_status_lock = threading.Lock()
+
+
+def _status_timeout(st):
+    try:
+        t = int(st.get("timeout") or STATUS_TIMEOUT)
+    except (ValueError, TypeError):
+        t = STATUS_TIMEOUT
+    return min(STATUS_TIMEOUT_MAX, max(2, t))
+
+
+def _status_refresh(st):
+    try:
+        return max(2, int(st.get("refresh") or 6))
+    except (ValueError, TypeError):
+        return 6
+
+
+def _fetch_status(e):
+    """주민 상태 원문 조회 -> (ok, text, stale초). stale>0 이면 직전 성공 값을 대신 준 것."""
+    st = e.get("status") or {}
+    key = str(e.get("name") or id(e))
+    timeout = _status_timeout(st)
+    now = time.time()
+    with _status_lock:
+        last = _status_raw.get(key)
+        if last and now - last["ts"] < _status_refresh(st) - 0.5:
+            return True, last["text"], 0
+        busy = _status_busy.get(key)
+        mine = busy is None
+        if mine:
+            busy = _status_busy[key] = threading.Event()
+    if not mine:
+        # 누가 이미 묻는 중이면 또 부르지 않는다: 직전 값이 있으면 바로 그것을, 없으면 그 결과를 기다린다
+        if not last:
+            busy.wait(timeout + 1)
+            with _status_lock:
+                last = _status_raw.get(key)
+        if last:
+            age = time.time() - last["ts"]
+            if age < _status_refresh(st) + timeout:
+                return True, last["text"], 0
+            if age < STATUS_STALE_MAX:
+                return True, last["text"], age
+        return False, "상태 조회가 늦어지고 있습니다(시간 초과)", 0
+    try:
+        if isinstance(st.get("mcp"), dict):
+            ok, text = mcp_tool_call(st["mcp"], timeout)
+        elif isinstance(st.get("http"), dict):
+            ok, text = http_status_fetch(st["http"], timeout)
+        else:
+            return False, "상태 설정 없음", 0
+    finally:
+        with _status_lock:
+            _status_busy.pop(key, None)
+        busy.set()
+    if ok:
+        with _status_lock:
+            _status_raw[key] = {"ts": time.time(), "text": text}
+        return True, text, 0
+    with _status_lock:
+        last = _status_raw.get(key)
+    if last and time.time() - last["ts"] < STATUS_STALE_MAX:
+        return True, last["text"], time.time() - last["ts"]
+    return False, text, 0
+
+
 def _probe_status_text(e):
     st = e.get("status") or {}
-    if isinstance(st.get("mcp"), dict):
-        ok, text = mcp_tool_call(st["mcp"], STATUS_TIMEOUT)
-    elif isinstance(st.get("http"), dict):
-        ok, text = http_status_fetch(st["http"], STATUS_TIMEOUT)
-    else:
+    if not isinstance(st.get("mcp"), dict) and not isinstance(st.get("http"), dict):
         return None
-    return text if ok else None
+    ok, text, stale = _fetch_status(e)
+    # 재생중/goto/narrate 판정엔 '지금' 값만 쓴다(직전 값으로 새 일을 했다고 말하지 않게)
+    return text if ok and not stale else None
 
 
 # ---- 상태 변화 → 대화체 한 줄(narrate) -------------------------------------

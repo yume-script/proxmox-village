@@ -290,6 +290,11 @@ def get_apps_snapshot():
                     # 역할(예: 비서=메신저). 브라우저가 '누가 심부름꾼인지' 알게 한다.
                     if c.get("role"):
                         a["role"] = str(c["role"])[:24]
+                if c and c.get("home") == "outside":
+                    a["home"] = "outside"
+                if c and isinstance(c.get("schedule"), str):
+                    a["schedule"] = c["schedule"][:60]
+                if c:
                     # status.live 가 있으면 "지금 재생 중" 같은 상태를 서버가 백그라운드로
                     # 가볍게 확인해 live(true/false)만 실어 준다(머리 위 오버레이용). 세부
                     # 내용(사용자 등)은 내보내지 않는다.
@@ -685,8 +690,92 @@ def _mcp_text_from_result(msg):
     return True, text
 
 
+def _mcp_stdio_call(mcp, timeout):
+    """stdio MCP 서버를 잠깐 띄워 initialize → tools/call 후 종료한다 (ok, text).
+    설정: {"command": "...", "args": [...], "env": {...}, "tool": "...", "args"는 명령 인자이므로
+    도구 인자는 "arguments" 로 준다}. 다른 호스트의 서버는 command 를 ssh 로 감싸면 된다."""
+    import subprocess
+    import select
+    cargs = mcp.get("args")
+    cmd = [str(mcp["command"])] + ([str(a) for a in cargs] if isinstance(cargs, list) else [])
+    tool = mcp.get("tool")
+    if not tool:
+        return False, "mcp 설정에 tool 이 없습니다"
+    targs = mcp.get("arguments") or (cargs if isinstance(cargs, dict) else {})
+    env = dict(os.environ)
+    for k, v in (mcp.get("env") or {}).items():
+        env[str(k)] = str(v)
+    try:
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+    except OSError as e:
+        return False, f"MCP 실행 실패: {type(e).__name__}"
+    deadline = time.time() + timeout
+    buf = b""
+
+    def send(obj):
+        p.stdin.write((json.dumps(obj) + "\n").encode("utf-8"))
+        p.stdin.flush()
+
+    def recv(want_id):
+        nonlocal buf
+        while True:
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                try:
+                    msg = json.loads(line.decode("utf-8", "replace"))
+                except ValueError:
+                    continue   # 서버가 stdout 에 찍는 잡음은 건너뜀
+                if isinstance(msg, dict) and msg.get("id") == want_id:
+                    return msg
+            left = deadline - time.time()
+            if left <= 0:
+                raise TimeoutError
+            r, _, _ = select.select([p.stdout], [], [], left)
+            if not r:
+                raise TimeoutError
+            chunk = os.read(p.stdout.fileno(), 65536)
+            if not chunk:
+                raise EOFError
+            buf += chunk
+
+    try:
+        send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                         "clientInfo": {"name": "proxmox-village", "version": "1"}}})
+        recv(1)
+        send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        send({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+              "params": {"name": tool, "arguments": targs}})
+        return _mcp_text_from_result(recv(2))
+    except TimeoutError:
+        return False, "MCP(stdio) 응답 시간 초과"
+    except (EOFError, BrokenPipeError):
+        return False, "MCP(stdio) 서버가 응답 없이 종료됨"
+    except Exception as e:  # noqa: BLE001
+        return False, f"MCP(stdio) 호출 실패: {type(e).__name__}"
+    finally:
+        try:
+            p.stdin.close()
+        except Exception:
+            pass
+        try:
+            p.wait(timeout=2)
+        except Exception:
+            try:
+                os.killpg(p.pid, 9)
+            except Exception:
+                p.kill()
+            try:
+                p.wait(timeout=2)
+            except Exception:
+                pass
+
+
 def mcp_tool_call(mcp, timeout):
     """MCP 서버의 tool 을 호출해 (ok, text). 세션은 짧게 캐시하고 실패 시 1회 재초기화."""
+    if mcp.get("command"):
+        return _mcp_stdio_call(mcp, timeout)
     url = mcp.get("url")
     tool = mcp.get("tool")
     if not url or not tool:

@@ -136,6 +136,8 @@ def load_apps(path):
                      "char": e.get("char"), "desc": e.get("desc", ""),
                      "hue": e.get("hue"), "match": matches,
                      "virtual": virtual, "role": e.get("role"),
+                     # home:"outside" — 평소 외곽에서 지내는 주민(크론 작업 등), schedule — 표시용 일정 문자열
+                     "home": e.get("home"), "schedule": e.get("schedule"),
                      "show_down": e.get("show_down", True),
                      # 생활 연출(표시 전용, 읽기 전용): 다른 캐릭터로 전달·머리 위 오버레이.
                      "links": pick("links"), "overlay": pick("overlay"),

@@ -8,6 +8,7 @@
 # - 종료 코드는 원래 명령의 것을 그대로 돌려준다.
 # - 마을 주소: VILLAGE_URL (기본 http://192.168.0.26:8770). /etc/village-cron.env 가 있으면 읽는다.
 # - 마을 화면: cron_start → 주민이 외곽에서 들어와 일함, cron_done → 비서에게 보고 후 외곽으로.
+#   보고(성공/실패·걸린 시간·출력 마지막 줄)는 마을 서버에 7일 보관되어 대화 창에 남는다.
 
 [ -r /etc/village-cron.env ] && . /etc/village-cron.env
 VILLAGE_URL="${VILLAGE_URL:-http://192.168.0.26:8770}"
@@ -40,14 +41,23 @@ HOST=$(hostname 2>/dev/null || echo "?")
 _post cron_start "⏰" "${HOST}에서 일 시작할게요!"
 
 START=$(date +%s)
-sh -c "$CMD"
+# 출력은 그대로 내보내되(cron 메일·로그 동작 유지), 보고에 쓸 마지막 줄을 얻으려고 임시 파일에 받는다.
+# (stdout/stderr 는 한 줄기로 합쳐져 작업이 끝난 뒤 한꺼번에 나온다.)
+OUT=$(mktemp 2>/dev/null || echo "/tmp/village-cron.$$")
+sh -c "$CMD" >"$OUT" 2>&1
 RC=$?
+cat "$OUT"
+# 마지막 '내용 있는' 줄(공백만 있는 줄 제외), 140자까지. 작업이 자체 로그로 돌리면 비어 있다.
+LAST=$(grep -v '^[[:space:]]*$' "$OUT" 2>/dev/null | tail -n 1 | tr -d '\000-\037' | cut -c1-140)
+rm -f "$OUT"
 SEC=$(( $(date +%s) - START ))
 if [ "$SEC" -ge 120 ]; then DUR="$((SEC / 60))분 $((SEC % 60))초"; else DUR="${SEC}초"; fi
+TAIL=""
+[ -n "$LAST" ] && TAIL=" · 마지막 출력: ${LAST}"
 
 if [ "$RC" -eq 0 ]; then
-    _post cron_done "✅" "${HOST} 작업 끝났어요 (${DUR})"
+    _post cron_done "✅" "${HOST}에서 다 했어요 (${DUR})${TAIL}"
 else
-    _post cron_done "⚠️" "${HOST} 작업이 실패했어요 (종료 코드 ${RC}, ${DUR})"
+    _post cron_done "⚠️" "${HOST}에서 실패했어요 (종료 코드 ${RC}, ${DUR})${TAIL}"
 fi
 exit "$RC"

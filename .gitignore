@@ -7,3 +7,4 @@ roster.json
 apps.json
 apps.d/*.json
 !apps.d/*.example.json
+reports.json

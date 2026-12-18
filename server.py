@@ -362,6 +362,55 @@ _event_seq = 0
 EVENT_MAX = 120         # 보관 최대 개수
 EVENT_TTL = 120         # 이보다 오래된 이벤트는 버린다(초)
 EVENT_BODY_MAX = 4096   # 요청 본문 상한(바이트)
+# 이벤트 id 에 서버 시작 시각을 넣어, 재시작 뒤 번호가 다시 1부터 시작해도 겹치지 않게 한다.
+_EVENT_BOOT = format(int(time.time()), "x")
+
+# 크론 주민의 '비서에게 보고'(kind=cron_done)는 이벤트(2분)보다 오래 남긴다. 화면을 안 보고
+# 있을 때 들어온 보고도 나중에 대화 창에서 볼 수 있게 파일(reports.json)에 최근 것만 보관한다.
+REPORT_KINDS = ("cron_done",)
+REPORT_MAX = 300
+REPORT_TTL = 7 * 86400
+REPORTS_PATH = os.getenv("PROXMOX_VILLAGE_REPORTS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "reports.json"))
+_reports_lock = threading.Lock()
+
+
+def _load_reports():
+    try:
+        with open(REPORTS_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+        return [r for r in data if isinstance(r, dict) and r.get("id")] if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+_reports = _load_reports()
+
+
+def _save_reports_locked():
+    tmp = REPORTS_PATH + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(_reports, f, ensure_ascii=False)
+        os.replace(tmp, REPORTS_PATH)
+    except OSError:
+        pass
+
+
+def _add_report(ev):
+    cutoff = time.time() - REPORT_TTL
+    with _reports_lock:
+        _reports.append(dict(ev))
+        del _reports[:max(0, len(_reports) - REPORT_MAX)]
+        while _reports and _reports[0]["ts"] < cutoff:
+            _reports.pop(0)
+        _save_reports_locked()
+
+
+def get_reports_snapshot(since=0.0):
+    cutoff = max(float(since or 0), time.time() - REPORT_TTL)
+    with _reports_lock:
+        out = [r for r in _reports if r.get("ts", 0) > cutoff]
+    return {"ok": True, "reports": out}
 
 # 외부(RSS 게이트웨이 등)가 보내는 '편지' 수신. 아무나 못 넣게 토큰이 필요하며,
 # 토큰(PROXMOX_VILLAGE_MAIL_TOKEN)이 설정되지 않으면 엔드포인트는 비활성이다.
@@ -381,7 +430,7 @@ def add_event(d):
     host = socket.gethostname()
     with _events_lock:
         _event_seq += 1
-        ev = {"id": f"{host}:{_event_seq}", "ts": now,
+        ev = {"id": f"{host}:{_EVENT_BOOT}:{_event_seq}", "ts": now,
               "from": _clip(d.get("from")), "to": _clip(d.get("to")),
               "kind": _clip(d.get("kind"), 24), "icon": _clip(d.get("icon"), 8),
               # say/reply 는 일지·대화창에 전문을 쌓기 위해 넉넉히 둔다(말풍선은 클라이언트가 줄임).
@@ -392,6 +441,8 @@ def add_event(d):
         del _events[:max(0, len(_events) - EVENT_MAX)]
         while _events and _events[0]["ts"] < cutoff:
             _events.pop(0)
+    if ev["kind"] in REPORT_KINDS:
+        _add_report(ev)
     return ev
 
 
@@ -1630,6 +1681,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/apps":
             self._send(200, json.dumps(get_apps_snapshot(), ensure_ascii=False),
+                       "application/json; charset=utf-8")
+            return
+        if path == "/api/reports":
+            from urllib.parse import parse_qs, urlparse
+            try:
+                since = float((parse_qs(urlparse(self.path).query).get("since") or ["0"])[0])
+            except ValueError:
+                since = 0.0
+            self._send(200, json.dumps(get_reports_snapshot(since), ensure_ascii=False),
                        "application/json; charset=utf-8")
             return
         if path == "/api/events":

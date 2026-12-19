@@ -21,18 +21,20 @@ const CHARS = [
   "ad_priest", "ad_berserk", "ad_spirit", "ad_captain", "ad_rookie",
   "ad_fox", "ad_hunter", "ad_maid", "ad_cook", "ad_clerk",
   "ad_noble", "ad_dragon", "ad_cat", "ad_ranger", "ad_amazon",
+  "ad_cat_female", "ad_sword_female", "ad_animal_cat", "ad_animal_dog",
 ];
 // 고유 배정 순서: 이름 붙은 주민은 설정의 char 를 쓰되(겹치면 뒤의 것은 다시 배정),
 // 비어 있거나 겹친 주민·자동(top 프로세스) 주민은 아래 순서로 '아직 아무도 안 쓰는' 캐릭터를
 // 받는다. 여성 캐릭터 → 성별이 모호한 캐릭터 → 그 외 순. 마을 안에서 캐릭터는 절대 겹치지 않는다:
-// 30종을 다 쓰면 남는 '자동(top 프로세스)' 주민은 캐릭터가 빌 때까지 숨긴다(바쁜 프로세스 우선).
+// 34종을 다 쓰면 남는 '자동(top 프로세스)' 주민은 캐릭터가 빌 때까지 숨긴다(바쁜 프로세스 우선).
 const CHAR_PREF = [
   "ad_maid", "ad_mage", "ad_goddess", "ad_fox", "ad_amazon", "ad_dancer", "ad_priest", "ad_rookie",
   "ad_clerk", "ad_elf", "ad_alche", "ad_support", "ad_cook", "ad_smith", "ad_darkmg", "ad_paladin",
-  "ad_noble",                                              // 여성 17
+  "ad_noble", "ad_cat_female", "ad_sword_female",          // 여성 19
   "ad_hunter", "ad_spirit", "ad_dragon",                   // 모호
   "ad_bard", "ad_ranger", "ad_cat", "ad_spear", "ad_rogue", "ad_sword",
   "ad_captain", "ad_warrior", "ad_beast", "ad_berserk",
+  "ad_animal_cat", "ad_animal_dog",                        // 동물
 ];
 const autoChar = new Map();         // vk -> 자동 배정된 캐릭터(주민이 있는 동안 유지)
 function assignChars(units) {
@@ -65,7 +67,7 @@ function assignChars(units) {
     if (overflow.has(vk) || !units.some((u) => u._vk === vk)) autoChar.delete(vk);
   }
   if (overflow.size && overflow.size !== assignChars._lastOverflow) {
-    console.info(`[village] 캐릭터 30종을 모두 써서 자동 주민 ${overflow.size}명을 숨겼습니다(중복 금지)`);
+    console.info(`[village] 캐릭터 ${CHARS.length}종을 모두 써서 자동 주민 ${overflow.size}명을 숨겼습니다(중복 금지)`);
   }
   assignChars._lastOverflow = overflow.size;
   return overflow;

@@ -29,12 +29,13 @@ SSH 접속**(호스트의 `village-ctl.sh top`에 묶인 키)을 그대로 재�
 ```
 
 - `type`: docker·app·bot·cron·rclone·media·proxmox·db·web·process (명패 아이콘)
-- `char`: 던전·판타지 캐릭터 30종 중 하나(생략 시 이름 해시로 자동 배정) —
+- `char`: 던전·판타지 캐릭터 34종 중 하나(생략 시 이름 해시로 자동 배정) —
   `ad_sword`, `ad_goddess`, `ad_smith`, `ad_mage`, `ad_elf`, `ad_support`, `ad_warrior`,
   `ad_rogue`, `ad_paladin`, `ad_bard`, `ad_alche`, `ad_beast`, `ad_spear`, `ad_darkmg`,
   `ad_dancer`, `ad_priest`, `ad_berserk`, `ad_spirit`, `ad_captain`, `ad_rookie`,
   `ad_fox`, `ad_hunter`, `ad_maid`, `ad_cook`, `ad_clerk`, `ad_noble`, `ad_dragon`,
-  `ad_cat`, `ad_ranger`, `ad_amazon`.
+  `ad_cat`, `ad_ranger`, `ad_amazon`, `ad_cat_female`, `ad_sword_female`,
+  `ad_animal_cat`, `ad_animal_dog`.
   `hide`: true 면 숨김
 - `roster.json` 은 각자 환경용이라 저장소에 올라가지 않습니다(`.gitignore`).
 
@@ -200,7 +201,7 @@ crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민
 
 설정의 `char` 가 겹치면 뒤에 나온 주민은 다른 캐릭터를 받고(콘솔에 경고), `char` 가 없는 주민과
 자동(top 프로세스) 주민은 아무도 안 쓰는 캐릭터를 **여성 → 성별 모호 → 그 외** 순으로 받습니다.
-30종을 다 쓰면 남는 자동 주민은 캐릭터가 빌 때까지 숨깁니다(바쁜 프로세스 우선).
+34종을 다 쓰면 남는 자동 주민은 캐릭터가 빌 때까지 숨깁니다(바쁜 프로세스 우선).
 
 ### 대화 — `chat` (litellm, OpenAI 호환 프록시)
 
@@ -368,7 +369,7 @@ PROXMOX_VILLAGE_HOST=0.0.0.0 python3 run.py --no-browser
 
 ## 아트
 
-- **캐릭터(던전·판타지 치비 30종)**는 프로젝트 소유자가 제공한 레퍼런스 아트에서
+- **캐릭터(던전·판타지 치비 34종)**는 프로젝트 소유자가 제공한 레퍼런스 아트에서
   각 캐릭터를 잘라 배경을 투명 처리하고 7자세로 가공한 것입니다.
   가공 스크립트: `scripts/sprites_from_reference.py`
   (`python3 scripts/sprites_from_reference.py <cells_dir> web/art`).

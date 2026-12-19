@@ -301,13 +301,21 @@ function mkChar(ov, key) {
   return (ov && CHARS.includes(ov)) ? ov : CHARS[hashInt(key) % CHARS.length];
 }
 
+// 누구를 보일지(서버 env PROXMOX_VILLAGE_SHOW_NO_CHAR / _SHOW_AUTO → /api/apps 의 display).
+// 기본은 둘 다 숨김. /api/apps 가 잠깐 실패해도 직전 값을 유지해 주민이 깜빡이지 않게 한다.
+let DISPLAY = { show_no_char: false, show_auto: false };
+const hasChar = (c) => !!c && CHARS.includes(c);
+
 function buildResidents(top, appsData) {
   const units = [];
   const appHosts = new Set();
+  if (appsData && appsData.display) DISPLAY = Object.assign({}, DISPLAY, appsData.display);
+  const showNoChar = DISPLAY.show_no_char === true, showAuto = DISPLAY.show_auto === true;
 
   // 1) 앱 수집기 주민 (항상 이름 있음; 멈춘 앱도 표시)
   for (const a of ((appsData && appsData.apps) || [])) {
     if (a.host) appHosts.add(String(a.host).toLowerCase());
+    if (!showNoChar && !hasChar(a.char)) continue;        // char 없는 앱 주민 숨김(기본)
     units.push({
       _vk: `app||${a.host || ""}||${a.name}`,
       _name: a.name, _base: a.name, _type: a.type || "app", _desc: a.desc || "",
@@ -336,7 +344,7 @@ function buildResidents(top, appsData) {
   // 2) top 프로세스 주민. 같은 표시 이름(= 로스터 이름 또는 프로세스 이름)끼리는
   //    한 명으로 묶어 ×N 으로 보여 준다(예: rclone 3개 → "백업요정 rclone ×3").
   const groups = new Map();   // key(표시이름) -> 집계
-  for (const p of ((top && top.processes) || [])) {
+  for (const p of (showAuto && top && top.processes) || []) {   // 자동 주민 숨김(기본)
     const ov = applyRoster(p);
     if (ov && ov.hide) continue;
     if (ROSTER_ONLY_NAMED && !ov) continue;   // 화이트리스트: 이름 붙인 주민만(내 앱은 아래 별도)

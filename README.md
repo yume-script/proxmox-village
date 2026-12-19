@@ -39,7 +39,19 @@ SSH 접속**(호스트의 `village-ctl.sh top`에 묶인 키)을 그대로 재�
   `hide`: true 면 숨김
 - `roster.json` 은 각자 환경용이라 저장소에 올라가지 않습니다(`.gitignore`).
 
+### 누구를 보일지 — 기본은 `char` 를 지정한 주민만
+
+기본값으로 마을에는 **`char` 를 지정한 주민만** 나옵니다. 아래 두 환경변수로 켤 수 있습니다
+(`/etc/proxmox-village.env`, 바꾼 뒤 서비스 재시작).
+
+| 변수 | 기본 | 뜻 |
+|---|---|---|
+| `PROXMOX_VILLAGE_SHOW_NO_CHAR` | `0` | `1` 이면 apps.json 에서 `char` 가 없는(또는 없는 캐릭터 이름을 적은) 주민도 보입니다. 이때 캐릭터는 자동 배정됩니다. |
+| `PROXMOX_VILLAGE_SHOW_AUTO` | `0` | `1` 이면 호스트 `top` 프로세스로 자동 생성되는 주민을 보입니다(캐릭터 자동 배정). |
+
 ### "보여줄 것만" 보기 — 화이트리스트(`only_named`)
+
+> 자동(top 프로세스) 주민은 `PROXMOX_VILLAGE_SHOW_AUTO=1` 일 때만 나옵니다.
 
 호스트 `top` 은 모든 프로세스(python·nginx·containerd·pveproxy_worker…)를 주어서
 마을이 시끄러울 수 있습니다. `roster.json` 최상단에 `"only_named": true` 를 넣으면
@@ -202,6 +214,7 @@ crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민
 설정의 `char` 가 겹치면 뒤에 나온 주민은 다른 캐릭터를 받고(콘솔에 경고), `char` 가 없는 주민과
 자동(top 프로세스) 주민은 아무도 안 쓰는 캐릭터를 **여성 → 성별 모호 → 그 외** 순으로 받습니다.
 34종을 다 쓰면 남는 자동 주민은 캐릭터가 빌 때까지 숨깁니다(바쁜 프로세스 우선).
+(단, 기본값에선 `char` 없는 주민·자동 주민 자체를 숨깁니다 — 위 "누구를 보일지" 참고.)
 
 ### 대화 — `chat` (litellm, OpenAI 호환 프록시)
 
@@ -432,6 +445,8 @@ PROXMOX_VILLAGE_TOP_CMD="cat sample_top.txt" python3 run.py
 | `PROXMOX_VILLAGE_HOST` | `127.0.0.1` | 바인드 주소. 기본은 로컬에서만 접속 가능. |
 | `PROXMOX_VILLAGE_TTL` | `3` | `top` 캐시 수명(초). 창을 여러 개 열어도 이 간격보다 자주 ssh하지 않습니다. |
 | `PROXMOX_VILLAGE_SSH_TIMEOUT` | `5` | ssh 연결 제한(초). |
+| `PROXMOX_VILLAGE_SHOW_NO_CHAR` | `0` | `1` 이면 apps.json 의 `char` 없는 주민도 보임(캐릭터 자동 배정). 기본은 숨김. |
+| `PROXMOX_VILLAGE_SHOW_AUTO` | `0` | `1` 이면 top 프로세스 자동 주민을 보임. 기본은 숨김. |
 | `PROXMOX_VILLAGE_APP_PEERS` | — | 다른 컨테이너 수집기 **베이스 URL** 목록(콤마 구분, 예: `http://192.168.0.31:8770`). `/api/apps` 는 서버가 붙입니다(실수로 붙여 써도 됨). 각 peer 의 앱을 합칩니다. |
 
 `PROXMOX_VILLAGE_SSH`가 없으면 `STATUS_HOST_SSH`, `PORING_LOADSHED_ZEEPS_SSH` 순으로 찾습니다

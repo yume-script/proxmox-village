@@ -21,6 +21,8 @@ Proxmox 호스트에서 지금 돌고 있는 "프로세스"를 마을 주민으�
   PROXMOX_VILLAGE_TTL     top 캐시 수명 초 (기본 3). 같은 창을 여러 개 열어도 이 간격보다
                           자주 ssh하지 않는다.
   PROXMOX_VILLAGE_SSH_TIMEOUT  ssh 연결 제한 초 (기본 5)
+  PROXMOX_VILLAGE_SHOW_NO_CHAR  apps.json 에서 char 가 없는(또는 없는 캐릭터 이름인) 주민도 보일지 (기본 0 = 숨김)
+  PROXMOX_VILLAGE_SHOW_AUTO     top 프로세스로 자동 생성되는 주민을 보일지 (기본 0 = 숨김)
 
 [캐릭터 상태·대화 (선택)]
   roster.json 의 주민에 status / chat 를 넣으면 세부창에 '현재 상태'(MCP/HTTP)와
@@ -92,11 +94,24 @@ def _clean_env(key: str) -> str:
     return re.split(r"\s+#", os.getenv(key, ""), maxsplit=1)[0].strip().strip("'\"")
 
 
+def _bool_env(key: str, default: bool) -> bool:
+    v = _clean_env(key).lower()
+    if not v:
+        return default
+    return v not in ("0", "false", "no", "off")
+
+
 PORT = _int_env("PROXMOX_VILLAGE_PORT", 8770)
 BIND_HOST = os.getenv("PROXMOX_VILLAGE_HOST", "127.0.0.1").strip() or "127.0.0.1"
 CACHE_TTL = max(1, _int_env("PROXMOX_VILLAGE_TTL", 3))
 SSH_TIMEOUT = max(2, _int_env("PROXMOX_VILLAGE_SSH_TIMEOUT", 5))
 TOP_CMD = os.getenv("PROXMOX_VILLAGE_TOP_CMD", "").strip()
+# 마을에 누구를 보일지. 기본은 'char 를 지정한 주민만'(자동 주민·char 없는 주민 숨김).
+# 브라우저가 주민을 만들므로 /api/apps 응답의 display 로 내려 준다.
+DISPLAY = {
+    "show_no_char": _bool_env("PROXMOX_VILLAGE_SHOW_NO_CHAR", False),
+    "show_auto": _bool_env("PROXMOX_VILLAGE_SHOW_AUTO", False),
+}
 # 다른 컨테이너에서 도는 앱 수집기(같은 앱)의 주소들. 각자 자기 /proc 만 보므로,
 # 메인 마을이 이웃 컨테이너의 /api/apps 를 받아 합친다. 예:
 #   PROXMOX_VILLAGE_APP_PEERS="http://192.168.0.27:8770,http://plex01:8770"
@@ -345,6 +360,7 @@ def get_apps_snapshot():
             if peer_apps:
                 payload["apps"].extend(peer_apps)
             peers.append(info)
+        payload["display"] = DISPLAY
         _apps_cache["ts"] = now
         _apps_cache["payload"] = payload
         return payload

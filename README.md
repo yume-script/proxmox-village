@@ -189,6 +189,15 @@ stdio 에서는 `args` 가 **명령 인자**이고, 도구 인자는 `arguments`
 이름만 적어 띄울 수 있습니다. 비밀값은 봇 `.env`(없으면 `/etc/village-mcp.env`)에만 두고 apps.json 에는 남지 않습니다.
 `admin_only` 서버는 띄우지 않습니다. 다른 컨테이너에서는 `"command": "ssh", "args": ["-o","BatchMode=yes","root@<etc>","/usr/local/bin/village-mcp","tautulli"]`.
 
+### 외곽 순찰 주민 — patrol
+
+```json
+{ "name": "rclone", "type": "rclone", "char": "ad_animal_cat", "virtual": true, "home": "outside",
+  "patrol": { "top_match": ["rclone"] }, "desc": "구글 드라이브로 파일을 실어 나르는 고양이" }
+```
+
+호스트 top 프로세스 이름 부분일치(대소문자 무시)로 CPU 합을 구해 그만큼 빠르게 외곽 순환 길을 돕니다(0.5% 미만이면 멈춰 쉼). 자동 주민 숨김(SHOW_AUTO)과 무관하게 항상 동작하며, 외곽은 평소 화면 밖이라 축소(−)하면 보입니다. 순찰 주민은 마우스로 끌어 옮길 수 없습니다.
+
 ### crontab 작업 주민 — `home: "outside"` + `scripts/village-cron`
 
 crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민으로 적고, crontab 줄을 `village-cron` 으로 감쌉니다.

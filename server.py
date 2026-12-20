@@ -307,6 +307,12 @@ def get_apps_snapshot():
                         a["role"] = str(c["role"])[:24]
                 if c and c.get("home") == "outside":
                     a["home"] = "outside"
+                if c and isinstance(c.get("patrol"), dict):
+                    tm = c["patrol"].get("top_match")
+                    if isinstance(tm, str): tm = [tm]
+                    if isinstance(tm, list):
+                        pat = [str(x).strip()[:40] for x in tm if str(x).strip()]
+                        if pat: a["patrol"] = {"top_match": pat[:5]}
                 if c and isinstance(c.get("schedule"), str):
                     a["schedule"] = c["schedule"][:60]
                 if c:

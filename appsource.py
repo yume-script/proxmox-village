@@ -107,8 +107,14 @@ def load_apps(path):
     import os
     try:
         with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
+            # 줄 맨 앞이 '#' 인 줄은 주석으로 보고 건너뛴다(항목을 잠깐 끄는 용도).
+            text = "".join(ln for ln in f if not ln.lstrip().startswith("#"))
+        data = json.loads(text)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as e:
+        import sys
+        print(f"[appsource] {path} 를 읽지 못해 앱 주민을 비웁니다: {e}", file=sys.stderr, flush=True)
         return []
     base_dir = os.path.dirname(os.path.abspath(path))
     items = data.get("apps", data) if isinstance(data, dict) else data
@@ -138,6 +144,8 @@ def load_apps(path):
                      "virtual": virtual, "role": e.get("role"),
                      # home:"outside" — 평소 외곽에서 지내는 주민(크론 작업 등), schedule — 표시용 일정 문자열
                      "home": e.get("home"), "schedule": e.get("schedule"),
+                     # patrol:{"top_match":[...]} — 호스트 top 부하만큼 외곽 순환 길을 도는 주민
+                     "patrol": e.get("patrol"),
                      "show_down": e.get("show_down", True),
                      # 생활 연출(표시 전용, 읽기 전용): 다른 캐릭터로 전달·머리 위 오버레이.
                      "links": pick("links"), "overlay": pick("overlay"),

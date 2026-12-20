@@ -83,6 +83,29 @@ const BG_LOGICAL_W = 1672 / VILLAGE_FRAC;   // 배경 전체의 논리 폭(마�
 let VX = 0, VY = 0;                 // 전체 배경 안에서 마을 영역의 좌상단(resize에서 계산)
 // 우체통 위치(마을 좌표 기준) — 편지가 오면 여기에 이펙트를 그린다(배경 그림의 빨간 우체통).
 const MAILBOX_R = { fx: 0.65, fy: 0.4835 };   // 마을 영역 가로·세로 비율
+// 마을 외곽 순환 길(배경 전체 가로·세로 비율). 네 모서리 동상 광장을 잇는 바깥 길.
+const PATROL_PATH = [[0.135,0.22],[0.2,0.17],[0.5,0.165],[0.8,0.17],[0.865,0.22],[0.87,0.5],[0.865,0.78],[0.8,0.845],[0.5,0.85],[0.2,0.845],[0.135,0.78],[0.13,0.5]];
+function patrolPts() { return PATROL_PATH.map(p => ({ x: p[0]*BGW, y: p[1]*BGH })); }
+function patrolLen() {
+  const pts = patrolPts(); let l = 0;
+  for(let i=0; i<pts.length; i++) { const a=pts[i], b=pts[(i+1)%pts.length]; l += Math.hypot(b.x-a.x, b.y-a.y); }
+  return l;
+}
+function patrolPoint(s) {
+  const pts = patrolPts(); const len = patrolLen(); s = ((s % len) + len) % len;
+  let d = 0;
+  for(let i=0; i<pts.length; i++) {
+    const a=pts[i], b=pts[(i+1)%pts.length], seg = Math.hypot(b.x-a.x, b.y-a.y);
+    if (d + seg >= s) {
+      const p = (s - d) / seg;
+      return { wx: a.x + (b.x-a.x)*p, wy: a.y + (b.y-a.y)*p, dir: Math.sign(b.x-a.x) };
+    }
+    d += seg;
+  }
+  return { wx: pts[0].x, wy: pts[0].y, dir: 1 };
+}
+function patrolSpeed(cpu) { return cpu < 0.5 ? 0 : Math.min(360, 40 + cpu * 4); }
+
 // 우체통의 월드(배경) 좌표.
 function mailboxWorld() {
   return { x: VX + BGW * VILLAGE_FRAC * MAILBOX_R.fx, y: VY + BGH * VILLAGE_FRAC * MAILBOX_R.fy };
@@ -316,7 +339,7 @@ function buildResidents(top, appsData) {
   for (const a of ((appsData && appsData.apps) || [])) {
     if (a.host) appHosts.add(String(a.host).toLowerCase());
     if (!showNoChar && !hasChar(a.char)) continue;        // char 없는 앱 주민 숨김(기본)
-    units.push({
+    const u = {
       _vk: `app||${a.host || ""}||${a.name}`,
       _name: a.name, _base: a.name, _type: a.type || "app", _desc: a.desc || "",
       _charReq: a.char || "", _char: null,
@@ -326,6 +349,7 @@ function buildResidents(top, appsData) {
       _app: true, running: !!a.running, instances: a.instances || 0, _host: a.host || "",
       cpu_percent: a.cpu_percent || 0,
       _links: normLinks(a.links), _overlay: normOverlay(a.overlay),
+      _patrol: !!a.patrol, patrol: a.patrol,
       _cid: (a.cid != null) ? String(a.cid) : null,       // 통합 상태/대화 조회용 식별자
       _role: a.role ? String(a.role) : "",                 // 역할(secretary=비서/메신저)
       _hasStatus: !!a.has_status, _hasChat: !!a.has_chat,
@@ -338,7 +362,24 @@ function buildResidents(top, appsData) {
         ? { to: String(a.goto.to), mode: (a.goto.mode === "visit" ? "visit" : "beside") } : null,
       _state: effState(a.running, a.cpu_percent, a.live),
       _prio: 0,
-    });
+    };
+    if (a.patrol && Array.isArray(a.patrol.top_match)) {
+      const pats = a.patrol.top_match.map(x => String(x).toLowerCase());
+      let cpuP = 0, nP = 0;
+      for (const p of ((top && top.processes) || [])) {
+        const pn = (p.name || "").toLowerCase();
+        if (pats.some(pat => pn.includes(pat))) {
+          cpuP += p.cpu_percent || 0;
+          nP += 1;
+        }
+      }
+      u.cpu_percent = cpuP;
+      u.running = true;
+      u.instances = nP;
+      u._state = effState(true, cpuP, false);
+      u._patrol = true;
+    }
+    units.push(u);
   }
 
   // 2) top 프로세스 주민. 같은 표시 이름(= 로스터 이름 또는 프로세스 이름)끼리는
@@ -440,6 +481,7 @@ function buildResidents(top, appsData) {
   // 슬롯 번호 → 좌표(슬롯 수를 넘으면 바깥 링으로 밀어 배치).
   // 사용자가 마우스로 옮긴 위치(customPos)가 있으면 그걸 우선한다.
   for (const [vk, v] of residents) {
+    if (v.unit && v.unit._patrol) { const p = patrolPoint(v.patrolS || 0); v.wx = p.wx; v.wy = p.wy; continue; }
     const ex = outside.get(vk);
     if (ex) { v.wx = ex.wx; v.wy = ex.wy; continue; }   // 외곽에 나가 있으면 그 자리 유지
     // host top 프로세스로 자동 생성된 주민(=앱 아님)은 늘 마을 외곽 띠에만 머문다.
@@ -664,6 +706,16 @@ function homePos(v) {
 }
 // 현재 렌더 위치/상태: 이동 애니메이션 중이면 보간(걷는 모습), 아니면 심부름 위치.
 function residentPos(v, now) {
+  if (v.unit && v.unit._patrol && v.unit._state !== "down") {
+    const last = v.patrolT || now; v.patrolT = now;
+    const dt = Math.min(0.25, Math.max(0, (now - last) / 1000));
+    const sp = patrolSpeed(v.unit.cpu_percent || 0);
+    if (v.patrolS == null) v.patrolS = (hashInt(v.unit._vk) % 1000) / 1000 * patrolLen();
+    v.patrolS += sp * dt;
+    const p = patrolPoint(v.patrolS);
+    v.wx = p.wx; v.wy = p.wy;
+    return { wx: p.wx, wy: p.wy, moving: sp > 0, talking: false, dir: p.dir };
+  }
   const m = v.moveAnim;
   if (m) {
     const p = (now - m.start) / m.dur;
@@ -726,6 +778,7 @@ function callBackAll() {
 // 외곽에 있는가? apps.json 주민이 아니면(=host top 프로세스로 자동 생성된 주민) 항상 외곽에서만
 // 지낸다. apps.json 주민은 사용자가 수동으로 내보냈을 때(outside 에 등록)만 외곽으로 친다.
 function isOutside(v) {
+  if (v && v.unit && v.unit._patrol) return true;
   if (v && v.unit && v.unit._home === "outside" && !v.cronActive) return true;
   return !!(v && v.unit && (!v.unit._app || outside.has(v.unit._vk)));
 }
@@ -1687,8 +1740,10 @@ window.addEventListener("mousemove", (e) => {
   v.courier = null;                               // 옮기는 중엔 심부름 취소
   v.wx = toWorldX(mx + drag.dx);
   v.wy = toWorldY(my + drag.dy);
-  customPos.set(v.unit._vk, { wx: v.wx, wy: v.wy });
-  canvas.style.cursor = "grabbing";
+  if (!v.unit._patrol) {
+    customPos.set(v.unit._vk, { wx: v.wx, wy: v.wy });
+    canvas.style.cursor = "grabbing";
+  }
 });
 window.addEventListener("mouseup", () => {
   if (pan) {

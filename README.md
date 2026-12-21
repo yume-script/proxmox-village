@@ -553,6 +553,24 @@ curl -X POST https://내빌리지/api/mail \
 > 참고: 이벤트는 서버에 약 120초만 보관되고 브라우저가 폴링해 받습니다. 아무도 마을을 열어 두지
 > 않은 동안 온 편지는 그 브라우저에는 안 뜰 수 있습니다(디스코드 등 다른 알림은 그대로 유지).
 
+### G.A.S통신 — 앱스 스크립트 입력을 비서에게 보고
+
+구글 앱스 스크립트(GAS) 등에서 `POST /api/gas` 로 소식을 보내면, "G.A.S통신" 주민이 마을로
+걸어 들어와 비서에게 보고하고 대화 창에 기록을 남깁니다.
+
+```bash
+curl -X POST https://내빌리지/api/gas \
+  -H 'Content-Type: application/json' -H 'X-Village-Token: 토큰' \
+  -d '{"title":"알림","text":"내용","source":"GAS","link":"https://..."}'
+```
+
+- `apps.json` 에 아래 주민을 추가하세요:
+  ```json
+  { "name": "G.A.S통신", "type": "bot", "char": "ad_bard", "virtual": true, "desc": "구글 앱스 스크립트 통신 담당" }
+  ```
+- `PROXMOX_VILLAGE_GAS_NAME` 환경변수로 이름을 바꿀 수 있습니다.
+- 보고는 `reports.json` 에 7일간 보관되어, 나중에 마을을 열어도 대화 창에서 확인할 수 있습니다.
+
 ## `top` 데이터 형식
 
 호스트의 `village-ctl.sh top` 이 돌려주는 형식을 그대로 읽습니다 (CPU는 코어 1개 = 100 기준):

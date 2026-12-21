@@ -389,7 +389,7 @@ _EVENT_BOOT = format(int(time.time()), "x")
 
 # 크론 주민의 '비서에게 보고'(kind=cron_done)는 이벤트(2분)보다 오래 남긴다. 화면을 안 보고
 # 있을 때 들어온 보고도 나중에 대화 창에서 볼 수 있게 파일(reports.json)에 최근 것만 보관한다.
-REPORT_KINDS = ("cron_done",)
+REPORT_KINDS = ("cron_done", "gas_report")
 REPORT_MAX = 300
 REPORT_TTL = 7 * 86400
 REPORTS_PATH = os.getenv("PROXMOX_VILLAGE_REPORTS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "reports.json"))
@@ -438,6 +438,7 @@ def get_reports_snapshot(since=0.0):
 # 토큰(PROXMOX_VILLAGE_MAIL_TOKEN)이 설정되지 않으면 엔드포인트는 비활성이다.
 MAIL_TOKEN = os.getenv("PROXMOX_VILLAGE_MAIL_TOKEN", "").strip()
 MAIL_CHAIR = os.getenv("PROXMOX_VILLAGE_MAIL_CHAIR", "비서").strip() or "비서"
+GAS_NAME = os.getenv("PROXMOX_VILLAGE_GAS_NAME", "G.A.S통신").strip() or "G.A.S통신"
 MAIL_BODY_MAX = 16384   # 편지 본문 상한(바이트)
 MAIL_MAX_ITEMS = 10     # 한 번에 받을 편지 최대 개수
 
@@ -456,7 +457,8 @@ def add_event(d):
               "from": _clip(d.get("from")), "to": _clip(d.get("to")),
               "kind": _clip(d.get("kind"), 24), "icon": _clip(d.get("icon"), 8),
               # say/reply 는 일지·대화창에 전문을 쌓기 위해 넉넉히 둔다(말풍선은 클라이언트가 줄임).
-              "say": _clip(d.get("say"), 300), "reply": _clip(d.get("reply"), 300)}
+              "say": _clip(d.get("say"), 300), "reply": _clip(d.get("reply"), 300),
+              "link": _clip(d.get("link"), 300), "source": _clip(d.get("source"), 40)}
         _events.append(ev)
         # 오래된 것·초과분 정리
         cutoff = now - EVENT_TTL
@@ -511,6 +513,32 @@ def _ingest_mail(items):
     for title, link, source in good:
         add_event({"from": f"📮 {source or '우체통'}", "to": MAIL_CHAIR,
                    "kind": "mail", "icon": "✉️", "say": title, "reply": link})
+    return len(good)
+
+
+def _ingest_gas(items):
+    """G.A.S통신 입력 처리. 각 항목은 title, link, source, text 를 가질 수 있다."""
+    good = []
+    for it in (items or []):
+        if not isinstance(it, dict):
+            continue
+        title = _clip(it.get("title"), 300).strip()
+        text = _clip(it.get("text"), 300).strip()
+        link = _clip(it.get("link"), 300).strip()
+        source = _clip(it.get("source"), 40).strip()
+        if not title and not text and not link:
+            continue
+        say = title
+        if title and text:
+            say = f"{title} — {text}"
+        elif text:
+            say = text
+        good.append({"say": say, "link": link, "source": source})
+        if len(good) >= MAIL_MAX_ITEMS:
+            break
+    for g in good:
+        add_event({"from": GAS_NAME, "to": MAIL_CHAIR, "kind": "gas_report", "icon": "📡",
+                   "say": g["say"], "reply": "", "link": g["link"], "source": g["source"]})
     return len(good)
 
 
@@ -1674,6 +1702,31 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(items, list):
                 items = [d] if (d.get("title") or d.get("link")) else []
             count = _ingest_mail(items)
+            self._send(200, json.dumps({"ok": True, "count": count}, ensure_ascii=False),
+                       "application/json; charset=utf-8")
+            return
+        # G.A.S통신 입력 수신 — 토큰 필요. body {items:[{title,link,source,text}]}
+        #   또는 단건 {title,link,source,text}. G.A.S통신 주민이 비서에게 보고한다.
+        if path == "/api/gas":
+            if not MAIL_TOKEN:
+                self._send(503, json.dumps({"ok": False, "reason": "gas ingest disabled (PROXMOX_VILLAGE_MAIL_TOKEN 미설정)"}, ensure_ascii=False),
+                           "application/json; charset=utf-8")
+                return
+            tok = self.headers.get("X-Village-Token") or ""
+            if not tok:
+                from urllib.parse import parse_qs, urlparse
+                tok = (parse_qs(urlparse(self.path).query).get("token") or [""])[0]
+            if not hmac.compare_digest(str(tok), MAIL_TOKEN):
+                self._send(403, json.dumps({"ok": False, "reason": "forbidden"}), "application/json; charset=utf-8")
+                return
+            d, err = self._read_json_body(MAIL_BODY_MAX)
+            if err:
+                self._send(400, json.dumps({"ok": False, "reason": err}), "application/json")
+                return
+            items = d.get("items")
+            if not isinstance(items, list):
+                items = [d] if (d.get("title") or d.get("text") or d.get("link")) else []
+            count = _ingest_gas(items)
             self._send(200, json.dumps({"ok": True, "count": count}, ensure_ascii=False),
                        "application/json; charset=utf-8")
             return

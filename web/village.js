@@ -74,6 +74,9 @@ function assignChars(units) {
 }
 const POSES = ["idle", "work", "walkA", "walkB", "raise", "sleep", "portrait"];
 const H_SPRITE = 128;
+// 동물 캐릭터는 사람보다 작게 그린다(사람 키 대비 비율). 없는 캐릭터는 1.
+const CHAR_SCALE = { ad_animal_cat: 0.42, ad_animal_dog: 0.5 };
+function charScale(c) { return CHAR_SCALE[c] || 1; }
 let BGW = 3344, BGH = 1882;
 // 배경 가운데의 '마을' 영역(화면을 꽉 채우는 부분) = 배경 가로·세로의 VILLAGE_FRAC 배.
 // 배경을 갈아 끼워도(크기가 달라도) 항상 가운데 이 비율만큼을 확대해 보여 준다.
@@ -277,31 +280,33 @@ function visibleWorldRect() {
     bottom: Math.min(VY + vh, (Hc - BASE_OFFY) / BASE_SCALE),
   };
 }
+// 주민이 서는 자리(발 위치) 후보: 마을 영역 가로·세로 비율(%). 길과 탁 트인 잔디만 골랐다 -
+// 가운데 동상·돌바닥 광장, 아래 연못, 우체통, 네 모서리와 아래쪽의 울창한 나무 위는 뺐다.
+// (background.png·background01.png 공통 배치 기준. 배경 구도가 바뀌면 다시 골라야 한다)
+const SLOT_SPOTS = [
+  [25, 22], [25, 36], [25, 64], [25, 80], [75, 22], [75, 36], [75, 64], [75, 80],   // 세로 길
+  [8, 50], [17, 50], [32, 50], [70, 50], [84, 50], [93, 50],                         // 가로 길(광장·우체통 빼고)
+  [18, 22], [12, 36], [32, 24], [33, 38], [66, 24], [68, 38], [81, 36],               // 위쪽 잔디
+  [10, 62], [18, 64], [31, 62], [32, 76], [68, 72], [69, 84], [82, 62],               // 아래쪽 잔디
+];
 function buildSlots() {
   if (!SCALE) { SLOTS = []; return; }
   const vr = visibleWorldRect();
-  const halfW = 62;                         // 스프라이트 반폭(월드) — 좌우가 안 잘리게
-  const topPad = H_SPRITE + 14;             // 캐릭터 1개 높이만큼 위를 비워 머리 안 잘림
-  const botPad = 44;                         // 발밑 이름표 공간
-  const sidePad = halfW + 10;
-  // 일지·대화 창을 열고 닫아도 주민 자리는 그대로 둔다(창은 오른쪽 주민 위에 겹쳐 뜬다).
-  const x0 = vr.left + sidePad;
-  let x1 = vr.right - sidePad;
-  if (x1 - x0 < 120) x1 = x0 + 120;          // 너무 좁아지면 최소 폭 보장
-  const y0 = vr.top + topPad;
-  let y1 = vr.bottom - botPad;
-  if (y1 - y0 < 120) y1 = y0 + 120;
-  // f: 세로 비율(0=맨 위, 1=맨 아래), xs: 가로 비율. 가운데는 분수대라 중간 줄은 가장자리만.
-  const rows = [
-    { f: 0.00, xs: [0.00, 0.17, 0.34, 0.5, 0.66, 0.83, 1.00] },
-    { f: 0.27, xs: [0.00, 0.15, 0.85, 1.00] },
-    { f: 0.52, xs: [0.00, 0.14, 0.86, 1.00] },
-    { f: 0.76, xs: [0.00, 0.15, 0.85, 1.00] },
-    { f: 1.00, xs: [0.00, 0.17, 0.35, 0.65, 0.83, 1.00] },
-  ];
-  SLOTS = [];
-  for (const r of rows) for (const fx of r.xs)
-    SLOTS.push({ x: x0 + fx * (x1 - x0), y: y0 + r.f * (y1 - y0) });
+  const vw = BGW * VILLAGE_FRAC, vh = BGH * VILLAGE_FRAC;
+  const left = vr.left + 72, right = vr.right - 72;          // 스프라이트 반폭 - 좌우가 안 잘리게
+  const top = vr.top + H_SPRITE + 14, bottom = vr.bottom - 44; // 머리·이름표가 안 잘리게
+  const inView = [], outView = [];
+  for (const [fx, fy] of SLOT_SPOTS) {
+    const p = { x: VX + vw * fx / 100, y: VY + vh * fy / 100 };
+    (p.x >= left && p.x <= right && p.y >= top && p.y <= bottom ? inView : outView).push(p);
+  }
+  // 화면이 좁아 보이는 자리가 적으면, 안 보이는 자리를 화면 안으로 당겨 채운다(이미 있는 자리와 겹치지 않게)
+  SLOTS = inView;
+  for (const p of outView) {
+    if (SLOTS.length >= 12) break;
+    const c = clampVisible(p.x, p.y), q = { x: c.wx, y: c.wy };
+    if (SLOTS.every((s) => Math.hypot(s.x - q.x, s.y - q.y) >= 90)) SLOTS.push(q);
+  }
   SLOTS.sort((a, b) => (hashInt(`${Math.round(a.x)}:${Math.round(a.y)}`) - hashInt(`${Math.round(b.x)}:${Math.round(b.y)}`)));
 }
 
@@ -840,7 +845,7 @@ function applyGotoVisit() {
 function headPoint(v) {
   // 캐릭터 머리 위 지점(화면 좌표). 심부름 중이면 현재 위치 기준.
   const ep = v._ep || { wx: v.wx, wy: v.wy };
-  return { x: sx(ep.wx), y: sy(ep.wy) - H_SPRITE * SCALE * 0.92 };
+  return { x: sx(ep.wx), y: sy(ep.wy) - H_SPRITE * SCALE * charScale(v.unit && v.unit._char) * 0.92 };
 }
 
 async function pollEvents() {
@@ -1537,7 +1542,7 @@ function drawResident(v, now) {
   // 포즈 간 실제 비율(앉으면 조금 낮게, 자면 더 낮게)이 그대로 유지되게 한다.
   const refNat = poseImg(u._char, "idle");
   const refH = (refNat && refNat.naturalHeight) ? refNat.naturalHeight : nat.naturalHeight;
-  const h = H_SPRITE * SCALE * (nat.naturalHeight / refH);
+  const h = H_SPRITE * SCALE * charScale(u._char) * (nat.naturalHeight / refH);
   const w = h * (nat.naturalWidth / nat.naturalHeight);
   // 걸을 때만 위아래로 통통 튀게(걷기 연출). 가만히 서 있을 땐 흔들지 않는다.
   const bobAmp = ep.moving ? 4.5 : 0;

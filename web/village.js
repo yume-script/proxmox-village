@@ -650,6 +650,22 @@ function cronDone(vk, e) {
                 then: (v.unit._home === "outside") ? "outside" : "" };
 }
 
+// G.A.S통신(앱스 스크립트 입력 접수 주민): 비서에게 걸어가 보고하고 제자리로 돌아온다.
+function gasReport(vk, e) {
+  const v = residents.get(vk);
+  if (!v || !v.unit) return;
+  const now = performance.now();
+  const secVk = secretaryVk();
+  const sec = secVk && residents.get(secVk);
+  if (!sec || secVk === vk || isOutside(sec) || v.courier) {
+    setBubble(vk, { emoji: e.icon || "📡", text: e.say || "새 통신이 왔어요!", dur: 3200 });
+    return;
+  }
+  const startAt = (v.moveAnim) ? Math.max(now, v.moveAnim.start + v.moveAnim.dur) : now;
+  v.courier = { toVk: secVk, hx: v.wx, hy: v.wy, icon: e.icon || "📡", say: e.say || "새 통신이 왔어요!",
+                reply: reportReply(e), start: startAt, delivered: false, replied: false, then: "" };
+}
+
 /* ---------- 외곽으로 내보내기 / 마을로 불러오기 ----------
  * 일 없는 주민을 마을 '바깥 외곽'으로 걸어 내보내고(움직임이 보임), 필요하면
  * 다시 마을로 불러들인다. 나가 있는 주민은 localStorage("pv_outside_v1")에
@@ -858,14 +874,17 @@ async function pollEvents() {
     seenEventIds.add(e.id);
     const fromVk = vkByName(e.from), toVk = vkByName(e.to);
     const icon = e.icon || "📨";
-    if (e.kind === "cron_start" || e.kind === "cron_done") {
-      if (fromVk) (e.kind === "cron_start" ? cronStart : cronDone)(fromVk, e);
-      if (e.kind === "cron_done") {
+    if (e.kind === "cron_start" || e.kind === "cron_done" || e.kind === "gas_report") {
+      if (fromVk) (e.kind === "cron_start" ? cronStart : (e.kind === "gas_report" ? gasReport : cronDone))(fromVk, e);
+      else if (e.kind === "gas_report" && secretaryVk()) {   // G.A.S통신 주민이 없으면 비서가 직접 알린다
+        setBubble(secretaryVk(), { emoji: "📡", text: e.say || "새 통신이 왔어요!", dur: 3200 });
+      }
+      if (e.kind === "cron_done" || e.kind === "gas_report") {
         if (!reportSeen.has(e.id)) {             // 지난 보고 채우기가 먼저 올렸으면 건너뜀
           markReportSeen(e.id);
           pushChat(e.from, secretaryName(), reportText(e), reportReply(e));
         }
-        pushEvent(fromVk, icon, e.from || "", "cron", esc(e.say || "작업 완료"));
+        pushEvent(fromVk, icon, e.from || "", e.kind === "gas_report" ? "gas" : "cron", esc(e.say || (e.kind === "gas_report" ? "통신 접수" : "작업 완료")));
       }
       continue;
     }
@@ -907,6 +926,7 @@ const REPORT_SEEN_KEY = "pv_report_seen_v1";
 // 비서의 대답: 실패(⚠️)면 확인이 필요하다고, 성공이면 수고 인사.
 function reportReply(e) {
   if (e.reply) return e.reply;
+  if (e.kind === "gas_report") return "접수했어요, 확인해 둘게요!";
   return (e.icon === "⚠️") ? "앗, 실패했군요. 확인이 필요하다고 적어 둘게요!" : "수고했어요, 기록해 둘게요!";
 }
 let reportSeen = new Set(JSON.parse(localStorage.getItem(REPORT_SEEN_KEY) || "[]"));
@@ -923,6 +943,7 @@ function secretaryName() {
 }
 // "무슨 일을 하는 주민인지" + 결과(래퍼가 보낸 문장: 호스트·성공/실패·걸린 시간·마지막 출력).
 function reportText(e) {
+  if (e.kind === "gas_report") return (e.icon ? e.icon + " " : "") + (e.source ? `[${e.source}] ` : "") + (e.say || "") + (e.link ? "\n" + e.link : "");
   const vk = vkByName(e.from);
   const desc = (vk && residents.get(vk) && residents.get(vk).unit._desc) || "";
   return (e.icon ? e.icon + " " : "") + (desc ? `[${desc}] ` : "") + (e.say || "작업 끝났어요");

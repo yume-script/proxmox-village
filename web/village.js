@@ -22,7 +22,7 @@ const CHARS = [
   "ad_fox", "ad_hunter", "ad_maid", "ad_cook", "ad_clerk",
   "ad_noble", "ad_dragon", "ad_cat", "ad_ranger", "ad_amazon",
   "ad_cat_female", "ad_sword_female", "ad_animal_cat", "ad_animal_dog",
-  // 2026-12-22 추가 28종 (케릭터1·케릭터2 시트)
+  // 2026-12-22 추가 28종
   "ad_sylvia", "ad_yurishia", "ad_aine", "ad_hayuru", "ad_reiri", "ad_rimuru",
   "ad_milim", "ad_shuna", "ad_shion", "ad_souei", "ad_rigurd", "ad_gabiru",
   "ad_souka", "ad_kurobe", "ad_treyni", "ad_hinata", "ad_ramiris", "ad_guy",

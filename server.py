@@ -47,6 +47,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import appsource
+import layout
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(BASE_DIR, "web")
@@ -1749,6 +1750,31 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
+        if path == "/api/layout":
+            if self._is_guest():
+                self._send(403, json.dumps({"ok": False, "reason": "forbidden"}),
+                           "application/json; charset=utf-8")
+                return
+            ct = (self.headers.get("Content-Type") or "").strip().lower()
+            if not ct.startswith("application/json"):
+                self._send(415, json.dumps({"ok": False, "reason": "unsupported media type"}),
+                           "application/json; charset=utf-8")
+                return
+            d, err = self._read_json_body(65536)
+            if err:
+                self._send(400, json.dumps({"ok": False, "reason": err}),
+                           "application/json; charset=utf-8")
+                return
+            ok, reason = layout.update(d)
+            if not ok:
+                self._send(400, json.dumps({"ok": False, "reason": reason}),
+                           "application/json; charset=utf-8")
+                return
+            res = layout.snapshot()
+            res["editable"] = True
+            self._send(200, json.dumps(res, ensure_ascii=False),
+                       "application/json; charset=utf-8")
+            return
         if path == "/api/event":
             d, err = self._read_json_body(EVENT_BODY_MAX)
             if err:
@@ -1849,6 +1875,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        if path == "/api/layout":
+            apps = (get_apps_snapshot() or {}).get("apps") or []
+            layout.assign_slots(apps, DISPLAY.get("show_no_char", False))
+            body = layout.snapshot()
+            body["editable"] = not self._is_guest()
+            self._send(200, json.dumps(body, ensure_ascii=False),
+                       "application/json; charset=utf-8")
+            return
         if path == "/api/top":
             self._send(200, json.dumps(get_snapshot(), ensure_ascii=False),
                        "application/json; charset=utf-8")

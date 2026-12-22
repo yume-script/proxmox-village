@@ -314,6 +314,10 @@ def get_apps_snapshot():
                     if isinstance(tm, list):
                         pat = [str(x).strip()[:40] for x in tm if str(x).strip()]
                         if pat: a["patrol"] = {"top_match": pat[:5]}
+                    if c["patrol"].get("host_cpu") is True:      # 호스트 전체 CPU 만큼 돈다
+                        a["patrol"] = {"host_cpu": True}
+                if c and isinstance(c.get("guest"), str) and c["guest"].strip():
+                    a["guest"] = c["guest"].strip()[:40]         # 서버(게스트·호스트) 자체를 나타내는 주민
                 if c and isinstance(c.get("schedule"), str):
                     a["schedule"] = c["schedule"][:60]
                 if c:

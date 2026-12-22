@@ -101,6 +101,8 @@ body {
 .banner.warn { background: rgba(232,178,58,.14); color: #ffe6b0; border-bottom-color: rgba(232,178,58,.35); }
 
 #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+/* 터치로 끌기(캐릭터·지도)·두 손가락 확대를 직접 처리한다 — 사파리의 스크롤·길게 누르기 메뉴·글자 선택을 막음 */
+#village { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 #village { display: block; width: 100%; height: 100%; }
 
 .panel {

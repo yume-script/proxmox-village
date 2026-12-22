@@ -1,0 +1,13 @@
+#!/bin/sh
+# village-log-clean — 시스템 로그(journal)를 3일치만 남기고, 비운 용량을 마지막 줄에 한 줄로 알린다.
+# crontab: village-cron "로그 청소부" /usr/local/bin/village-log-clean   (root 로 실행, sudo 불필요)
+KEEP="${1:-3d}"
+DIR=/var/log/journal
+size() { du -sB1 "$DIR" 2>/dev/null | cut -f1; }
+human() { numfmt --to=iec --suffix=B "$1"; }
+BEFORE=$(size)
+journalctl --vacuum-time="$KEEP" 2>&1 || exit $?
+AFTER=$(size)
+FREED=$(( ${BEFORE:-0} - ${AFTER:-0} ))
+[ "$FREED" -gt 0 ] || FREED=0
+echo "시스템 로그 $(human "$FREED") 정리, $(human "${AFTER:-0}") 남음"

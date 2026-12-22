@@ -349,25 +349,94 @@ function buildSlots() {
   const vw = BGW * VILLAGE_FRAC, vh = BGH * VILLAGE_FRAC;
   const left = vr.left + 72, right = vr.right - 72;          // 스프라이트 반폭 - 좌우가 안 잘리게
   const top = vr.top + H_SPRITE + 14, bottom = vr.bottom - 44; // 머리·이름표가 안 잘리게
-  const inView = [], outView = [];
-  for (const [fx, fy] of SLOT_SPOTS) {
-    const p = { x: VX + vw * fx / 100, y: VY + vh * fy / 100 };
-    (p.x >= left && p.x <= right && p.y >= top && p.y <= bottom ? inView : outView).push(p);
-  }
-  // 화면이 좁아 보이는 자리가 적으면, 안 보이는 자리를 화면 안으로 당겨 채운다(이미 있는 자리와 겹치지 않게)
-  SLOTS = inView;
-  for (const p of outView) {
-    if (SLOTS.length >= 12) break;
-    const c = clampVisible(p.x, p.y), q = { x: c.wx, y: c.wy };
-    if (SLOTS.every((s) => Math.hypot(s.x - q.x, s.y - q.y) >= 90)) SLOTS.push(q);
-  }
-  SLOTS.sort((a, b) => (hashInt(`${Math.round(a.x)}:${Math.round(a.y)}`) - hashInt(`${Math.round(b.x)}:${Math.round(b.y)}`)));
+  // SLOTS[i] 는 언제나 SLOT_SPOTS[i] 의 자리다(순서·개수 고정) — 창 크기가 달라도 같은 번호는 같은 자리.
+  const spots = SLOT_SPOTS.map(([fx, fy]) => ({ x: VX + vw * fx / 100, y: VY + vh * fy / 100 }));
+  const done = spots.filter((p) => p.x >= left && p.x <= right && p.y >= top && p.y <= bottom);
+  const seen = new Set(done);
+  // 창이 좁아 안 보이는 자리만, 이 화면에서 가장 가까운 빈 곳으로 당겨 보여 준다.
+  SLOTS = spots.map((p) => {
+    if (seen.has(p)) return p;
+    const c = clampVisible(p.x, p.y);
+    let best = null, bd = Infinity;
+    for (let y = top; y <= bottom; y += 45) for (let x = left; x <= right; x += 45) {
+      const d = Math.hypot(x - c.wx, y - c.wy);
+      if (d < bd && done.every((q) => Math.hypot(q.x - x, q.y - y) >= 90)) { bd = d; best = { x, y }; }
+    }
+    if (!best) best = { x: c.wx, y: c.wy };
+    done.push(best);
+    return best;
+  });
 }
 
 /* ---------- 주민(앱 + 프로세스 통합 유닛) ---------- */
 const residents = new Map();   // vk -> {unit, wx, wy, phase, appear, goneAt}
 const LINGER_MS = 30000;       // top 프로세스 주민이 사라진 뒤 '멈춤'으로 머무는 시간(깜빡임 방지)
 let LAST_TOP = null, LAST_APPS = null;
+
+/* ---------- 주민 위치 공유(/api/layout) ----------
+ * 자리 번호(slots)·끌어 둔 위치(pos)·외곽으로 내보낸 주민(outside)은 서버에 한 벌만 있고, 모든 화면이
+ * 갱신 때마다 받아 쓴다. localStorage 는 서버 응답이 없을 때를 위한 사본이다. 집 밖 접속은 보기만 한다.
+ */
+let SHARED = null;             // 서버의 마지막 상태
+let layoutEpoch = 0;           // 이 화면에서 위치를 바꿀 때마다 +1 (그 전에 보낸 조회 결과는 버린다)
+let layoutBusy = 0;            // 저장 요청 진행 중
+let layoutSeedTried = false;
+function cleanPos(map) {
+  const o = {}, c = (n) => Math.max(0, Math.min(20000, n));
+  for (const [vk, p] of map) if (p && Number.isFinite(p.wx) && Number.isFinite(p.wy)) {
+    o[vk] = { wx: c(p.wx), wy: c(p.wy) };
+    if (p.out) o[vk].out = true;
+  }
+  return o;
+}
+function adoptLayout(j) {
+  SHARED = j;
+  if (!j.seeded) {             // 서버에 저장된 적 없음: 이 브라우저에 있던 위치를 한 번 올린다
+    if (j.editable && !layoutSeedTried && (customPos.size || outside.size)) {
+      layoutSeedTried = true;
+      postLayout({ seed: true, pos: cleanPos(customPos), outside: cleanPos(outside) });
+    }
+    return;
+  }
+  customPos = new Map(Object.entries(j.pos || {}));
+  outside = new Map(Object.entries(j.outside || {}));
+  storeCustomPos(); storeOutside();
+}
+async function fetchLayout() {
+  if (layoutBusy) return;
+  const epoch = layoutEpoch;
+  try {
+    const r = await fetch("/api/layout", { cache: "no-store" });
+    const j = r.ok ? await r.json() : null;
+    if (j && j.ok && epoch === layoutEpoch && !layoutBusy && !drag) adoptLayout(j);
+  } catch (e) {}
+}
+async function postLayout(body) {
+  const epoch = layoutEpoch;
+  let j = null;
+  layoutBusy++;
+  try {
+    const r = await fetch("/api/layout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (r.ok) j = await r.json();
+  } catch (e) {}               // 실패하면 다음 fetchLayout 이 서버 상태로 되돌린다
+  layoutBusy--;
+  if (j && j.ok && epoch === layoutEpoch && !layoutBusy && !drag) adoptLayout(j);
+}
+// 이 화면에서 바뀐 것만 서버에 보낸다(없어진 것은 null).
+function pushLayout() {
+  layoutEpoch++;
+  if (!SHARED || !SHARED.editable) return;
+  const now = { pos: cleanPos(customPos), outside: cleanPos(outside) }, body = {};
+  for (const k of ["pos", "outside"]) {
+    const was = SHARED[k] || {}, d = {};
+    for (const vk of new Set([...Object.keys(was), ...Object.keys(now[k])]))
+      if (JSON.stringify(was[vk]) !== JSON.stringify(now[k][vk])) d[vk] = now[k][vk] || null;
+    if (Object.keys(d).length) body[k] = d;
+  }
+  if (!body.pos && !body.outside) return;
+  SHARED = Object.assign({}, SHARED, now);
+  postLayout(body);
+}
 // 뷰포트·일지 상태가 바뀌면 슬롯을 다시 계산하고 주민을 그 자리에 다시 배치한다.
 function relayout() { buildSlots(); if (LAST_TOP) buildResidents(LAST_TOP, LAST_APPS); positionOpsCard(); }
 // 우측 상단 운영 상태 카드를 헤더 아래·오른쪽 도킹(일지·대화) 왼쪽에 붙인다.
@@ -537,11 +606,12 @@ function buildResidents(top, appsData) {
     }
   }
 
-  // 고정 슬롯 배정: 한 번 받은 자리는 계속 유지한다. 이미 가진 자리를 먼저 지키고,
-  // 자리 없는(새) 주민에게만 남은 슬롯을 순서대로 준다. → 매 갱신에 자리가 안 바뀜.
-  const taken = new Set();
-  for (const v of residents.values()) if (v.slot != null) {
-    if (taken.has(v.slot)) v.slot = null;   // 충돌(슬롯 수 축소 등)은 재배정
+  // 고정 슬롯 배정: 서버가 정해 둔 번호(모든 화면 공통)를 먼저 쓰고, 번호가 없는 주민만
+  // 가진 자리를 지키거나 남은 슬롯을 순서대로 받는다. → 새로 열어도, 다른 컴퓨터에서도 같은 자리.
+  const taken = new Set(), shared = (SHARED && SHARED.slots) || {};
+  for (const [vk, v] of residents) if (Number.isInteger(shared[vk])) { v.slot = shared[vk]; taken.add(v.slot); }
+  for (const [vk, v] of residents) if (!Number.isInteger(shared[vk]) && v.slot != null) {
+    if (taken.has(v.slot)) v.slot = null;
     else taken.add(v.slot);
   }
   let probe = 0;
@@ -734,8 +804,8 @@ function gasReport(vk, e) {
 
 /* ---------- 외곽으로 내보내기 / 마을로 불러오기 ----------
  * 일 없는 주민을 마을 '바깥 외곽'으로 걸어 내보내고(움직임이 보임), 필요하면
- * 다시 마을로 불러들인다. 나가 있는 주민은 localStorage("pv_outside_v1")에
- * 좌표로 저장돼 새로고침해도 유지된다. 외곽 좌표는 배경 이미지 안이지만
+ * 다시 마을로 불러들인다. 나가 있는 주민은 서버(/api/layout)에
+ * 좌표로 저장돼 새로고침하거나 다른 컴퓨터에서 열어도 유지된다. 외곽 좌표는 배경 이미지 안이지만
  * 평소 화면(마을 영역) 밖이라, 내보내면 걸어서 화면 밖으로 사라진다.
  */
 // 이름이 바뀐 주민: 이 브라우저에 저장된 자리(마을·외곽)를 새 이름으로 이어받는다. 자리를 읽기 전에 돈다.
@@ -760,7 +830,8 @@ function loadOutside() {
   try { return new Map(Object.entries(JSON.parse(localStorage.getItem(OUTSIDE_KEY) || "{}"))); }
   catch (e) { return new Map(); }
 }
-function saveOutside() {
+function saveOutside() { storeOutside(); pushLayout(); }
+function storeOutside() {
   try { localStorage.setItem(OUTSIDE_KEY, JSON.stringify(Object.fromEntries(outside))); } catch (e) {}
 }
 // 좌표를 '실제로 화면에 보이는 영역' 안으로 가둔다 — 옛 좌표나 드래그 위치가
@@ -1831,7 +1902,8 @@ function loadCustomPos() {
   try { return new Map(Object.entries(JSON.parse(localStorage.getItem(CUSTOM_KEY) || "{}"))); }
   catch (e) { return new Map(); }
 }
-function saveCustomPos() {
+function saveCustomPos() { storeCustomPos(); pushLayout(); }
+function storeCustomPos() {
   try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(Object.fromEntries(customPos))); } catch (e) {}
 }
 const toWorldX = (mx) => (mx - OFFX) / SCALE;
@@ -2399,6 +2471,7 @@ async function refresh() {
   const [tR, aR] = await Promise.allSettled([
     fetch("/api/top", { cache: "no-store" }).then(r => r.json()),
     fetch("/api/apps", { cache: "no-store" }).then(r => r.json()),
+    fetchLayout(),               // 자리를 정하기 전에 서버의 공용 위치를 받는다
   ]);
   if (tR.status === "fulfilled") top = tR.value;
   if (aR.status === "fulfilled") apps = aR.value;

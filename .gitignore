@@ -11,3 +11,6 @@ reports.json
 secretary.json
 updater.json
 updater.json.tmp
+layout.json
+layout.json.tmp
+layout.json.bad

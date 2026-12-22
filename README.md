@@ -527,6 +527,31 @@ export PROXMOX_VILLAGE_OPS_TARGETS='{"짐꾼":{"svc":"importer.service"}}'
 파싱해 보여 줍니다(이름·기본값 없이 현재값만). 실제 서비스 이름·기본값 같은 개인 설정은 이렇게
 `roster.json` 에만 두므로 공개 레포에는 남지 않습니다.
 
+## 비서 운영 알림 (선택) — 서비스 응답 확인·원고 대기열·하루 요약
+
+`secretary.py` 가 비서 이름으로 세 가지를 맡습니다 (예전 디스코드 봇의 🛰️ 모니터링·⚙️ 운영 요약·📦 원고 입고를 옮긴 것).
+알림은 마을 → 디스코드 웹훅 한 방향이고, 같은 글이 비서 머리 위 말풍선과 대화 창에도 남습니다(`kind=ops_note`, `reports.json` 7일 보관).
+한 곳(메인 마을)에서만 켜세요 — 두 곳에서 켜면 알림·재시작이 겹칩니다.
+
+- **서비스 응답 확인** (매분): 3번 연속 응답이 없으면 ⛔ 알림(180분마다 다시), 돌아오면 ✅, 5분 동안 5초 넘게 걸리면 🐢.
+  3xx·4xx도 '살아 있음'으로 보고, 5xx·연결 실패·시간 초과만 실패입니다.
+  자동 복구 명령이 있으면 3분째 그 서비스만 다시 시작합니다(15분 간격, 하루 3번까지 — 넘으면 🧯 관리자 확인 알림).
+- **원고 입고 대기열** (5분마다): bookoasis_assistant MCP `gdw_status` — 대기 30건/150건(또는 60분/180분 기다림), 실패 10건, 워커 멈춤·재가동, 해소를 한 번씩 알립니다.
+- **하루 운영 요약** (매일 9시): 서비스(자동 복구·멈춘 시간) · 웹툰(`wtm_history`) · 텔레그램(tgup `tgup_status`) · 원고 입고.
+
+```bash
+PROXMOX_VILLAGE_SECRETARY=1
+PROXMOX_VILLAGE_DISCORD_WEBHOOK=https://discord.com/api/webhooks/...      # 비우면 마을에만 남김
+PROXMOX_VILLAGE_UPTIME="Plex|http://192.168.0.x:32400/identity|Plex 영상 재생;북오아시스|http://192.168.0.x:5930/|책·웹툰 읽기"
+PROXMOX_VILLAGE_UPTIME_RESTART="Plex=systemctl restart plexmediaserver;북오아시스=docker restart bookoasis"
+PROXMOX_VILLAGE_UPTIME_RESTART_SSH=192.168.0.x       # 재시작 명령을 보낼 곳 (비우면 이 서버에서 sh -c)
+PROXMOX_VILLAGE_BOA_URL=http://192.168.0.x:5931  PROXMOX_VILLAGE_BOA_TOKEN=...   # 원고 대기열·웹툰
+PROXMOX_VILLAGE_TGUP_URL=http://192.168.0.x:5933 PROXMOX_VILLAGE_TGUP_TOKEN=...  # 텔레그램 (tgup .env 의 MCP_TOKEN)
+```
+임계값은 `PROXMOX_VILLAGE_UPTIME_{TIMEOUT,FAIL_N,SLOW_SEC,RESTART_N,RESTART_GAP_MIN,RESTART_DAILY_MAX,AUTORESTART}`,
+`PROXMOX_VILLAGE_GDW_{CHECK_MIN,WARN,HIGH,FAIL}`, `PROXMOX_VILLAGE_DIGEST{,_HOUR}` 로 바꿉니다 (전체 목록은 `secretary.py` 맨 위).
+상태는 `secretary.json`(커밋 안 됨)에 남고, `python3 secretary.py status` / `python3 secretary.py digest` 로 지금 상태·요약을 바로 볼 수 있습니다.
+
 ## 편지 받기 — 외부 알림을 우체통/대화창으로 (선택)
 
 RSS 게이트웨이 같은 외부가 `POST /api/mail` 로 소식을 보내면, 마을이 **우체통 알림**을 띄우고

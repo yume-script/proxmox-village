@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>로그인 · Proxmox Village</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#141517">
+<link rel="stylesheet" href="/login.css">
+</head>
+<body>
+<main>
+  <div class="brand"><img src="/favicon.svg" alt=""> Proxmox Village</div>
+  <form id="form" autocomplete="on" novalidate>
+    <h1 id="title">로그인</h1>
+    <p id="note" hidden>처음 한 번만 계정을 만듭니다. 설치 코드는 서버 관리자만 볼 수 있습니다.</p>
+    <label id="code-row" hidden>설치 코드<input id="code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX"></label>
+    <label>아이디<input id="username" name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false"></label>
+    <label>비밀번호<input id="password" name="password" type="password" autocomplete="current-password"></label>
+    <label id="confirm-row" hidden>비밀번호 확인<input id="confirm" type="password" autocomplete="new-password"></label>
+    <div id="error" role="alert" hidden></div>
+    <button id="submit" type="submit">로그인</button>
+    <label class="remember"><input id="remember" type="checkbox" checked> 로그인 유지 (30일)</label>
+  </form>
+</main>
+<script src="/login.js"></script>
+</body>
+</html>

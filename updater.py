@@ -82,11 +82,40 @@ def sh(cmd: str, cwd: str, env_extra: dict | None = None, timeout: int = 600) ->
 
 def _cfg(app: dict) -> dict:
     u = app.get("update")
-    return u if isinstance(u, dict) and u.get("dir") else {}
+    return u if isinstance(u, dict) and (u.get("dir") or u.get("apt")) else {}
 
+
+def _short(v: str) -> str:
+    return v[:7] if len(v) == 40 and all(c in "0123456789abcdefABCDEF" for c in v) else v
+
+def inspect_apt(upd: dict) -> dict:
+    pkg = upd["apt"]
+    cmd = ["apt-get", "update", "-qq"]
+    if upd.get("apt_list"):
+        cmd.extend(["-o", f"Dir::Etc::sourcelist={upd['apt_list']}", "-o", "Dir::Etc::sourceparts=-", "-o", "APT::Get::List-Cleanup=0"])
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"error": f"apt 갱신 실패: {str(e)[-160:]}"}
+    if p.returncode != 0:
+        return {"error": f"apt 갱신 실패: {(p.stderr or p.stdout).strip()[-160:]}"}
+    try:
+        out = subprocess.run(["apt-cache", "policy", pkg], capture_output=True, text=True, timeout=60,
+                             env={**os.environ, "LC_ALL": "C"}).stdout
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"error": f"apt-cache 실패: {e}"}
+    m_inst = re.search(r"Installed: (\S+)", out)
+    m_cand = re.search(r"Candidate: (\S+)", out)
+    if not m_inst or not m_cand or m_inst.group(1) == "(none)":
+        return {"error": "설치되지 않음"}
+    inst, cand = m_inst.group(1), m_cand.group(1)
+    behind = 1 if cand not in (inst, "(none)") else 0
+    return {"old": inst, "new": cand, "behind": behind, "ahead": 0, "dirty": False, "log": "", "notes": "", "subjects": [f"{pkg} {inst} → {cand}"]}
 
 def inspect(app: dict) -> dict:
-    d = _cfg(app)["dir"]
+    upd = _cfg(app)
+    if upd.get("apt"): return inspect_apt(upd)
+    d = upd["dir"]
     rc, out = git(d, "fetch", "-q", timeout=90)
     if rc != 0:
         return {"error": "fetch 실패: " + out[-160:]}
@@ -141,8 +170,26 @@ def _health(upd: dict, d: str) -> tuple:
     return sh(cmd, d, timeout=120) if cmd else (True, "")
 
 
+def apply_apt(upd: dict, info: dict) -> dict:
+    pkg, old, new = upd["apt"], info["old"], info["new"]
+    env = {"OLD": old, "NEW": new}
+    if upd.get("pre"):
+        ok, out = sh(upd["pre"], "/", env, timeout=900)
+        if not ok: return {"ok": False, "rolled_back": False, "detail": f"준비 실패: {out[-160:]}"}
+    ok, out = sh(f"DEBIAN_FRONTEND=noninteractive apt-get install -y -q --only-upgrade -o Dpkg::Options::=--force-confold {shlex.quote(pkg)}", "/", timeout=900)
+    if not ok: return {"ok": False, "rolled_back": False, "detail": f"설치 실패: {out[-160:]}"}
+    if upd.get("service"):
+        sh(f"systemctl is-active -q {shlex.quote(upd['service'])} || systemctl restart {shlex.quote(upd['service'])}", "/")
+    ok, htail = _health(upd, "/")
+    if not ok:
+        rolled = False
+        if upd.get("rollback"): rolled, _ = sh(upd["rollback"], "/", env)
+        return {"ok": False, "rolled_back": rolled, "detail": f"확인 실패: {htail[-160:]}"}
+    return {"ok": True, "rolled_back": False, "detail": ""}
+
 def apply(app: dict, info: dict) -> dict:
     upd = _cfg(app)
+    if upd.get("apt"): return apply_apt(upd, info)
     d = upd["dir"]
     old, new = info["old"], info["new"]
     env = {"OLD": old, "NEW": new}
@@ -226,17 +273,18 @@ def step_app(app: dict, now: datetime, port: int, force: bool = False) -> dict |
             rec.pop(k, None)
         save_state(st)
         return None
-    short = info["new"][:7]
+    short = _short(info["new"])
     held = ""
-    if info["ahead"] > 0:
-        held = f"로컬 커밋 {info['ahead']}개가 있어 자동으로 합치지 않았어요"
-    elif info["dirty"] and not upd.get("dirty_ok"):
-        held = "로컬에서 고친 파일이 있어 미뤘어요"
-    elif not force:
-        m = MANUAL_RE.search(info["log"] + "\n" + info["notes"])
-        if m:
-            line = next((ln for ln in (info["log"] + "\n" + info["notes"]).splitlines() if m.group(0) in ln), m.group(0))
-            held = f"수동 작업이 필요해 보여 미뤘어요 - \"{line.strip()[:120]}\" (`python3 updater.py run {name}` 로 직접)"
+    if not upd.get("apt"):
+        if info["ahead"] > 0:
+            held = f"로컬 커밋 {info['ahead']}개가 있어 자동으로 합치지 않았어요"
+        elif info["dirty"] and not upd.get("dirty_ok"):
+            held = "로컬에서 고친 파일이 있어 미뤘어요"
+        elif not force:
+            m = MANUAL_RE.search(info["log"] + "\n" + info["notes"])
+            if m:
+                line = next((ln for ln in (info["log"] + "\n" + info["notes"]).splitlines() if m.group(0) in ln), m.group(0))
+                held = f"수동 작업이 필요해 보여 미뤘어요 - \"{line.strip()[:120]}\" (`python3 updater.py run {name}` 로 직접)"
     if held:
         rec["held"] = held
         if _once(rec, "held:" + info["new"]):
@@ -277,9 +325,13 @@ def step_app(app: dict, now: datetime, port: int, force: bool = False) -> dict |
     save_state(st)
     subj = info["subjects"][0][:80] if info["subjects"] else ""
     more = f" 외 {len(info['subjects']) - 1}개" if len(info["subjects"]) > 1 else ""
-    span = f"{info['behind']}개 커밋 {info['old'][:7]} → {short}"
+    if upd.get("apt"):
+        span = f"버전 {_short(info['old'])} → {short}"
+        text = f"🛠️ {name} 새 버전으로 업데이트했어요 ({span})" + (f" · {res['detail']}" if res['detail'] else "")
+    else:
+        span = f"{info['behind']}개 커밋 {_short(info['old'])} → {short}"
+        text = f"🛠️ {name} 새 버전으로 업데이트했어요 ({span}): {subj}{more}" + (f" · {res['detail']}" if res['detail'] else "")
     if res["ok"]:
-        text = f"🛠️ {name} 새 버전으로 업데이트했어요 ({span}): {subj}{more}" + (f" · {res['detail']}" if res["detail"] else "")
         return {"name": name, "kind": "done", "text": text, "detail": res["detail"]}
     back = " - 이전 버전으로 되돌렸어요" if res["rolled_back"] else " - 되돌리지 못했어요, 확인이 필요해요"
     return {"name": name, "kind": "failed", "text": f"⚠️ {name} 업데이트 실패 ({span}): {res['detail'][:160]}{back}",
@@ -348,7 +400,8 @@ def status_lines(apps: list) -> list:
             continue
         r = st.get(a["name"], {})
         last = (r.get("history") or [{}])[-1]
-        out.append(f"{a['name']}: {u['dir']} · 밀린 커밋 {r.get('behind', '?')} · 확인 {r.get('checked', '-')}"
+        loc = u.get('dir') or ('apt ' + u.get('apt', ''))
+        out.append(f"{a['name']}: {loc} · 밀린 커밋 {r.get('behind', '?')} · 확인 {r.get('checked', '-')}"
                    + (f" · 보류: {r['held']}" if r.get("held") else "")
                    + (f" · 마지막 {last.get('at')} {'성공' if last.get('ok') else '실패'}" if last else ""))
     return out
@@ -376,10 +429,13 @@ if __name__ == "__main__":
             if "error" in i:
                 print(f"{a['name']}: 오류 {i['error']}")
                 continue
-            m = MANUAL_RE.search(i["log"] + "\n" + i["notes"])
-            print(f"{a['name']}: 밀린 커밋 {i['behind']} · 로컬 커밋 {i['ahead']} · 로컬 수정 {'있음' if i['dirty'] else '없음'}"
-                  f" · 시간대 {'안' if in_hours(now, u.get('hours', HOURS)) else '밖'}"
-                  f" · 사용 중 {busy(u.get('idle') or [], _i('PROXMOX_VILLAGE_PORT', 8770)) or '-'}"
-                  + (f" · 수동 작업 표시: {m.group(0)}" if m else ""))
+            if u.get("apt"):
+                print(f"{a['name']}: apt {u['apt']} · 버전 {i['old']} → {i['new']}")
+            else:
+                m = MANUAL_RE.search(i["log"] + "\n" + i["notes"])
+                print(f"{a['name']}: 밀린 커밋 {i['behind']} · 로컬 커밋 {i['ahead']} · 로컬 수정 {'있음' if i['dirty'] else '없음'}"
+                      f" · 시간대 {'안' if in_hours(now, u.get('hours', HOURS)) else '밖'}"
+                      f" · 사용 중 {busy(u.get('idle') or [], _i('PROXMOX_VILLAGE_PORT', 8770)) or '-'}"
+                      + (f" · 수동 작업 표시: {m.group(0)}" if m else ""))
         for ln in status_lines(apps):
             print("  " + ln)

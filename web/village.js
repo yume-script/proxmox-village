@@ -22,11 +22,17 @@ const CHARS = [
   "ad_fox", "ad_hunter", "ad_maid", "ad_cook", "ad_clerk",
   "ad_noble", "ad_dragon", "ad_cat", "ad_ranger", "ad_amazon",
   "ad_cat_female", "ad_sword_female", "ad_animal_cat", "ad_animal_dog",
+  // 2026-12-22 추가 28종 (케릭터1·케릭터2 시트)
+  "ad_sylvia", "ad_yurishia", "ad_aine", "ad_hayuru", "ad_reiri", "ad_rimuru",
+  "ad_milim", "ad_shuna", "ad_shion", "ad_souei", "ad_rigurd", "ad_gabiru",
+  "ad_souka", "ad_kurobe", "ad_treyni", "ad_hinata", "ad_ramiris", "ad_guy",
+  "ad_luminous", "ad_leon", "ad_chloe", "ad_testarossa", "ad_carrera", "ad_ultima",
+  "ad_gazel", "ad_kaijin", "ad_yuuki", "ad_slime",
 ];
 // 고유 배정 순서: 이름 붙은 주민은 설정의 char 를 쓰되(겹치면 뒤의 것은 다시 배정),
 // 비어 있거나 겹친 주민·자동(top 프로세스) 주민은 아래 순서로 '아직 아무도 안 쓰는' 캐릭터를
 // 받는다. 여성 캐릭터 → 성별이 모호한 캐릭터 → 그 외 순. 마을 안에서 캐릭터는 절대 겹치지 않는다:
-// 34종을 다 쓰면 남는 '자동(top 프로세스)' 주민은 캐릭터가 빌 때까지 숨긴다(바쁜 프로세스 우선).
+// 62종을 다 쓰면 남는 '자동(top 프로세스)' 주민은 캐릭터가 빌 때까지 숨긴다(바쁜 프로세스 우선).
 const CHAR_PREF = [
   "ad_maid", "ad_mage", "ad_goddess", "ad_fox", "ad_amazon", "ad_dancer", "ad_priest", "ad_rookie",
   "ad_clerk", "ad_elf", "ad_alche", "ad_support", "ad_cook", "ad_smith", "ad_darkmg", "ad_paladin",
@@ -34,6 +40,11 @@ const CHAR_PREF = [
   "ad_hunter", "ad_spirit", "ad_dragon",                   // 모호
   "ad_bard", "ad_ranger", "ad_cat", "ad_spear", "ad_rogue", "ad_sword",
   "ad_captain", "ad_warrior", "ad_beast", "ad_berserk",
+  "ad_sylvia", "ad_yurishia", "ad_aine", "ad_hayuru", "ad_reiri", "ad_rimuru",
+  "ad_milim", "ad_shuna", "ad_shion", "ad_souei", "ad_rigurd", "ad_gabiru",
+  "ad_souka", "ad_kurobe", "ad_treyni", "ad_hinata", "ad_ramiris", "ad_guy",
+  "ad_luminous", "ad_leon", "ad_chloe", "ad_testarossa", "ad_carrera", "ad_ultima",
+  "ad_gazel", "ad_kaijin", "ad_yuuki", "ad_slime",
   "ad_animal_cat", "ad_animal_dog",                        // 동물
 ];
 const autoChar = new Map();         // vk -> 자동 배정된 캐릭터(주민이 있는 동안 유지)
@@ -75,7 +86,7 @@ function assignChars(units) {
 const POSES = ["idle", "work", "walkA", "walkB", "raise", "sleep", "portrait"];
 const H_SPRITE = 128;
 // 동물 캐릭터는 사람보다 작게 그린다(사람 키 대비 비율). 없는 캐릭터는 1.
-const CHAR_SCALE = { ad_animal_cat: 0.42, ad_animal_dog: 0.5 };
+const CHAR_SCALE = { ad_animal_cat: 0.42, ad_animal_dog: 0.5, ad_slime: 0.5, ad_ramiris: 0.75 };
 function charScale(c) { return CHAR_SCALE[c] || 1; }
 let BGW = 3344, BGH = 1882;
 // 배경 가운데의 '마을' 영역(화면을 꽉 채우는 부분) = 배경 가로·세로의 VILLAGE_FRAC 배.
@@ -188,7 +199,6 @@ function setBackground(src, persist) {
 function loadImages(done) {
   if (!/^art\/background[\w-]*\.(png|jpe?g|webp)$/i.test(BG_SRC)) BG_SRC = BG_DEFAULT;
   const list = [BG_SRC, "art/props/sparkle.png"];
-  for (const c of CHARS) for (const p of POSES) list.push(`art/${c}/${p}.png`);
   let left = list.length;
   for (const src of list) {
     const im = new Image();
@@ -211,7 +221,16 @@ function loadImages(done) {
     IMG[src] = im;
   }
 }
-const poseImg = (char, pose) => IMG[`art/${char}/${pose}.png`];
+// 캐릭터 그림은 그 캐릭터가 화면에 나올 때 처음 읽는다(62종을 모두 미리 읽으면 첫 화면이 늦다).
+// 한 자세를 찾으면 그 캐릭터의 나머지 자세도 함께 받아 두어 자세가 바뀔 때 깜빡이지 않게 한다.
+function poseImg(char, pose) {
+  const key = `art/${char}/${pose}.png`;
+  if (!IMG[key] && CHARS.includes(char)) for (const p of POSES) {
+    const k = `art/${char}/${p}.png`;
+    if (!IMG[k]) { IMG[k] = new Image(); IMG[k].src = "/" + k; }
+  }
+  return IMG[key];
+}
 
 /* ---------- 유틸 ---------- */
 function hashInt(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) & 0xffffffff; return h >>> 0; }
@@ -719,6 +738,22 @@ function gasReport(vk, e) {
  * 좌표로 저장돼 새로고침해도 유지된다. 외곽 좌표는 배경 이미지 안이지만
  * 평소 화면(마을 영역) 밖이라, 내보내면 걸어서 화면 밖으로 사라진다.
  */
+// 이름이 바뀐 주민: 이 브라우저에 저장된 자리(마을·외곽)를 새 이름으로 이어받는다. 자리를 읽기 전에 돈다.
+const RENAMED = { "도서관": "3D 도서관" };
+for (const key of ["pv_pos_v1", "pv_outside_v1"]) {
+  try {
+    const o = JSON.parse(localStorage.getItem(key) || "{}");
+    let hit = false;
+    for (const k of Object.keys(o)) {
+      const at = k.lastIndexOf("||") + 2, to = RENAMED[k.slice(at)];
+      if (!k.startsWith("app||") || !to) continue;
+      const n = k.slice(0, at) + to;
+      if (!(n in o)) o[n] = o[k];
+      delete o[k]; hit = true;
+    }
+    if (hit) localStorage.setItem(key, JSON.stringify(o));
+  } catch (e) {}
+}
 const OUTSIDE_KEY = "pv_outside_v1";
 let outside = loadOutside();     // vk -> {wx, wy} (외곽에 나가 있는 주민)
 function loadOutside() {
@@ -1631,6 +1666,7 @@ function drawResident(v, now) {
   // 그래서 각 캐릭터의 idle(선 자세) 높이를 기준으로 "동일 픽셀 스케일"로 그려
   // 포즈 간 실제 비율(앉으면 조금 낮게, 자면 더 낮게)이 그대로 유지되게 한다.
   const refNat = poseImg(u._char, "idle");
+  if (refNat && !refNat.complete) return;      // 기준(idle)이 아직 안 왔으면 잠깐 기다린다(크기가 튀지 않게)
   const refH = (refNat && refNat.naturalHeight) ? refNat.naturalHeight : nat.naturalHeight;
   const h = H_SPRITE * SCALE * charScale(u._char) * (nat.naturalHeight / refH);
   const w = h * (nat.naturalWidth / nat.naturalHeight);

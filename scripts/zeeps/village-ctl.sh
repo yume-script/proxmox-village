@@ -11,7 +11,7 @@
 #   expire     : 타이머(village-expire.timer, 5분마다)가 부름 - 단계 파일이 15분 넘게 그대로면(마을이 멈춤) 배경 작업 제한을 푼다
 # 배경 작업(BG_UNITS·BG_DOCKER, CT BG_CT 안) — 호스트가 cgroup v2 파일을 직접 쓴다:
 #   2단계 이상 : cpu.weight 20 (재생·웹 응답에 CPU 양보)   3단계 : cpu.max 1코어   4단계 이상 : cpu.max 반 코어
-#   단계 숫자를 CT 안 /run/village/stage 에도 쓴다 → tgup 은 4단계 이상이면 새 올리기를 안 시작, 폐지줍기 cron 은 3단계 이상이면 건너뜀
+#   단계 숫자를 CT 안 /run/village/stage 에도 쓴다 → tgup 은 4단계 이상이면 새 올리기를 안 시작, 폐지줍기 cron 은 5단계에서만 건너뜀(3·4단계에도 돈다 - 사용자 결정 2026-12-22)
 #   5단계(메모리 비상) : tgup 멈춤(systemctl stop), 폐지줍기와 자식 크롬 종료. 5 미만이 되면 멈췄던 tgup 을 다시 켠다.
 # 방역관 조절 (가이드 5.1/7.3):
 #   0단계      : CPUQuota 60% (드롭인 기본값)

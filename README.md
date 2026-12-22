@@ -280,6 +280,15 @@ PROXMOX_VILLAGE_LITELLM_MODEL=gpt-4o-mini            # chat.model 없을 때 기
   마을에는 **비서 → 담당** 전달 연출(`/api/event`)을 남겨 화면에서도 비서가 다녀오는 모습이
   보입니다. 대화(`chat`) 설정이 있는 주민만 답할 수 있습니다.
 
+- **다른 봇이 답하게 하기** — `chat.bot` 을 두면 litellm 대신 그 봇이 답합니다(예: discord_bot_v2 의 `core/village_server.py`).
+
+  ```json
+  { "name": "디스코드봇", "chat": { "bot": { "url": "http://127.0.0.1:8771/chat" } } }
+  ```
+
+  토큰은 env `PROXMOX_VILLAGE_BOT_TOKEN`(봇 `.env` 의 `VILLAGE_CHAT_TOKEN` 과 같은 값)으로 넣습니다. 요청은
+  `{"text","guest"}` — `guest` 는 집 밖(인터넷)에서 접속한 사람이면 true 이고, 봇은 그때 기본 도구만 씁니다.
+
 ### 무엇을 보여줄지 고르기 — 스캔 도우미
 
 각 컨테이너/호스트에서 아래를 돌리면 지금 도는 `docker`·프로세스 목록과 그대로 붙여 쓸
@@ -576,12 +585,14 @@ PROXMOX_VILLAGE_TGUP_URL=http://192.168.0.x:5933 PROXMOX_VILLAGE_TGUP_TOKEN=... 
 
 `chat_relay.py` — 마을 대화 창에 쌓이는 주민 회의(ask)·혼잣말(narrate)·크론/업데이트 보고(cron_done)·G.A.S통신을
 디스코드 웹훅으로 **한 방향**으로 보낸다. 10초씩 모아, 말한 주민의 이름과 캐릭터 초상화(GitHub raw `web/art/<char>/portrait.png`)로 보내고, 멘션은 막는다. 대답은 대답한 주민 이름으로 따로 간다.
+마을 화면에서 **직접 주민에게 건 말과 답**도 보낸다(긴 글은 나눠서).
 비서 운영 알림(ops_note)은 secretary.py 가 이미 보내므로, 디스코드 `/마을` 질문의 중계(source=ask_relay)는 봇이 그 자리에서 답하므로 뺀다.
 
 | 변수 | 기본 | 설명 |
 |---|---|---|
 | `PROXMOX_VILLAGE_CHAT_RELAY` | 0 | 1이면 켬 |
 | `PROXMOX_VILLAGE_CHAT_WEBHOOK` | (`PROXMOX_VILLAGE_DISCORD_WEBHOOK`) | 보낼 웹훅 |
+| `PROXMOX_VILLAGE_CHAT_USER` | 나 | 직접 대화에서 말한 사람의 표시 이름 (집 밖에서 접속하면 "외부 방문자") |
 | `PROXMOX_VILLAGE_CHAT_RELAY_SEC` | 10 | 모아 보내는 간격(초) |
 | `PROXMOX_VILLAGE_CHAT_RELAY_KINDS` | ask,narrate,cron_done,gas_report | 보낼 종류 |
 

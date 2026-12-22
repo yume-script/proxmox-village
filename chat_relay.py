@@ -6,6 +6,7 @@ G.A.S통신(gas_report) — 를 디스코드 웹훅으로 보낸다. 디스코�
 
 - 모아 보내기: 이벤트를 바로 보내지 않고 FLUSH_SEC(기본 10초)마다 한 메시지로 묶는다 (웹훅 속도 제한 대비, 2000자 넘으면 나눔).
 - 대답(reply)은 대답한 주민 이름으로 따로 보낸다.
+- 직접 대화: 사람이 주민 창에서 나눈 대화(POST /api/chat)는 server.py 가 offer_chat 으로 바로 넣는다.
 - 빼는 것: 비서 운영 알림(ops_note — secretary.py 가 이미 같은 웹훅으로 보냄), 디스코드 /마을 질문의 중계(source=ask_relay —
   봇이 그 자리에서 이미 답함), 편지 연출(mail).
 - 멘션은 막는다 (allowed_mentions 비움).
@@ -15,6 +16,7 @@ G.A.S통신(gas_report) — 를 디스코드 웹훅으로 보낸다. 디스코�
   PROXMOX_VILLAGE_CHAT_WEBHOOK        보낼 웹훅 (비면 PROXMOX_VILLAGE_DISCORD_WEBHOOK)
   PROXMOX_VILLAGE_CHAT_RELAY_SEC      모아 보내는 간격 초 (기본 10)
   PROXMOX_VILLAGE_CHAT_RELAY_KINDS    보낼 종류 (기본 "ask,narrate,cron_done,gas_report")
+  PROXMOX_VILLAGE_CHAT_USER           직접 대화에서 말한 사람의 표시 이름 (기본 "나", 집 밖 접속은 "외부 방문자")
   PROXMOX_VILLAGE_CHAT_NAME           말한 주민 이름을 못 쓸 때의 웹훅 표시 이름 (기본 "🏡 마을 대화창")
 
 [보내는 이름·아바타] 메시지마다 웹훅 username 을 말한 주민(캐릭터) 이름으로, avatar_url 을 그 주민 캐릭터의
@@ -44,6 +46,8 @@ except ValueError:
 KINDS = {k.strip() for k in os.getenv("PROXMOX_VILLAGE_CHAT_RELAY_KINDS", "ask,narrate,cron_done,gas_report").split(",") if k.strip()}
 NAME = os.getenv("PROXMOX_VILLAGE_CHAT_NAME", "🏡 마을 대화창").strip() or "🏡 마을 대화창"
 SKIP_SOURCES = {"ask_relay"}
+USER_NAME = os.getenv("PROXMOX_VILLAGE_CHAT_USER", "나").strip() or "나"      # 마을 화면에서 직접 말한 사람의 표시 이름
+GUEST_NAME = "외부 방문자"                                                    # 집 밖(인터넷)에서 들어와 말한 사람
 AVATAR_URL = os.getenv("PROXMOX_VILLAGE_CHAT_AVATAR_URL",
                        "https://raw.githubusercontent.com/yume-script/proxmox-village/main/web/art/{char}/portrait.png").strip()
 _char_of = None       # 이름 -> 캐릭터(char) 를 돌려주는 함수 (server.py 가 set_char_lookup 으로 넣어 줌)
@@ -114,6 +118,23 @@ def offer(ev: dict) -> None:
             if rep and ev.get("to"):
                 _queue.append((speaker({"from": ev.get("to")}), f"↳ → **{_clean(ev.get('from'))}** {rep}"[:LIMIT]))
             del _queue[:-200]          # 디스코드가 오래 막혀도 메모리는 제한
+
+
+def offer_chat(name: str, text: str, reply: str, ok: bool = True, guest: bool = False) -> None:
+    """마을 화면에서 사람이 주민과 직접 나눈 대화 한 번(질문+답). 이벤트를 거치지 않아 화면에 두 번 뜨지 않고,
+    줄바꿈과 긴 글을 그대로 보낸다(LIMIT 를 넘으면 나눠서)."""
+    text = str(text or "").strip().replace("@", "@\u200b")
+    if not (ENABLED and WEBHOOK) or not text:
+        return
+    ans = str(reply or "").strip().replace("@", "@\u200b") or "(빈 응답)"
+    if not ok:
+        ans = "⚠ 답하지 못했어요"
+    pairs = ((speaker({"from": GUEST_NAME if guest else USER_NAME}), f"→ **{_clean(name)}** {text}"),
+             (speaker({"from": name}), f"↳ {ans}"))
+    with _lock:
+        for who, body in pairs:
+            _queue.extend((who, body[i:i + LIMIT]) for i in range(0, len(body), LIMIT))
+        del _queue[:-200]
 
 
 def _chunks(items: list) -> list:

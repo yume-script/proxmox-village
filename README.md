@@ -466,6 +466,9 @@ PROXMOX_VILLAGE_TOP_CMD="cat sample_top.txt" python3 run.py
 
 ## 자율 운영 (선택) — 봇이 꺼져 있어도 마을이 부하 관리
 
+> 단계 유지: 호스트 게이트는 단계 파일이 600초 넘게 안 바뀌면 무시하고 PSI 로 판단한다. 마을은 정한 단계를
+> `PROXMOX_VILLAGE_OPS_KEEPALIVE`(기본 240초)마다 다시 보내고, 다시 켜지면 호스트의 지금 단계(`status`)를 이어받는다.
+
 마을은 이미 호스트에 ssh로 `top`을 돌려 부하를 **읽습니다**. 여기에 '운영자'를 켜면, 부하가
 오를 때 마을 주민들이 litellm으로 **부하 대책 회의**를 열어 "원고 운반 같은 짐꾼 작업을 잠깐
 늦출지"를 스스로 정하고, 그 대화를 상단 **💬 대화** 창에 남깁니다. 결정은 `GET /api/directive`로도
@@ -554,6 +557,43 @@ PROXMOX_VILLAGE_TGUP_URL=http://192.168.0.x:5933 PROXMOX_VILLAGE_TGUP_TOKEN=... 
 임계값은 `PROXMOX_VILLAGE_UPTIME_{TIMEOUT,FAIL_N,SLOW_SEC,RESTART_N,RESTART_GAP_MIN,RESTART_DAILY_MAX,AUTORESTART}`,
 `PROXMOX_VILLAGE_GDW_{CHECK_MIN,WARN,HIGH,FAIL}`, `PROXMOX_VILLAGE_DIGEST{,_HOUR}` 로 바꿉니다 (전체 목록은 `secretary.py` 맨 위).
 상태는 `secretary.json`(커밋 안 됨)에 남고, `python3 secretary.py status` / `python3 secretary.py digest` 로 지금 상태·요약을 바로 볼 수 있습니다.
+
+## 대화 창 디스코드 중계 (선택)
+
+`chat_relay.py` — 마을 대화 창에 쌓이는 주민 회의(ask)·혼잣말(narrate)·크론/업데이트 보고(cron_done)·G.A.S통신을
+디스코드 웹훅으로 **한 방향**으로 보낸다. 10초씩 모아 한 메시지로 보내고, 멘션은 막는다.
+비서 운영 알림(ops_note)은 secretary.py 가 이미 보내므로, 디스코드 `/마을` 질문의 중계(source=ask_relay)는 봇이 그 자리에서 답하므로 뺀다.
+
+| 변수 | 기본 | 설명 |
+|---|---|---|
+| `PROXMOX_VILLAGE_CHAT_RELAY` | 0 | 1이면 켬 |
+| `PROXMOX_VILLAGE_CHAT_WEBHOOK` | (`PROXMOX_VILLAGE_DISCORD_WEBHOOK`) | 보낼 웹훅 |
+| `PROXMOX_VILLAGE_CHAT_RELAY_SEC` | 10 | 모아 보내는 간격(초) |
+| `PROXMOX_VILLAGE_CHAT_RELAY_KINDS` | ask,narrate,cron_done,gas_report | 보낼 종류 |
+
+이웃 마을이 있으면 각 마을이 자기 이벤트만 보낸다(같은 웹훅을 써도 중복 없음).
+
+## 주민 앱 자동 업데이트 (선택)
+
+`updater.py` — apps.json(또는 그 항목의 config 파일)에 `"update"` 가 있는 주민은 맡은 저장소에 새 커밋이 올라오면
+스스로 업데이트하고 비서에게 보고(cron_done → 대화 창·디스코드)한다.
+
+```json
+"update": {"dir": "/mnt/ym_player", "service": "ym_player", "idle": ["YM 플레이어"]}
+```
+
+- 기본 단계: `git merge --ff-only @{u}` → requirements.txt 가 바뀌었으면 venv pip 설치 → `systemctl restart` → 확인(health, 기본 `systemctl is-active`).
+  확인이 실패하면 이전 커밋으로 되돌리고 다시 시작한 뒤 알린다. 실패한 커밋은 새 커밋이 오기 전엔 다시 시도하지 않는다.
+- `run`/`rollback`: 직접 명령(셸, 환경 변수 `OLD`·`NEW`). 예: BookOasis `./update.sh`.
+- `health`, `hours`(앱별 시간대), `idle`(이 주민이 재생/사용 중이면 기다림), `dirty_ok`, `notes`(CHANGELOG.md 새 줄을 검사), `self`(마을 자신: 문법 검사 뒤 5초 후 재시작).
+- **미루는 경우**(알림 한 번): 로컬 커밋이 있음, 로컬 수정이 있음, 커밋 메시지·변경 기록에 `.env`·마이그레이션·수동·breaking 등 → `python3 updater.py run <이름>` 으로 직접.
+- 확인만: `python3 updater.py check` (아무것도 바꾸지 않음). 상태는 `updater.json`.
+
+| 변수 | 기본 | 설명 |
+|---|---|---|
+| `PROXMOX_VILLAGE_UPDATER` | 0 | 1이면 켬 |
+| `PROXMOX_VILLAGE_UPDATER_CHECK_MIN` | 30 | 확인 주기(분) |
+| `PROXMOX_VILLAGE_UPDATER_HOURS` | 4-8 | 업데이트하는 시간대(끝 미포함, 빈 값이면 아무 때나) |
 
 ## 편지 받기 — 외부 알림을 우체통/대화창으로 (선택)
 

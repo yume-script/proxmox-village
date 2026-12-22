@@ -116,12 +116,72 @@ def start(snapshot, add_event, llm_json, ssh_run, ssh_target) -> bool:
 def _loop() -> None:
     # 시작 직후 한 번은 기준만 잡고 조용히(배포 직후 튐 방지).
     time.sleep(min(INTERVAL, 20))
+    _restore_stage()
     while True:
         try:
             tick_once()
         except Exception as e:  # noqa: BLE001  — 운영 루프는 절대 안 죽는다
             print(f"[ops] 루프 오류: {type(e).__name__}: {e}")
+        try:
+            _keepalive_stage()
+        except Exception as e:  # noqa: BLE001
+            print(f"[ops] 단계 유지 오류: {type(e).__name__}: {e}")
         time.sleep(INTERVAL)
+
+
+# 호스트 게이트(village-gate.sh)는 단계 파일이 10분(600초) 넘게 안 바뀌면 '마을이 멈췄다'고 보고
+# 그 단계를 버리고 PSI 로 직접 판단한다. 회의는 부하가 문턱을 넘을 때만 열리고 같은 단계는 다시
+# 보내지 않으므로, 예전엔 정한 단계가 10분 뒤부터 무시됐다. 이 간격마다 지금 단계를 다시 보내
+# 파일을 새로 고친다(village-ctl 의 stage 는 멱등 — 바뀐 것만 조절한다).
+KEEPALIVE_SEC = max(60, _i("PROXMOX_VILLAGE_OPS_KEEPALIVE", 240))
+_last_sent = 0.0
+
+
+def _send_stage(st: int) -> tuple:
+    ssh_run = _deps["ssh_run"]
+    tgt = str(_deps["ssh_target"] or "").strip()
+    if not ssh_run or not tgt:
+        return (False, "ssh 대상이 설정되지 않음")
+    return ssh_run(tgt, f"{STAGE_VERB} {int(st)}")
+
+
+def _keepalive_stage() -> None:
+    """stage 모드·제어 켜짐일 때, 마지막으로 정한 단계를 KEEPALIVE_SEC 마다 다시 보낸다."""
+    global _last_sent
+    if MODE != "stage" or not CONTROL or _last_stage is None:
+        return
+    if time.time() - _last_sent < KEEPALIVE_SEC:
+        return
+    ok, _out = _send_stage(_last_stage)
+    if ok:
+        _last_sent = time.time()
+
+
+def _restore_stage() -> None:
+    """마을을 다시 켜면 메모리의 '마지막 단계'가 비어, 호스트는 예전 단계(예: 4)에 머문 채
+    해제 회의도 열리지 않았다. 호스트의 지금 단계를 읽어 와 이어 간다(status verb, 읽기만)."""
+    global _last_stage, _slow_active, _last_sent
+    if MODE != "stage" or not CONTROL:
+        return
+    ssh_run = _deps["ssh_run"]
+    tgt = str(_deps["ssh_target"] or "").strip()
+    if not ssh_run or not tgt:
+        return
+    try:
+        ok, out = ssh_run(tgt, "status")
+    except Exception:  # noqa: BLE001
+        return
+    m = re.search(r"stage\s+([0-5])\b", str(out or "")) if ok else None
+    if not m:
+        return
+    st = int(m.group(1))
+    _last_stage, _slow_active = st, st >= 2
+    with _lock:
+        _state.update(stage_to=st, slow=st >= 2)
+    ok2, _ = _send_stage(st)     # 파일도 바로 새로 고침
+    if ok2:
+        _last_sent = time.time()
+    print(f"[ops] 호스트 단계 이어받음: {st}단계({STAGE_NAMES.get(st, '?')})", flush=True)
 
 
 def tick_once(force: bool = False) -> dict | None:
@@ -315,7 +375,7 @@ def _execute_stage(dec: dict) -> dict | None:
     """stage 모드: 회의가 정한 단계를 호스트 래퍼의 기존 'stage N' 으로 보낸다.
     래퍼가 알아서 짐꾼·방역만 조절한다(재생·열람은 건드리지 않음). 같은 단계면 다시
     보내지 않는다(래퍼도 멱등이지만 ssh 를 아낀다)."""
-    global _last_stage
+    global _last_stage, _last_sent
     st = dec.get("stage")
     if st is None:
         return None
@@ -335,4 +395,5 @@ def _execute_stage(dec: dict) -> dict | None:
         return {"ok": False, "verb": verb, "detail": f"실행 실패: {type(e).__name__}"}
     if ok:
         _last_stage = st
+        _last_sent = time.time()
     return {"ok": bool(ok), "verb": verb, "detail": str(outp or "")[:200]}

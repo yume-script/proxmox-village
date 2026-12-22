@@ -9,3 +9,5 @@ apps.d/*.json
 !apps.d/*.example.json
 reports.json
 secretary.json
+updater.json
+updater.json.tmp

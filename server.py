@@ -467,6 +467,11 @@ def add_event(d):
             _events.pop(0)
     if ev["kind"] in REPORT_KINDS:
         _add_report(ev)
+    try:
+        import chat_relay      # 대화 창 → 디스코드 (켜져 있을 때만, 바로 돌아온다)
+        chat_relay.offer(ev)
+    except Exception:  # noqa: BLE001
+        pass
     return ev
 
 
@@ -720,7 +725,7 @@ def ask_relay(to, text):
     sec = _secretary_name()
     if sec and disp and sec != disp:
         add_event({"from": sec, "to": disp, "kind": "ask", "icon": "❓",
-                   "say": text, "reply": reply or ""})
+                   "say": text, "reply": reply or "", "source": "ask_relay"})
     if isinstance(out, dict):
         out.setdefault("to", disp)
         out.setdefault("cid", cid)
@@ -1860,6 +1865,24 @@ def main():
             print("  비서 운영 알림 ON" + ("  · 디스코드 웹훅" if secretary.DISCORD_WEBHOOK else ""))
     except Exception as e:  # noqa: BLE001
         print(f"  비서 기동 실패: {type(e).__name__}: {e}")
+    # 대화 창 → 디스코드 중계 (PROXMOX_VILLAGE_CHAT_RELAY=1)
+    relay_on = False
+    try:
+        import chat_relay
+        relay_on = chat_relay.start()
+        if relay_on:
+            print(f"  대화 창 디스코드 중계 ON ({chat_relay.FLUSH_SEC}초마다 모아 보냄)")
+    except Exception as e:  # noqa: BLE001
+        print(f"  대화 중계 기동 실패: {type(e).__name__}: {e}")
+    # 주민 앱 자동 업데이트 (PROXMOX_VILLAGE_UPDATER=1). 보고는 주민이 비서에게(cron_done) —
+    # 대화 중계가 켜져 있으면 그게 디스코드로 가므로 따로 알리지 않는다.
+    try:
+        import updater
+        import secretary as _sec
+        note = None if relay_on else (lambda texts, title: _sec.notify(texts, title))
+        updater.start(lambda: appsource.load_apps(APPS_PATH), add_event, note, PORT)
+    except Exception as e:  # noqa: BLE001
+        print(f"  자동 업데이트 기동 실패: {type(e).__name__}: {e}")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

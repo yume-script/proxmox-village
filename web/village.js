@@ -888,6 +888,14 @@ async function pollEvents() {
       }
       continue;
     }
+    // 비서 자신의 운영 알림(secretary.py: 응답 없음·복구·원고 대기열·하루 요약): 비서 머리 위 말풍선 + 대화 창.
+    if (e.kind === "ops_note") {
+      const sv = secretaryVk();
+      if (sv) setBubble(sv, { emoji: icon, text: (e.say || "").split("\n")[0].slice(0, 60), dur: 4200 });
+      if (!reportSeen.has(e.id)) { markReportSeen(e.id); pushChat(secretaryName(), "", reportText(e), ""); }
+      pushEvent(sv, icon, secretaryName(), "ops", esc((e.say || "").split("\n")[0]));
+      continue;
+    }
     // 편지(mail)는 비서가 우체통까지 '걸어가' 확인하는 연출을 쓰므로, 날아가는 토큰은 생략한다.
     if (toVk && e.kind !== "mail") fireTransfer(fromVk, toVk, icon, e.say || "", e.reply || "");
     // 캐릭터 대화(비서 중계 등)는 '마을 일지'가 아니라 전용 '대화 창'에만 쌓는다.
@@ -926,6 +934,7 @@ const REPORT_SEEN_KEY = "pv_report_seen_v1";
 // 비서의 대답: 실패(⚠️)면 확인이 필요하다고, 성공이면 수고 인사.
 function reportReply(e) {
   if (e.reply) return e.reply;
+  if (e.kind === "ops_note") return "";
   if (e.kind === "gas_report") return "접수했어요, 확인해 둘게요!";
   return (e.icon === "⚠️") ? "앗, 실패했군요. 확인이 필요하다고 적어 둘게요!" : "수고했어요, 기록해 둘게요!";
 }
@@ -943,6 +952,7 @@ function secretaryName() {
 }
 // "무슨 일을 하는 주민인지" + 결과(래퍼가 보낸 문장: 호스트·성공/실패·걸린 시간·마지막 출력).
 function reportText(e) {
+  if (e.kind === "ops_note") return e.say || "";
   if (e.kind === "gas_report") return (e.icon ? e.icon + " " : "") + (e.source ? `[${e.source}] ` : "") + (e.say || "") + (e.link ? "\n" + e.link : "");
   const vk = vkByName(e.from);
   const desc = (vk && residents.get(vk) && residents.get(vk).unit._desc) || "";
@@ -956,7 +966,7 @@ async function pollReports() {
   if (!list.length) return;
   for (const r of list) {
     markReportSeen(r.id);
-    cfeed.push({ t: Math.round(r.ts * 1000), from: (r.from || "").trim(), to: secretaryName(),
+    cfeed.push({ t: Math.round(r.ts * 1000), from: (r.from || "").trim(), to: r.kind === "ops_note" ? "" : secretaryName(),
                  q: reportText(r), a: reportReply(r) });
   }
   cfeed.sort((a, b) => a.t - b.t);

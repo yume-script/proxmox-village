@@ -389,7 +389,7 @@ _EVENT_BOOT = format(int(time.time()), "x")
 
 # 크론 주민의 '비서에게 보고'(kind=cron_done)는 이벤트(2분)보다 오래 남긴다. 화면을 안 보고
 # 있을 때 들어온 보고도 나중에 대화 창에서 볼 수 있게 파일(reports.json)에 최근 것만 보관한다.
-REPORT_KINDS = ("cron_done", "gas_report")
+REPORT_KINDS = ("cron_done", "gas_report", "ops_note")   # ops_note: 비서(secretary.py)의 운영 알림
 REPORT_MAX = 300
 REPORT_TTL = 7 * 86400
 REPORTS_PATH = os.getenv("PROXMOX_VILLAGE_REPORTS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "reports.json"))
@@ -457,7 +457,7 @@ def add_event(d):
               "from": _clip(d.get("from")), "to": _clip(d.get("to")),
               "kind": _clip(d.get("kind"), 24), "icon": _clip(d.get("icon"), 8),
               # say/reply 는 일지·대화창에 전문을 쌓기 위해 넉넉히 둔다(말풍선은 클라이언트가 줄임).
-              "say": _clip(d.get("say"), 300), "reply": _clip(d.get("reply"), 300),
+              "say": _clip(d.get("say"), 1200 if d.get("kind") == "ops_note" else 300), "reply": _clip(d.get("reply"), 300),
               "link": _clip(d.get("link"), 300), "source": _clip(d.get("source"), 40)}
         _events.append(ev)
         # 오래된 것·초과분 정리
@@ -1853,6 +1853,13 @@ def main():
                   + ("  · 제어 ON" if ops.CONTROL else "  · 제어 OFF(읽기 전용)"))
     except Exception as e:  # noqa: BLE001
         print(f"  운영자 기동 실패: {type(e).__name__}")
+    # 비서(secretary.py): 서비스 응답 확인·원고 대기열 경고·하루 운영 요약. PROXMOX_VILLAGE_SECRETARY=1 로 켠다.
+    try:
+        import secretary
+        if secretary.start(add_event):
+            print("  비서 운영 알림 ON" + ("  · 디스코드 웹훅" if secretary.DISCORD_WEBHOOK else ""))
+    except Exception as e:  # noqa: BLE001
+        print(f"  비서 기동 실패: {type(e).__name__}: {e}")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

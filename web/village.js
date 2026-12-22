@@ -473,6 +473,7 @@ function buildResidents(top, appsData) {
       _charReq: a.char || "", _char: null,
       _home: a.home === "outside" ? "outside" : "",       // outside: 평소 외곽에서 지내는 주민(크론 등)
       _schedule: (typeof a.schedule === "string") ? a.schedule : "",
+      _canRun: !!a.can_run,                               // 크론 주민: 프로필에 [수동 실행] 버튼
       _hue: (a.hue != null) ? a.hue : hashHue(a.name),
       _app: true, running: !!a.running, instances: a.instances || 0, _host: a.host || "",
       cpu_percent: a.cpu_percent || 0,
@@ -2271,7 +2272,31 @@ function appendResidentActions(v, container) {
     closePanel();   // 걸어가는 모습이 보이도록 창을 닫는다
   });
   box.appendChild(btn);
+  if (v.unit._canRun && !(SHARED && !SHARED.editable)) appendRunButton(v.unit, box);   // 집 밖 접속에는 안 보임
   (container || panelBody).appendChild(box);
+}
+// 크론 주민: 예약 시각을 기다리지 않고 지금 한 번 실행. 시작·완료는 주민이 평소처럼 비서에게 보고한다.
+function appendRunButton(u, box) {
+  const btn = document.createElement("button"), msg = document.createElement("div");
+  btn.className = "act-btn act-run"; btn.type = "button"; btn.textContent = "▶ 수동 실행";
+  btn.title = "예약된 작업을 지금 한 번 실행합니다";
+  msg.className = "act-msg"; msg.setAttribute("role", "status");
+  btn.addEventListener("click", async () => {
+    if (!confirm(`'${u._base}' 작업을 지금 실행할까요?`)) return;
+    btn.disabled = true; msg.textContent = "실행하는 중…";
+    let j = null;
+    try {
+      const r = await fetch("/api/cron/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: u._cid }) });
+      j = await r.json();
+    } catch (e) {}
+    const rs = (j && j.results) || [], ok = rs.filter((x) => x.ok).map((x) => x.host);
+    const lines = rs.filter((x) => !x.ok).map((x) => `⚠️ ${x.host}: ${x.error}`);
+    if (ok.length) lines.unshift(`✅ ${ok.join(", ")}에서 시작했어요. 끝나면 비서에게 보고합니다.`);
+    msg.textContent = lines.join("\n") || "⚠️ " + ((j && j.error) || "서버에 연결하지 못했어요");
+    btn.disabled = false;
+    repositionOpenPanel();
+  });
+  box.append(btn, msg);
 }
 
 /* ---------- 캐릭터 상태(MCP/HTTP) + 대화(litellm) ----------

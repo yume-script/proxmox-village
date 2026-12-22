@@ -138,6 +138,10 @@ body {
   cursor: pointer; transition: background .12s, border-color .12s;
 }
 .act-btn:hover { background: #2b3c5a; border-color: #3a567f; }
+.act-btn.act-run { margin-top: 8px; background: #5a4315; border-color: #86662a; }
+.act-btn.act-run:hover { background: #6d521c; border-color: #a37d36; }
+.act-btn:disabled { opacity: .6; cursor: default; }
+.act-msg { margin-top: 6px; font-size: 12px; line-height: 1.5; white-space: pre-line; }
 .act-btn.act-call { background: #1f5134; border-color: #2e7a4e; }
 .act-btn.act-call:hover { background: #27663f; border-color: #3a9663; }
 

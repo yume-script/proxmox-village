@@ -153,7 +153,9 @@ def load_apps(path):
                      # 세부창 상태(MCP/HTTP)·대화(litellm) 설정(서버 전용 — 결과엔 안 실림).
                      "status": pick("status"), "chat": pick("chat"),
                      # 자동 업데이트(updater.py) 설정 — 서버 전용, 브라우저로 내보내지 않는다.
-                     "update": pick("update")})
+                     "update": pick("update"),
+                     # 크론 주민 수동 실행 범위(cronrun.py) — 서버 전용
+                     "run": e.get("run")})
     return apps
 
 

@@ -47,6 +47,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import appsource
+import cronrun
 import layout
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -321,6 +322,9 @@ def get_apps_snapshot():
                     a["guest"] = c["guest"].strip()[:40]         # 서버(게스트·호스트) 자체를 나타내는 주민
                 if c and isinstance(c.get("schedule"), str):
                     a["schedule"] = c["schedule"][:60]
+                if c and c.get("type") == "cron" and (isinstance(c.get("run"), dict) or a.get("name") in cronrun.jobs()):
+                    a["can_run"] = True                          # 프로필에 [수동 실행] 버튼
+                    a["cid"] = cid                               # 상태·대화가 없는 주민도 지목할 수 있게
                 if c:
                     # status.live 가 있으면 "지금 재생 중" 같은 상태를 서버가 백그라운드로
                     # 가볍게 확인해 live(true/false)만 실어 준다(머리 위 오버레이용). 세부
@@ -1008,6 +1012,37 @@ def _peer_post_json(url, path, body, timeout):
             return json.loads(r.read(262144).decode("utf-8", "replace"))
     except Exception as e:
         return {"ok": False, "error": f"peer 호출 실패: {type(e).__name__}"}
+
+
+def run_cron(cid):
+    """크론 주민의 작업을 지금 한 번 실행. 명령은 받지 않고, 각 서버의 crontab 에 있는 같은 이름의 작업만 돌린다.
+    apps.json 의 run: {"peers": true, "host": "run-logclean"} 이면 이웃 마을·호스트(village-ctl.sh)에서도 돌린다."""
+    kind, data = _resolve_cid(cid)
+    if kind == "peer":
+        return _peer_post_json(data[0], "/api/cron/run", {"id": data[1]}, 40)
+    if kind != "local" or not data or data.get("type") != "cron":
+        return {"ok": False, "error": "예약 작업 주민이 아니에요"}
+    name, run = str(data.get("name") or ""), data.get("run")
+    run = run if isinstance(run, dict) else {}
+    res = [_run_cron_here(name)]
+    if run.get("peers") is True:
+        for url in APP_PEERS:
+            r = _peer_post_json(url, "/api/cron/run", {"name": name}, 40)
+            res += r.get("results") or [{"host": urllib.parse.urlparse(url).hostname, "ok": False,
+                                         "error": str(r.get("error") or r.get("reason") or "실패")[:100]}]
+    if run.get("host") in HOST_RUN_VERBS and _ssh_target():
+        ok, out = _ops_ssh_run(_ssh_target(), run["host"])
+        res.append({"host": _ssh_target(), "ok": ok,
+                    "error": "" if ok else ("이미 실행 중이에요" if "already" in out else "시작하지 못했어요")})
+    return {"ok": any(r["ok"] for r in res), "results": res}
+
+
+HOST_RUN_VERBS = ("run-logclean",)      # 호스트 village-ctl.sh 가 받는 수동 실행 명령
+
+
+def _run_cron_here(name):
+    ok, err = cronrun.start(name)
+    return {"host": socket.gethostname(), "ok": ok, "error": err}
 
 
 def get_status_for(cid):
@@ -1774,6 +1809,26 @@ class Handler(BaseHTTPRequestHandler):
             res["editable"] = True
             self._send(200, json.dumps(res, ensure_ascii=False),
                        "application/json; charset=utf-8")
+            return
+        # 크론 주민 수동 실행 — body {id} (이웃 마을끼리는 {name}). 집 안에서만, 명령은 받지 않는다.
+        if path == "/api/cron/run":
+            js = "application/json; charset=utf-8"
+            if self._is_guest():
+                self._send(403, json.dumps({"ok": False, "error": "집 안에서만 실행할 수 있어요"}, ensure_ascii=False), js)
+                return
+            if not (self.headers.get("Content-Type") or "").strip().lower().startswith("application/json"):
+                self._send(415, json.dumps({"ok": False, "error": "unsupported media type"}), js)
+                return
+            d, err = self._read_json_body(EVENT_BODY_MAX)
+            if err:
+                self._send(400, json.dumps({"ok": False, "error": err}), js)
+                return
+            if d.get("id"):
+                out = run_cron(d["id"])
+            else:
+                r = _run_cron_here(str(d.get("name") or ""))
+                out = {"ok": r["ok"], "results": [r]}
+            self._send(200, json.dumps(out, ensure_ascii=False), js)
             return
         if path == "/api/event":
             d, err = self._read_json_body(EVENT_BODY_MAX)

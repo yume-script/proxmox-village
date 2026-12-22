@@ -1,0 +1,6 @@
+[Unit]
+Description=village: 마을이 멈추면 배경 작업 제한 풀기 (village-ctl.sh expire)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/village-ctl.sh expire

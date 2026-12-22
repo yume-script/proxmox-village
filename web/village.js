@@ -1048,6 +1048,7 @@ function secretaryName() {
 function reportText(e) {
   if (e.kind === "ops_note") return e.say || "";
   if (e.kind === "gas_report") return (e.icon ? e.icon + " " : "") + (e.source ? `[${e.source}] ` : "") + (e.say || "") + (e.link ? "\n" + e.link : "");
+  if (e.reply) return (e.icon ? e.icon + " " : "") + e.say;     // 직접 쓴 보고(VILLAGE_SAY): 설명을 덧붙이지 않는다
   const vk = vkByName(e.from);
   const desc = (vk && residents.get(vk) && residents.get(vk).unit._desc) || "";
   return (e.icon ? e.icon + " " : "") + (desc ? `[${desc}] ` : "") + (e.say || "작업 끝났어요");

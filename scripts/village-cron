@@ -8,6 +8,8 @@
 # - 종료 코드는 원래 명령의 것을 그대로 돌려준다.
 # - 마을 주소: VILLAGE_URL (기본 http://192.168.0.26:8770). /etc/village-cron.env 가 있으면 읽는다.
 # - 마을 화면: cron_start → 주민이 외곽에서 들어와 일함, cron_done → 비서에게 보고 후 외곽으로.
+# - VILLAGE_SAY=<명령> 을 주면 작업 출력을 그 명령의 표준입력에 넣고, 첫 줄을 보고 문장으로, 둘째 줄을 비서의 대답으로 쓴다
+#   (성공했을 때만. 아무것도 안 나오거나 실패하면 기본 문장). 예: VILLAGE_SAY=/usr/local/bin/village-say-naverpaper
 #   보고(성공/실패·걸린 시간·출력 마지막 줄)는 마을 서버에 7일 보관되어 대화 창에 남는다.
 
 [ -r /etc/village-cron.env ] && . /etc/village-cron.env
@@ -24,9 +26,9 @@ CMD="$*"
 # JSON 문자열용으로 따옴표·역슬래시·제어문자를 정리한다.
 _j() { printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 
-_post() {   # kind icon say
-    body=$(printf '{"from":"%s","kind":"%s","icon":"%s","say":"%s"}' \
-        "$(_j "$NAME")" "$1" "$2" "$(_j "$3")")
+_post() {   # kind icon say [reply]
+    body=$(printf '{"from":"%s","kind":"%s","icon":"%s","say":"%s","reply":"%s"}' \
+        "$(_j "$NAME")" "$1" "$2" "$(_j "$3")" "$(_j "${4:-}")")
     if command -v curl >/dev/null 2>&1; then
         curl -s -m 3 -o /dev/null -X POST -H 'Content-Type: application/json' \
             --data-binary "$body" "$VILLAGE_URL/api/event" >/dev/null 2>&1
@@ -49,13 +51,19 @@ RC=$?
 cat "$OUT"
 # 마지막 '내용 있는' 줄(공백만 있는 줄 제외), 140자까지. 작업이 자체 로그로 돌리면 비어 있다.
 LAST=$(grep -v '^[[:space:]]*$' "$OUT" 2>/dev/null | tail -n 1 | tr -d '\000-\037' | cut -c1-140)
+SAID=""
+if [ "$RC" -eq 0 ] && [ -n "${VILLAGE_SAY:-}" ]; then
+    SAID=$(timeout 10 "$VILLAGE_SAY" <"$OUT" 2>/dev/null) || SAID=""
+fi
 rm -f "$OUT"
 SEC=$(( $(date +%s) - START ))
 if [ "$SEC" -ge 120 ]; then DUR="$((SEC / 60))분 $((SEC % 60))초"; else DUR="${SEC}초"; fi
 TAIL=""
 [ -n "$LAST" ] && TAIL=" · 마지막 출력: ${LAST}"
 
-if [ "$RC" -eq 0 ]; then
+if [ -n "$SAID" ]; then
+    _post cron_done "✅" "$(printf '%s\n' "$SAID" | sed -n 1p) (${DUR})" "$(printf '%s\n' "$SAID" | sed -n 2p)"
+elif [ "$RC" -eq 0 ]; then
     _post cron_done "✅" "${HOST}에서 다 했어요 (${DUR})${TAIL}"
 else
     _post cron_done "⚠️" "${HOST}에서 실패했어요 (종료 코드 ${RC}, ${DUR})${TAIL}"

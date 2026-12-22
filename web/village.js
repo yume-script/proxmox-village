@@ -86,26 +86,61 @@ const BG_LOGICAL_W = 1672 / VILLAGE_FRAC;   // 배경 전체의 논리 폭(마�
 let VX = 0, VY = 0;                 // 전체 배경 안에서 마을 영역의 좌상단(resize에서 계산)
 // 우체통 위치(마을 좌표 기준) — 편지가 오면 여기에 이펙트를 그린다(배경 그림의 빨간 우체통).
 const MAILBOX_R = { fx: 0.65, fy: 0.4835 };   // 마을 영역 가로·세로 비율
-// 마을 외곽 순환 길(배경 전체 가로·세로 비율). 네 모서리 동상 광장을 잇는 바깥 길.
-const PATROL_PATH = [[0.135,0.22],[0.2,0.17],[0.5,0.165],[0.8,0.17],[0.865,0.22],[0.87,0.5],[0.865,0.78],[0.8,0.845],[0.5,0.85],[0.2,0.845],[0.135,0.78],[0.13,0.5]];
-function patrolPts() { return PATROL_PATH.map(p => ({ x: p[0]*BGW, y: p[1]*BGH })); }
-function patrolLen() {
-  const pts = patrolPts(); let l = 0;
-  for(let i=0; i<pts.length; i++) { const a=pts[i], b=pts[(i+1)%pts.length]; l += Math.hypot(b.x-a.x, b.y-a.y); }
-  return l;
+// 바깥 고리 + 안쪽 길 그래프, 갈림길마다 무작위로 방향을 고름
+const PATROL_NODES = {
+  // 바깥 고리
+  tl:[0.135,0.22], t1:[0.2,0.17], t2:[0.37,0.166], t3:[0.5,0.165], t4:[0.63,0.166], t5:[0.8,0.17], tr:[0.865,0.22],
+  r1:[0.87,0.5], br:[0.865,0.78], b5:[0.8,0.845], b4:[0.63,0.848], b3:[0.5,0.85], b2:[0.37,0.848], b1:[0.2,0.845], bl:[0.135,0.78], l1:[0.13,0.5],
+  // 안쪽 길: 세로 두 줄(x 0.37, 0.63), 가로 한 줄(y 0.49), 가운데 광장은 남쪽으로 돌아감
+  c1:[0.37,0.49], c2:[0.63,0.49], p1:[0.43,0.505], p2:[0.5,0.56], p3:[0.57,0.505],
+};
+const PATROL_EDGES = [
+  ["tl","t1"],["t1","t2"],["t2","t3"],["t3","t4"],["t4","t5"],["t5","tr"],["tr","r1"],["r1","br"],["br","b5"],["b5","b4"],["b4","b3"],["b3","b2"],["b2","b1"],["b1","bl"],["bl","l1"],["l1","tl"],
+  ["t2","c1"],["c1","b2"],["t4","c2"],["c2","b4"],["l1","c1"],["c1","p1"],["p1","p2"],["p2","p3"],["p3","c2"],["c2","r1"],
+];
+function patrolNode(k) { return { x: PATROL_NODES[k][0] * BGW, y: PATROL_NODES[k][1] * BGH }; }
+const PATROL_ADJ = {};
+for (const k of Object.keys(PATROL_NODES)) PATROL_ADJ[k] = [];
+for (const [u, w] of PATROL_EDGES) { PATROL_ADJ[u].push(w); PATROL_ADJ[w].push(u); }
+
+function patrolNext(prev, cur) {
+  const neighbors = PATROL_ADJ[cur] || [];
+  const cand = neighbors.filter(n => n !== prev);
+  if (!cand.length) return prev || neighbors[0];
+  return cand[Math.floor(Math.random() * cand.length)];
 }
-function patrolPoint(s) {
-  const pts = patrolPts(); const len = patrolLen(); s = ((s % len) + len) % len;
-  let d = 0;
-  for(let i=0; i<pts.length; i++) {
-    const a=pts[i], b=pts[(i+1)%pts.length], seg = Math.hypot(b.x-a.x, b.y-a.y);
-    if (d + seg >= s) {
-      const p = (s - d) / seg;
-      return { wx: a.x + (b.x-a.x)*p, wy: a.y + (b.y-a.y)*p, dir: Math.sign(b.x-a.x) };
-    }
-    d += seg;
+
+function patrolAdvance(v, dist) {
+  if (!v.pe) {
+    const keys = Object.keys(PATROL_NODES);
+    const h = hashInt(v.unit._vk);
+    const from = keys[h % keys.length];
+    const nbrs = PATROL_ADJ[from] || [];
+    const to = nbrs.length ? nbrs[(h >>> 4) % nbrs.length] : from;
+    v.pe = [from, to];
+    v.pd = 0;
+    v.patrolDir = 1;
   }
-  return { wx: pts[0].x, wy: pts[0].y, dir: 1 };
+  v.pd = (v.pd || 0) + dist;
+  let loops = 0;
+  let fromPt = patrolNode(v.pe[0]), toPt = patrolNode(v.pe[1]);
+  let segLen = Math.hypot(toPt.x - fromPt.x, toPt.y - fromPt.y);
+  while (segLen > 0 && v.pd >= segLen && loops < 8) {
+    v.pd -= segLen;
+    const next = patrolNext(v.pe[0], v.pe[1]);
+    v.pe = [v.pe[1], next];
+    fromPt = toPt;
+    toPt = patrolNode(v.pe[1]);
+    segLen = Math.hypot(toPt.x - fromPt.x, toPt.y - fromPt.y);
+    loops++;
+  }
+  const ratio = segLen > 0 ? Math.min(1, Math.max(0, v.pd / segLen)) : 0;
+  const wx = fromPt.x + (toPt.x - fromPt.x) * ratio;
+  const wy = fromPt.y + (toPt.y - fromPt.y) * ratio;
+  const sgn = Math.sign(toPt.x - fromPt.x);
+  if (sgn !== 0) v.patrolDir = sgn;
+  else if (v.patrolDir == null) v.patrolDir = 1;
+  return { wx, wy, dir: v.patrolDir };
 }
 function patrolSpeed(cpu) { return cpu < 0.5 ? 0 : Math.min(360, 40 + cpu * 4); }
 
@@ -486,7 +521,7 @@ function buildResidents(top, appsData) {
   // 슬롯 번호 → 좌표(슬롯 수를 넘으면 바깥 링으로 밀어 배치).
   // 사용자가 마우스로 옮긴 위치(customPos)가 있으면 그걸 우선한다.
   for (const [vk, v] of residents) {
-    if (v.unit && v.unit._patrol) { const p = patrolPoint(v.patrolS || 0); v.wx = p.wx; v.wy = p.wy; continue; }
+    if (v.unit && v.unit._patrol) { const p = patrolAdvance(v, 0); v.wx = p.wx; v.wy = p.wy; continue; }
     const ex = outside.get(vk);
     if (ex) { v.wx = ex.wx; v.wy = ex.wy; continue; }   // 외곽에 나가 있으면 그 자리 유지
     // host top 프로세스로 자동 생성된 주민(=앱 아님)은 늘 마을 외곽 띠에만 머문다.
@@ -731,9 +766,7 @@ function residentPos(v, now) {
     const last = v.patrolT || now; v.patrolT = now;
     const dt = Math.min(0.25, Math.max(0, (now - last) / 1000));
     const sp = patrolSpeed(v.unit.cpu_percent || 0);
-    if (v.patrolS == null) v.patrolS = (hashInt(v.unit._vk) % 1000) / 1000 * patrolLen();
-    v.patrolS += sp * dt;
-    const p = patrolPoint(v.patrolS);
+    const p = patrolAdvance(v, sp * dt);
     v.wx = p.wx; v.wy = p.wy;
     return { wx: p.wx, wy: p.wy, moving: sp > 0, talking: false, dir: p.dir };
   }

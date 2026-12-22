@@ -561,7 +561,7 @@ PROXMOX_VILLAGE_TGUP_URL=http://192.168.0.x:5933 PROXMOX_VILLAGE_TGUP_TOKEN=... 
 ## 대화 창 디스코드 중계 (선택)
 
 `chat_relay.py` — 마을 대화 창에 쌓이는 주민 회의(ask)·혼잣말(narrate)·크론/업데이트 보고(cron_done)·G.A.S통신을
-디스코드 웹훅으로 **한 방향**으로 보낸다. 10초씩 모아 한 메시지로 보내고, 멘션은 막는다.
+디스코드 웹훅으로 **한 방향**으로 보낸다. 10초씩 모아, 말한 주민의 이름과 캐릭터 초상화(GitHub raw `web/art/<char>/portrait.png`)로 보내고, 멘션은 막는다. 대답은 대답한 주민 이름으로 따로 간다.
 비서 운영 알림(ops_note)은 secretary.py 가 이미 보내므로, 디스코드 `/마을` 질문의 중계(source=ask_relay)는 봇이 그 자리에서 답하므로 뺀다.
 
 | 변수 | 기본 | 설명 |

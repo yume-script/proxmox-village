@@ -1869,6 +1869,13 @@ def main():
     relay_on = False
     try:
         import chat_relay
+
+        def _char_of(name):
+            for a in _load_apps_cfg() or []:
+                if a.get("name") == name:
+                    return a.get("char")
+            return None
+        chat_relay.set_char_lookup(_char_of)
         relay_on = chat_relay.start()
         if relay_on:
             print(f"  대화 창 디스코드 중계 ON ({chat_relay.FLUSH_SEC}초마다 모아 보냄)")

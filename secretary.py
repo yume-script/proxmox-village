@@ -691,8 +691,14 @@ def notify(texts: list[str], title: str, add_event=None, post=None) -> None:
             print(f"[비서/알림] 사용자 post 실패: {e}")
     elif DISCORD_WEBHOOK:
         try:
-            payload = json.dumps({"username": NAME, "content": content,
-                                  "allowed_mentions": {"parse": []}}).encode("utf-8")
+            d = {"username": NAME, "content": content, "allowed_mentions": {"parse": []}}
+            try:
+                import chat_relay      # 비서 초상화를 아바타로 (대화 중계와 같은 주소)
+                if chat_relay.avatar_for(NAME):
+                    d["avatar_url"] = chat_relay.avatar_for(NAME)
+            except Exception:  # noqa: BLE001
+                pass
+            payload = json.dumps(d).encode("utf-8")
             req = urllib.request.Request(
                 DISCORD_WEBHOOK,
                 data=payload,

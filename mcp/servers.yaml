@@ -1,0 +1,32 @@
+# 마을이 주민 상태(status.mcp)·대화에 쓰는 stdio MCP 서버 — scripts/village-mcp.py 가 이름으로 띄운다.
+# (2026-12-22 디스코드 봇 config/mcp_servers.yaml 에서 독립: 시스템 조회는 마을이 맡는다)
+#
+# - 비밀값은 여기 적지 말고 "${변수명}" 으로 — 값은 /etc/village-mcp.env (권한 600, git 밖).
+# - ${VILLAGE_DIR}(이 저장소), ${VILLAGE_MCP_PYTHON}(village-mcp 를 돌리는 python) 은 village-mcp 가 채운다.
+# - admin_only: true 인 서버는 띄우지 않는다.
+
+# etc 서버 상태(CPU·메모리·디스크·온도·서비스) + 호스트 부하 — 비서 주민 '서버 상태' 카드
+server_status:
+  transport: stdio
+  command: "${VILLAGE_MCP_PYTHON}"
+  args: ["${VILLAGE_DIR}/mcp/server_status_mcp.py"]
+  env:
+    PROXMOX_VILLAGE_SSH: "${PROXMOX_VILLAGE_SSH}"
+
+# LiteLLM 프록시 날짜별 요청 수/토큰 — litellm 프록시 주민 카드 (master 키 필요)
+llm_usage:
+  transport: stdio
+  command: "${VILLAGE_MCP_PYTHON}"
+  args: ["${VILLAGE_DIR}/mcp/llm_usage_mcp.py"]
+  env:
+    LITELLM_BASE_URL: "${LITELLM_BASE_URL}"
+    LITELLM_API_KEY: "${LITELLM_API_KEY}"
+
+# Tautulli (Plex 시청 기록·통계) — Tautulli 주민 카드 (plex01 에서는 ssh 로 etc 의 village-mcp 를 부른다)
+tautulli:
+  transport: stdio
+  command: /root/.local/bin/uvx
+  args: ["--with", "mcp<2", "mcp-tautulli"]
+  env:
+    TAUTULLI_URL: "${TAUTULLI_URL}"
+    TAUTULLI_API_KEY: "${TAUTULLI_API_KEY}"

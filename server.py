@@ -1590,7 +1590,8 @@ def _ops_ssh_run(ssh_target, command):
     except (OSError, subprocess.TimeoutExpired) as e:
         return (False, f"{type(e).__name__}")
     out = (p.stdout or "").strip() or (p.stderr or "").strip()
-    return (p.returncode == 0, out[:200])
+    # probe 출력(약 1KB)을 통째로 읽어야 하므로 넉넉히 - 화면에 내는 곳(ops.py)이 따로 자른다
+    return (p.returncode == 0, out[:4000])
 
 
 # ---------------------------------------------------------------------------

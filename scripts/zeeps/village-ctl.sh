@@ -1,6 +1,6 @@
 #!/bin/bash
 # 집스마을 호스트(zeeps) 제어 - 봇(CT102 etc)이 SSH로 부르는 유일한 입구.
-# authorized_keys에 command="/usr/local/sbin/village-ctl.sh" 로 고정해서, 봇 키로는 아래 네 가지 말고 아무것도 못 한다.
+# authorized_keys에 command="/usr/local/sbin/village-ctl.sh" 로 고정해서, 봇 키로는 아래 것들 말고 아무것도 못 한다.
 #   probe      : 부하 측정값 출력 (/proc/stat 두 번, meminfo, PSI, rclone 마운트 서비스의 cgroup 압박) - 읽기만
 #   top        : 호스트 전체에서 CPU를 쓰는 곳 - 게스트(CT/VM)별 합계와 상위 프로세스 (1초 측정, 읽기만)
 #                프로세스는 이름(comm)만 낸다 - 명령줄에는 토큰·비밀번호가 들어 있을 수 있어서.
@@ -8,6 +8,7 @@
 #                (CPU%는 코어 1개를 꽉 채우면 100, 종류는 ct·vm·host)
 #   stage N    : 결계 경보 단계(0~5) 기록 + 방역관(ClamAV) 조절, 바뀐 것만 한 줄씩 출력
 #   status     : 지금 단계와 방역관 상태, 배경 작업 cgroup 값
+#   run-logclean : 크론 주민 "로그 청소부"의 [수동 실행] - 호스트 crontab 과 같은 작업을 임시 유닛으로 한 번 (인자 없음)
 #   expire     : 타이머(village-expire.timer, 5분마다)가 부름 - 단계 파일이 15분 넘게 그대로면(마을이 멈춤) 배경 작업 제한을 푼다
 # 배경 작업(BG_UNITS·BG_DOCKER, CT BG_CT 안) — 호스트가 cgroup v2 파일을 직접 쓴다:
 #   2단계 이상 : cpu.weight 20 (재생·웹 응답에 CPU 양보)   3단계 : cpu.max 1코어   4단계 이상 : cpu.max 반 코어
@@ -188,6 +189,9 @@ case "$CMD" in
     age=$(( $(date +%s) - $(stat -c %Y "$DIR/stage" 2>/dev/null || echo 0) ))
     if [ "$age" -gt 900 ]; then bg 0; tgup_hold 0; mirror 0; fi ;;
   top) top_cpu ;;
+  run-logclean)   # 이미 돌고 있으면 systemd-run 이 "already ..." 로 실패한다
+    systemd-run --quiet --collect --unit=village-manual-logclean --setenv=HOME=/root --setenv=PATH=/usr/bin:/bin \
+      /usr/local/bin/village-cron "로그 청소부" /usr/local/bin/village-log-clean ;;
   "stage "[0-5]) stage "${CMD#stage }" ;;
   status)
     echo "stage $(cat "$DIR/stage" 2>/dev/null || echo '?') ($(( $(date +%s) - $(stat -c %Y "$DIR/stage" 2>/dev/null || echo 0) ))s ago)"

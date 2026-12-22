@@ -240,6 +240,12 @@ crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민
   한 줄로 보고합니다. root crontab 용(sudo 불필요), 서버마다 `/usr/local/bin/` 에 설치합니다:
   `0 7 * * * /usr/local/bin/village-cron "로그 청소부" '/usr/local/bin/village-log-clean'`
 
+- **[수동 실행] 버튼** — 이 서버의 root crontab 에 같은 이름의 `village-cron` 줄이 있으면 주민 프로필 아래에 버튼이 생깁니다.
+  그 crontab 줄을 그대로 지금 한 번 돌립니다(`cronrun.py`, `POST /api/cron/run`). 집 밖 접속은 쓸 수 없고, 화면에서 명령을
+  보낼 수도 없습니다. 이미 돌고 있으면 겹쳐 돌리지 않고, `village-stage-ok` 경보 단계 조건도 그대로 지킵니다.
+  한 주민이 여러 서버의 일을 하면 apps.json 에 `"run": {"peers": true, "host": "run-logclean"}` 을 적습니다
+  (`peers`: 이웃 마을의 같은 이름 작업도, `host`: 호스트 `village-ctl.sh` 의 정해진 명령).
+
 ### 주민 위치는 모든 화면이 같음 — `/api/layout`
 
 주민의 자리 번호, 끌어다 놓은 위치, 외곽으로 내보낸 주민은 서버의 `layout.json`(경로는 `PROXMOX_VILLAGE_LAYOUT`)에

@@ -1,0 +1,9 @@
+[Unit]
+Description=village: 5분마다 마을 단계가 살아 있는지 확인
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

@@ -24,12 +24,16 @@ FRESHCLAM_EVERY=6h
 if [ "${1:-}" = "--uninstall" ]; then
   for e in "${UNITS[@]}"; do rm -f "/etc/systemd/system/${e%%:*}.d/village.conf" "/etc/systemd/system/${e%%:*}.d/$DROPIN"; done
   rm -f /etc/systemd/system/clamav-freshclam-local.timer.d/$DROPIN
+  systemctl disable --now village-expire.timer 2>/dev/null; rm -f /etc/systemd/system/village-expire.service /etc/systemd/system/village-expire.timer
   rm -f /usr/local/sbin/village-gate.sh /usr/local/sbin/village-ctl.sh /usr/local/sbin/village-quick-gate.sh
   systemctl daemon-reload; echo "제거함 (봇 키는 /root/.ssh/authorized_keys에서 직접 지우세요)"; exit 0
 fi
 install -m 0755 "$HERE/village-gate.sh" /usr/local/sbin/village-gate.sh
 install -m 0755 "$HERE/village-ctl.sh" /usr/local/sbin/village-ctl.sh
 install -m 0755 "$HERE/village-quick-gate.sh" /usr/local/sbin/village-quick-gate.sh
+# 마을이 멈추면 배경 작업 제한을 푸는 안전장치 (5분마다 village-ctl.sh expire)
+install -m 0644 "$HERE/village-expire.service" /etc/systemd/system/village-expire.service
+install -m 0644 "$HERE/village-expire.timer" /etc/systemd/system/village-expire.timer
 for e in "${UNITS[@]}"; do
   unit=${e%%:*}; rest=${e#*:}; max=${rest%%:*}; extra=${rest#*:}
   if ! systemctl cat "$unit" >/dev/null 2>&1; then echo "건너뜀(없는 유닛): $unit"; continue; fi
@@ -47,6 +51,7 @@ if systemctl cat clamav-freshclam-local.timer >/dev/null 2>&1; then
   echo "타이머: clamav-freshclam-local ${FRESHCLAM_EVERY}마다"
 fi
 systemctl daemon-reload
+systemctl enable --now village-expire.timer >/dev/null 2>&1 || true
 systemctl restart clamav-freshclam-local.timer 2>/dev/null || true
 mkdir -p /run/village
 cat <<MSG

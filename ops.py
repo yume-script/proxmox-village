@@ -71,7 +71,18 @@ ACTIONS = ("throttle", "unthrottle", "stop", "start", "watch")
 # 동작 방식: "stage" = 호스트 래퍼의 기존 'stage N'(0~5) 하나로 조절(권장 — 튜닝된
 # 로직 재사용, 래퍼 수정 불필요). "ctl" = 서비스별 'ctl <action> <svc>' (TARGETS 필요).
 MODE = (os.getenv("PROXMOX_VILLAGE_OPS_MODE", "ctl").strip() or "ctl").lower()
-STAGE_NAMES = {0: "평시", 1: "경계", 2: "방역 정지", 3: "방어", 4: "짐꾼 늦춤", 5: "짐꾼 최소"}
+STAGE_NAMES = {0: "평온", 1: "경계", 2: "양보", 3: "늦춤", 4: "새 작업 멈춤", 5: "메모리 비상"}
+# 단계마다 호스트가 하는 일(village-ctl.sh stage) — 회의·알림 글에 쓴다.
+STAGE_DOES = {
+    0: "모두 원래대로",
+    1: "바이러스 검사 25%로 제한, 가벼운 정기 작업 건너뜀",
+    2: "검사 중단·업로드 2M, 배경 작업(tgup·BOA·FlaskFarm) CPU 양보",
+    3: "배경 작업마다 CPU 1코어로 제한, 폐지줍기 다음 실행 건너뜀",
+    4: "업로드 512k, 배경 작업 반 코어, tgup 새 올리기 멈춤",
+    5: "폐지줍기 크롬 종료, tgup 멈춤",
+}
+# stage 모드에서 단계를 규칙(stages.py)으로 정한다(기본). 0 이면 예전처럼 LLM 회의가 단계를 고른다.
+RULES = _b("PROXMOX_VILLAGE_OPS_RULES", True)
 STAGE_VERB = os.getenv("PROXMOX_VILLAGE_OPS_STAGE_VERB", "stage").strip() or "stage"
 
 # ---- 주입되는 외부 기능 ---------------------------------------------------
@@ -176,6 +187,8 @@ def _restore_stage() -> None:
         return
     st = int(m.group(1))
     _last_stage, _slow_active = st, st >= 2
+    if RULES:
+        _get_ladder().set_stage(st, time.time())
     with _lock:
         _state.update(stage_to=st, slow=st >= 2)
     ok2, _ = _send_stage(st)     # 파일도 바로 새로 고침
@@ -188,6 +201,8 @@ def tick_once(force: bool = False) -> dict | None:
     """한 번 감시한다. 부하가 높고(또는 막 내려왔고) 간격이 지났으면 회의를 연다.
     force=True 면 간격·문턱을 무시하고 바로 회의(수동 트리거/테스트용)."""
     global _last_council, _slow_active
+    if MODE == "stage" and RULES:
+        return _tick_rules(force)
     snap = (_deps["snapshot"] or (lambda: {}))()
     cpu = snap.get("host_percent")
     if cpu is None and not force:
@@ -227,6 +242,98 @@ def tick_once(force: bool = False) -> dict | None:
             say=str(dec.get("say") or "")[:300],
             by=str(res.get("chair") or CHAIR)[:40], executed=executed)
         return dict(_state)
+
+
+_ladder = None
+
+
+def _get_ladder():
+    global _ladder
+    if _ladder is None:
+        import stages
+        _ladder = stages.Ladder()
+    return _ladder
+
+
+def _probe() -> dict | None:
+    """호스트 probe(읽기 전용)로 CPU·메모리·PSI 를 읽는다."""
+    import stages
+    ssh_run = _deps["ssh_run"]
+    tgt = str(_deps["ssh_target"] or "").strip()
+    if not ssh_run or not tgt:
+        return None
+    try:
+        ok, out = ssh_run(tgt, "probe")
+    except Exception:  # noqa: BLE001
+        return None
+    return stages.parse_probe(str(out or "")) if ok else None
+
+
+def _tick_rules(force: bool = False) -> dict | None:
+    """규칙으로 단계를 정한다. 바뀌면 호스트에 보내고, 회의(LLM)는 그 결정을 설명만 한다."""
+    global _slow_active, _last_council
+    m = _probe()
+    if not m:
+        return None
+    lad = _get_ladder()
+    now = time.time()
+    r = lad.update(m, now)
+    st = r["stage"]
+    with _lock:
+        _state.update(stage=("경보" if st >= 3 else ("주의" if st >= 1 else "평온")),
+                      host_percent=m.get("cpu"), at=now, control=CONTROL, enabled=ENABLED,
+                      metrics={k: m.get(k) for k in ("cpu", "mem_avail_pct", "swap_used_mb", "psi_cpu", "psi_io", "mem_full")})
+    if not (r["changed"] or force):
+        return None
+    _slow_active = st >= 2
+    _last_council = now
+    dec = {"stage": st, "slow": st >= 2, "action": "throttle" if st >= 2 else "watch", "target": None,
+           "reason": r["reason"]}
+    executed = _execute_stage(dec)
+    print(f"[ops] 단계 {r['prev']} → {st} ({STAGE_NAMES.get(st)}): {r['reason']} · {(executed or {}).get('detail', '')}"[:300], flush=True)
+    res = _explain(r) or {}
+    say = str(res.get("say") or "").strip()
+    if not say:
+        arrow = "올렸어요" if st > r["prev"] else "내렸어요"
+        say = (f"경보를 {r['prev']}단계에서 {st}단계({STAGE_NAMES.get(st)})로 {arrow}. "
+               f"{r['reason']}. 지금 하는 일: {STAGE_DOES.get(st)}.")
+    res["decision"] = dict(dec, say=say)
+    _emit(res)
+    with _lock:
+        _state.update(slow=st >= 2, target=None, action=dec["action"], stage_to=st,
+                      reason=str(r["reason"])[:300], say=say[:300], by=CHAIR, executed=executed)
+        return dict(_state)
+
+
+def _explain(r: dict) -> dict | None:
+    """단계는 이미 정해졌다 - 주민 몇 명이 짧게 반응하고 사회자가 알리는 글만 LLM 에 맡긴다."""
+    llm = _deps["llm_json"]
+    if not llm:
+        return None
+    snap = (_deps["snapshot"] or (lambda: {}))() or {}
+    parties = _parties(snap)
+    st, prev = r["stage"], r["prev"]
+    sys_prompt = ("너는 '집스거리' 서버 마을의 운영 회의를 정리하는 운영자다. 경보 단계는 규칙으로 이미 정해졌다. "
+                  "주민들이 그 결정에 한두 문장씩 반응하고, 사회자가 결론을 알린다. 한국어, 캐릭터 말투. "
+                  "단계 숫자와 하는 일을 바꾸거나 지어내지 않는다.")
+    user_prompt = (f"[결정] {prev}단계 → {st}단계({STAGE_NAMES.get(st)})\n[이유] {r['reason']}\n"
+                   f"[이 단계에서 하는 일] {STAGE_DOES.get(st)}\n"
+                   f"[CPU 많이 쓰는 구역] " + (" · ".join(f"{g.get('name')} {g.get('machine_percent', '?')}%"
+                                                  for g in (snap.get('guests') or [])[:4]) or "모름") + "\n"
+                   f"[회의 참석 주민] {', '.join(parties)}\n[사회자] {CHAIR}\n\n"
+                   "아래 JSON 으로만 답한다. lines 는 2~3줄.\n"
+                   '{"lines":[{"speaker":"주민이름","line":"할 말"}],"say":"사회자가 결정을 알리는 1~2문장(단계 숫자 포함)",'
+                   f'"chair":"{CHAIR}"}}')
+    try:
+        out = llm(sys_prompt, user_prompt)
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(out, dict):
+        return None
+    say = str(out.get("say") or "")
+    if str(st) not in say:          # 단계 숫자를 빼먹거나 바꾼 글은 버리고 규칙 글을 쓴다
+        out["say"] = ""
+    return out
 
 
 def _parties(snap: dict) -> list[str]:

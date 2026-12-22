@@ -196,6 +196,6 @@ case "$CMD" in
     done
     echo "village-mover $(cat "$DIR/mover" 2>/dev/null || echo '안 돎')"
     for d in $(bg_dirs); do echo "bg ${d##*/} weight=$(cat "$d/cpu.weight") max=$(cat "$d/cpu.max")"; done
-    [ -f "$DIR/tgup.stopped" ] && echo "tgup 5단계로 멈춤" ;;
+    [ -f "$DIR/tgup.stopped" ] && echo "tgup 5단계로 멈춤"; true ;;
   *) echo "village-ctl: 허용되지 않은 명령: $CMD" >&2; exit 2 ;;
 esac

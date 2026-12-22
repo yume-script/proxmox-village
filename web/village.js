@@ -733,6 +733,14 @@ function clampVisible(x, y) {
     wy: Math.max(top, Math.min(bottom, y)),
   };
 }
+// 외곽 네 귀퉁이 동상(배경 전체 가로·세로 %, 두 배경 공통). 외곽 목적지가 동상 몸(x±3.2, top~bottom)에
+// 걸리면 동상을 가리므로, 발치 돌바닥에서 조금 떨어진 자리(spot)에 세운다.
+const OUTER_STATUES = [
+  { x: 13.6, top: 3, bottom: 32, spot: [18.7, 23.5] },    // 왼쪽 위(활)
+  { x: 86.4, top: 3, bottom: 32, spot: [81.3, 23.5] },    // 오른쪽 위(도끼)
+  { x: 13.6, top: 58, bottom: 93, spot: [18.9, 83.5] },   // 왼쪽 아래(도끼)
+  { x: 86.3, top: 58, bottom: 93, spot: [80.9, 83.5] },   // 오른쪽 아래(지팡이)
+];
 // 주민별로 고르게 흩어진 외곽 목적지(마을 중심에서 방사형으로 바깥으로).
 function outsideTarget(v) {
   const vw = BGW * VILLAGE_FRAC, vh = BGH * VILLAGE_FRAC;
@@ -741,6 +749,9 @@ function outsideTarget(v) {
   const R = Math.max(vw, vh) * 0.74;
   const tx = Math.max(90, Math.min(BGW - 90, cx + Math.cos(ang) * R));
   const ty = Math.max(90, Math.min(BGH - 90, cy + Math.sin(ang) * R));
+  const px = tx * 100 / BGW, py = ty * 100 / BGH;
+  const st = OUTER_STATUES.find((o) => Math.abs(px - o.x) <= 3.2 && py >= o.top && py <= o.bottom);
+  if (st) return { wx: BGW * st.spot[0] / 100, wy: BGH * st.spot[1] / 100 };
   return { wx: tx, wy: ty };
 }
 // 걸어서 이동하는 애니메이션 시작: 렌더는 moveAnim 으로 보간하고, 논리 위치는 즉시 목표로.

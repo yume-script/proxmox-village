@@ -35,6 +35,7 @@ Proxmox 호스트에서 지금 돌고 있는 "프로세스"를 마을 주민으�
   PROXMOX_VILLAGE_CHAT_TIMEOUT   litellm 응답 제한 초 (기본 60)
 """
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -702,7 +703,7 @@ def _cid_display_name(cid):
     return None
 
 
-def ask_relay(to, text):
+def ask_relay(to, text, guest=False):
     """'비서' 가 대상 주민에게 가서 질문하고 답을 받아 오는 중계.
     - to: 주민 cid(a#/r#/p#) 또는 표시 이름.
     - 반환: {ok, reply, to(표시이름), cid}. 답을 받은 뒤 /api/event 로 '비서→대상'
@@ -719,7 +720,7 @@ def ask_relay(to, text):
         cid, disp = _find_cid_by_name(to)
     if not cid:
         return {"ok": False, "error": f"대상 주민을 찾을 수 없습니다: {to[:40]}"}
-    out = chat_complete(cid, [{"role": "user", "content": text[:4000]}])
+    out = chat_complete(cid, [{"role": "user", "content": text[:4000]}], guest=guest)
     reply = out.get("reply") if isinstance(out, dict) else None
     # 답을 받은 뒤 전달 연출을 기록(비서가 대상에게 다녀온 모습). 비서가 없으면 생략.
     sec = _secretary_name()
@@ -1439,7 +1440,68 @@ def _litellm_endpoint():
     return u + "/v1/chat/completions"
 
 
-def chat_complete(cid, messages):
+def _is_guest_addr(peer_ip, real_ip):
+    """집 밖(인터넷)에서 온 요청인가. 리버스 프록시가 넣는 X-Real-IP 가 있으면 그것도 사설 주소여야 집 안으로 본다.
+    주소를 알 수 없으면 집 밖으로 친다."""
+    for ip in ([peer_ip] + ([real_ip] if real_ip else [])):
+        try:
+            if not ipaddress.ip_address(str(ip).strip()).is_private:
+                return True
+        except ValueError:
+            return True
+    return False
+
+
+def _last_user_text(messages):
+    for m in reversed(messages if isinstance(messages, list) else []):
+        if isinstance(m, dict) and m.get("role") == "user" and isinstance(m.get("content"), str):
+            return m["content"].strip()[:4000]
+    return ""
+
+
+def relay_direct_chat(cid, messages, out, guest=False):
+    """화면에서 직접 나눈 대화를 디스코드 웹훅으로도 보낸다(chat_relay 가 켜져 있을 때만). 실패해도 대화엔 영향 없음."""
+    try:
+        import chat_relay
+        text = _last_user_text(messages)
+        if not text or not (chat_relay.ENABLED and chat_relay.WEBHOOK):
+            return
+        name = _cid_display_name(cid)
+        if not name:      # 이웃(p#) 주민
+            name = next((a.get("name") for a in (get_apps_snapshot() or {}).get("apps") or []
+                         if a.get("cid") == cid), None)
+        if not name:
+            return
+        chat_relay.offer_chat(str(name), text, out.get("reply"), bool(out.get("ok")), guest)
+    except Exception as e:  # noqa: BLE001
+        print(f"[대화 중계] 직접 대화 넣기 실패: {type(e).__name__}")
+
+
+def _bot_chat(bot, messages, guest):
+    """chat.bot 주민: litellm 대신 연결된 봇(디스코드봇 등)에게 마지막 말을 전하고 답을 받는다.
+    맥락은 봇이 스스로 기억한다. guest(집 밖 접속)면 봇이 기본 도구만 쓰도록 알린다."""
+    import urllib.error
+    import urllib.request
+    text = _last_user_text(messages)
+    if not text:
+        return {"ok": False, "error": "보낼 메시지가 없습니다"}
+    token = os.getenv(str(bot.get("token_env") or "PROXMOX_VILLAGE_BOT_TOKEN"), "").strip()
+    try:
+        req = urllib.request.Request(str(bot.get("url") or ""), method="POST",
+                                     data=json.dumps({"text": text, "guest": bool(guest)}).encode("utf-8"),
+                                     headers={"Content-Type": "application/json", "X-Village-Token": token})
+        with urllib.request.urlopen(req, timeout=max(5, int(bot.get("timeout") or 120))) as r:
+            d = json.loads(r.read(262144).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as he:
+        return {"ok": False, "error": f"봇 응답 오류 HTTP {he.code}"}
+    except Exception:  # noqa: BLE001
+        return {"ok": False, "error": "봇에 연결하지 못했어요 (꺼져 있거나 재시작 중)"}
+    if not isinstance(d, dict) or not d.get("ok"):
+        return {"ok": False, "error": str((d.get("error") if isinstance(d, dict) else "") or "봇이 답하지 못했어요")[:300]}
+    return {"ok": True, "reply": str(d.get("reply") or "")}
+
+
+def chat_complete(cid, messages, guest=False):
     kind, data = _resolve_cid(cid)
     if kind == "peer":
         url, sub = data
@@ -1449,7 +1511,9 @@ def chat_complete(cid, messages):
                     and isinstance(m.get("content"), str):
                 clean_msgs.append({"role": m["role"], "content": m["content"][:4000]})
         return _peer_post_json(url, "/api/chat",
-                               {"id": sub, "messages": clean_msgs}, CHAT_TIMEOUT + 4)
+                               {"id": sub, "messages": clean_msgs, "via": "peer", "guest": bool(guest)}, CHAT_TIMEOUT + 4)
+    if kind == "local" and data and isinstance(data.get("chat"), dict) and isinstance(data["chat"].get("bot"), dict):
+        return _bot_chat(data["chat"]["bot"], messages, guest)
     if not LITELLM_URL:
         return {"ok": False, "error": "litellm 미설정 (PROXMOX_VILLAGE_LITELLM_URL)"}
     if kind != "local" or not data:
@@ -1661,6 +1725,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    def _is_guest(self):
+        return _is_guest_addr(self.client_address[0], self.headers.get("X-Real-IP"))
+
     def _read_json_body(self, limit):
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -1743,7 +1810,10 @@ class Handler(BaseHTTPRequestHandler):
             if err:
                 self._send(400, json.dumps({"ok": False, "error": err}), "application/json; charset=utf-8")
                 return
-            out = chat_complete(d.get("id"), d.get("messages"))
+            guest = self._is_guest() or bool(d.get("guest"))
+            out = chat_complete(d.get("id"), d.get("messages"), guest=guest)
+            if d.get("via") != "peer":      # 이웃 마을이 넘긴 대화는 그쪽이 디스코드로 보낸다
+                relay_direct_chat(d.get("id"), d.get("messages"), out, guest)
             self._send(200, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
             return
         # 비서 중계 — body {to, text}. 비서가 대상 주민에게 가서 묻고 답을 받아 온다.
@@ -1754,7 +1824,7 @@ class Handler(BaseHTTPRequestHandler):
             if err:
                 self._send(400, json.dumps({"ok": False, "error": err}), "application/json; charset=utf-8")
                 return
-            out = ask_relay(d.get("to"), d.get("text"))
+            out = ask_relay(d.get("to"), d.get("text"), guest=self._is_guest())
             self._send(200, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
             return
         # 마을 운영자 회의를 지금 한 번 연다(수동 트리거). 부하 문턱·간격을 무시하고
@@ -1873,6 +1943,9 @@ def main():
 
         def _char_of(name):
             for a in _load_apps_cfg() or []:
+                if a.get("name") == name:
+                    return a.get("char")
+            for a in (get_apps_snapshot() or {}).get("apps") or []:    # 이웃 마을 주민
                 if a.get("name") == name:
                     return a.get("char")
             return None

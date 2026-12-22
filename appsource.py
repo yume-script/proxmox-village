@@ -83,7 +83,7 @@ def _pids():
 
 # 케릭터의 '하는 일'(behavior) 파일로 뺄 수 있는 키. apps.json 엔 신원(이름·캐릭터·match 등)만
 # 두고, 이 키들은 항목의 "config": "apps.d/boa.json" 가 가리키는 파일에 둘 수 있다.
-_BEHAVIOR_KEYS = ("status", "chat", "overlay", "links")
+_BEHAVIOR_KEYS = ("status", "chat", "overlay", "links", "update")
 
 
 def _load_behavior(base_dir, ref):
@@ -150,7 +150,9 @@ def load_apps(path):
                      # 생활 연출(표시 전용, 읽기 전용): 다른 캐릭터로 전달·머리 위 오버레이.
                      "links": pick("links"), "overlay": pick("overlay"),
                      # 세부창 상태(MCP/HTTP)·대화(litellm) 설정(서버 전용 — 결과엔 안 실림).
-                     "status": pick("status"), "chat": pick("chat")})
+                     "status": pick("status"), "chat": pick("chat"),
+                     # 자동 업데이트(updater.py) 설정 — 서버 전용, 브라우저로 내보내지 않는다.
+                     "update": pick("update")})
     return apps
 
 

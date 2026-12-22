@@ -139,7 +139,12 @@ def build_candidates(host, docker_rows, proc_rows):
              "ad_priest", "ad_berserk", "ad_spirit", "ad_captain", "ad_rookie",
              "ad_fox", "ad_hunter", "ad_maid", "ad_cook", "ad_clerk",
              "ad_noble", "ad_dragon", "ad_cat", "ad_ranger", "ad_amazon",
-             "ad_cat_female", "ad_sword_female", "ad_animal_cat", "ad_animal_dog")
+             "ad_cat_female", "ad_sword_female", "ad_animal_cat", "ad_animal_dog",
+             "ad_sylvia", "ad_yurishia", "ad_aine", "ad_hayuru", "ad_reiri", "ad_rimuru",
+             "ad_milim", "ad_shuna", "ad_shion", "ad_souei", "ad_rigurd", "ad_gabiru",
+             "ad_souka", "ad_kurobe", "ad_treyni", "ad_hinata", "ad_ramiris", "ad_guy",
+             "ad_luminous", "ad_leon", "ad_chloe", "ad_testarossa", "ad_carrera", "ad_ultima",
+             "ad_gazel", "ad_kaijin", "ad_yuuki", "ad_slime")
     ci = 0
 
     def add(name, type_, match, desc):

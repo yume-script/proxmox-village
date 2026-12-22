@@ -780,7 +780,8 @@ function cronDone(vk, e) {
   }
   v.cronActive = true;                              // 보고 끝날 때까지는 마을 주민 취급
   const startAt = (v.moveAnim) ? Math.max(now, v.moveAnim.start + v.moveAnim.dur) : now;
-  v.courier = { toVk: secVk, hx: v.wx, hy: v.wy,   // 지금 자리(외곽 또는 일하던 자리)에서 출발 icon: e.icon || "✅", say: e.say || "다 했어요!",
+  v.courier = { toVk: secVk, hx: v.wx, hy: v.wy,   // 지금 자리(외곽 또는 일하던 자리)에서 출발
+                icon: e.icon || "✅", say: e.say || "다 했어요!",
                 reply: reportReply(e),
                 start: startAt, delivered: false, replied: false,
                 then: (v.unit._home === "outside") ? "outside" : "" };

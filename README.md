@@ -585,7 +585,7 @@ PROXMOX_VILLAGE_TGUP_URL=http://192.168.0.x:5933 PROXMOX_VILLAGE_TGUP_TOKEN=... 
 - 기본 단계: `git merge --ff-only @{u}` → requirements.txt 가 바뀌었으면 venv pip 설치 → `systemctl restart` → 확인(health, 기본 `systemctl is-active`).
   확인이 실패하면 이전 커밋으로 되돌리고 다시 시작한 뒤 알린다. 실패한 커밋은 새 커밋이 오기 전엔 다시 시도하지 않는다.
 - `run`/`rollback`: 직접 명령(셸, 환경 변수 `OLD`·`NEW`). 예: BookOasis `./update.sh`.
-- `health`, `hours`(앱별 시간대), `idle`(이 주민이 재생/사용 중이면 기다림), `dirty_ok`, `notes`(CHANGELOG.md 새 줄을 검사), `self`(마을 자신: 문법 검사 뒤 5초 후 재시작).
+- `health`, `hours`(앱별 시간대), `idle`(이 주민이 재생/사용 중이면 기다림, `idle_max_h`(기본 24)시간 넘게 이어지면 그냥 진행), `dirty_ok`, `notes`(CHANGELOG.md 새 줄을 검사), `self`(마을 자신: 문법 검사 뒤 5초 후 재시작).
 - **미루는 경우**(알림 한 번): 로컬 커밋이 있음, 로컬 수정이 있음, 커밋 메시지·변경 기록에 `.env`·마이그레이션·수동·breaking 등 → `python3 updater.py run <이름>` 으로 직접.
 - 확인만: `python3 updater.py check` (아무것도 바꾸지 않음). 상태는 `updater.json`.
 

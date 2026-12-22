@@ -222,8 +222,8 @@ def step_app(app: dict, now: datetime, port: int, force: bool = False) -> dict |
         return out
     rec.update(checked=now.isoformat(timespec="minutes"), behind=info["behind"])
     if info["behind"] == 0:
-        rec.pop("held", None)
-        rec.pop("notified", None)
+        for k in ("held", "notified", "waiting_since", "failed"):
+            rec.pop(k, None)
         save_state(st)
         return None
     short = info["new"][:7]
@@ -251,9 +251,20 @@ def step_app(app: dict, now: datetime, port: int, force: bool = False) -> dict |
         if not in_hours(now, upd.get("hours", HOURS)):
             save_state(st)
             return None
-        if busy(upd.get("idle") or [], port):
-            save_state(st)
-            return None
+        who = busy(upd.get("idle") or [], port)
+        if who:
+            # 사용 중이면 기다리되, 너무 오래(idle_max_h, 기본 24시간) 밀리면 그냥 진행한다
+            # (예: 원고 대기열처럼 하루 넘게 비지 않는 경우 업데이트가 영영 안 되는 것을 막음).
+            since = rec.setdefault("waiting_since", time.time())
+            try:
+                cap_h = float(upd.get("idle_max_h", 24))
+            except (TypeError, ValueError):
+                cap_h = 24.0
+            if time.time() - since < cap_h * 3600:
+                save_state(st)
+                return None
+            print(f"[업데이트] {name}: {who} 사용 중이 {cap_h:g}시간 넘게 이어져 그대로 진행")
+    rec.pop("waiting_since", None)
     res = apply(app, info)
     hist = rec.setdefault("history", [])
     hist.append({"at": now.isoformat(timespec="minutes"), "old": info["old"][:7], "new": short, **res})

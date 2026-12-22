@@ -185,8 +185,11 @@ stdio 에서는 `args` 가 **명령 인자**이고, 도구 인자는 `arguments`
             "label": "서재 통계", "refresh": 120, "timeout": 30 }
 ```
 
-디스코드 봇의 `config/mcp_servers.yaml` 에 이미 있는 서버는 `scripts/village-mcp.py`(→ `/usr/local/bin/village-mcp`)로
-이름만 적어 띄울 수 있습니다. 비밀값은 봇 `.env`(없으면 `/etc/village-mcp.env`)에만 두고 apps.json 에는 남지 않습니다.
+마을의 `mcp/servers.yaml` 에 있는 서버(server_status · llm_usage · tautulli)는 `scripts/village-mcp.py`(→ `/usr/local/bin/village-mcp`)로
+이름만 적어 띄울 수 있습니다. 비밀값은 `/etc/village-mcp.env`(권한 600)에만 두고 apps.json 에는 남지 않습니다.
+`/usr/local/bin/village-mcp` 는 `mcp`·`PyYAML` 이 깔린 venv 로 실행합니다:
+`python3 -m venv /opt/village-mcp && /opt/village-mcp/bin/pip install "mcp<2" pyyaml` 후
+`exec /opt/village-mcp/bin/python3 /mnt/proxmox-village/scripts/village-mcp.py "$@"`.
 `admin_only` 서버는 띄우지 않습니다. 다른 컨테이너에서는 `"command": "ssh", "args": ["-o","BatchMode=yes","root@<etc>","/usr/local/bin/village-mcp","tautulli"]`.
 
 ### 외곽 순찰 주민 — patrol

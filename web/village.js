@@ -403,6 +403,18 @@ function buildResidents(top, appsData) {
       _state: effState(a.running, a.cpu_percent, a.live),
       _prio: 0,
     };
+    // guest: 서버 자체(컨테이너·호스트)를 나타내는 주민 — top 의 구역별 CPU(서버 전체 대비 %)로 상태를 정한다.
+    if (a.guest) {
+      const gn = String(a.guest).toLowerCase();
+      const g = ((top && top.guests) || []).find((x) => String(x.name || "").toLowerCase() === gn);
+      const c = !g ? 0 : (g.kind === "host" ? (top.host_percent || 0) : (g.machine_percent || 0));
+      u.cpu_percent = c; u.running = true; u._state = effState(true, c, false);
+    }
+    // host_cpu: 호스트 전체 CPU 만큼 도는 순찰 주민(강아지)
+    if (a.patrol && a.patrol.host_cpu) {
+      const c = (top && top.host_percent) || 0;
+      u.cpu_percent = c; u.running = true; u._state = effState(true, c, false); u._patrol = true;
+    }
     if (a.patrol && Array.isArray(a.patrol.top_match)) {
       const pats = a.patrol.top_match.map(x => String(x).toLowerCase());
       let cpuP = 0, nP = 0;
@@ -531,7 +543,7 @@ function buildResidents(top, appsData) {
     // 사용자가 끌어 둔 위치는 '보이는 영역' 안으로 가둔다(배경 확장 전 옛 좌표나
     // 초광각 화면에서 잘린 띠 밖으로 나가 안 보이는 데 생기지 않게).
     const cp = customPos.get(vk);
-    if (cp) { const c = clampVisible(cp.wx, cp.wy); v.wx = c.wx; v.wy = c.wy; continue; }
+    if (cp && !cp.out) { const c = clampVisible(cp.wx, cp.wy); v.wx = c.wx; v.wy = c.wy; continue; }
     const i = v.slot || 0;
     const slot = SLOTS.length ? SLOTS[i % SLOTS.length] : { x: BGW / 2, y: BGH / 2 };
     const ring = Math.floor(i / Math.max(1, SLOTS.length));
@@ -743,6 +755,9 @@ const OUTER_STATUES = [
 ];
 // 주민별로 고르게 흩어진 외곽 목적지(마을 중심에서 방사형으로 바깥으로).
 function outsideTarget(v) {
+  // 외곽이 집인 주민을 사용자가 끌어다 놓은 자리(out)가 있으면 그곳
+  const cp = v.unit._home === "outside" ? customPos.get(v.unit._vk) : null;
+  if (cp && cp.out) return { wx: Math.max(40, Math.min(BGW - 40, cp.wx)), wy: Math.max(90, Math.min(BGH - 20, cp.wy)) };
   const vw = BGW * VILLAGE_FRAC, vh = BGH * VILLAGE_FRAC;
   const cx = VX + vw / 2, cy = VY + vh / 2;
   const ang = (hashInt(v.unit._vk) % 360) * Math.PI / 180;
@@ -764,7 +779,7 @@ function startMove(v, to, speed) {
 // 주민이 평소 서 있을 '집' 좌표(사용자 지정 위치가 있으면 그것을 마을 안으로 가둔 값, 없으면 슬롯).
 function homePos(v) {
   const cp = customPos.get(v.unit._vk);
-  if (cp) return clampVisible(cp.wx, cp.wy);
+  if (cp && !cp.out) return clampVisible(cp.wx, cp.wy);
   const i = v.slot || 0;
   const slot = SLOTS.length ? SLOTS[i % SLOTS.length] : { x: BGW / 2, y: BGH / 2 };
   const ring = Math.floor(i / Math.max(1, SLOTS.length));
@@ -1785,63 +1800,76 @@ function saveCustomPos() {
 const toWorldX = (mx) => (mx - OFFX) / SCALE;
 const toWorldY = (my) => (my - OFFY) / SCALE;
 
-canvas.addEventListener("mousedown", (e) => {
-  if (e.button !== 0) return;
-  const r = canvas.getBoundingClientRect();
-  const mx = e.clientX - r.left, my = e.clientY - r.top;
-  const v = hitTest(mx, my);
-  if (!v) {
-    // 빈 곳을 끌면 지도처럼 화면을 옮긴다.
-    pan = { x: mx, y: my, cx: (Wc / 2 - OFFX) / SCALE, cy: (Hc / 2 - OFFY) / SCALE, moved: false };
-    e.preventDefault();
-    return;
-  }
-  // 커서와 발 위치의 차이를 기억해, 잡은 지점이 튀지 않게 한다.
-  drag = { v, dx: sx(v.wx) - mx, dy: sy(v.wy) - my, moved: false };
-  e.preventDefault();
-});
-window.addEventListener("mousemove", (e) => {
-  if (pan) {
-    const r = canvas.getBoundingClientRect();
-    const dx = e.clientX - r.left - pan.x, dy = e.clientY - r.top - pan.y;
-    if (!pan.moved && Math.abs(dx) + Math.abs(dy) > 4) pan.moved = true;
-    if (pan.moved) {
-      CAMX = pan.cx - dx / SCALE; CAMY = pan.cy - dy / SCALE;
-      applyView();
-      canvas.style.cursor = "grabbing";
-    }
-    return;
-  }
-  if (!drag) return;
-  const r = canvas.getBoundingClientRect();
-  const mx = e.clientX - r.left, my = e.clientY - r.top;
-  if (!drag.moved && Math.abs(sx(drag.v.wx) - (mx + drag.dx)) + Math.abs(sy(drag.v.wy) - (my + drag.dy)) > 3) drag.moved = true;
-  const v = drag.v;
-  v.courier = null;                               // 옮기는 중엔 심부름 취소
-  v.wx = toWorldX(mx + drag.dx);
-  v.wy = toWorldY(my + drag.dy);
-  if (!v.unit._patrol) {
-    customPos.set(v.unit._vk, { wx: v.wx, wy: v.wy });
-    canvas.style.cursor = "grabbing";
-  }
-});
-window.addEventListener("mouseup", () => {
-  if (pan) {
-    if (pan.moved) { justDragged = true; canvas.style.cursor = "default"; }
-    pan = null;
-    return;
-  }
-  if (!drag) return;
-  if (drag.moved) { saveCustomPos(); justDragged = true; }   // 옮긴 경우만 저장
-  drag = null;
+// 마우스·터치·펜을 모두 받는 Pointer Events 를 쓴다(아이패드 사파리는 끌기 중 mouse 이벤트를 안 보낸다).
+// 캔버스에 touch-action:none 이 있어야 브라우저가 스크롤로 가로채지 않는다(style.css).
+const pointers = new Map();          // pointerId -> {x, y} (캔버스 좌표)
+let pinch = null;                    // 두 손가락 확대/축소 {d, z, cx, cy}
+const canvasXY = (e) => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+function startPinch() {
+  const [a, b] = Array.from(pointers.values());
+  pinch = { d: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), z: ZOOM };
+}
+// 끌어다 놓은 자리를 기억한다. 외곽에 있는 주민은 외곽 자리로(그래야 다음 갱신 때 제자리로 돌아가지 않는다).
+function rememberPos(v) {
+  const vk = v.unit._vk, at = { wx: v.wx, wy: v.wy };
+  if (outside.has(vk)) { outside.set(vk, at); return; }
+  if (v.unit._home === "outside" && !v.cronActive) at.out = true;
+  customPos.set(vk, at);
+}
+function endDrag() {
+  if (drag && drag.moved) { saveCustomPos(); saveOutside(); justDragged = true; }   // 옮긴 경우만 저장
+  if (pan && pan.moved) justDragged = true;
+  drag = pan = null;
   canvas.style.cursor = "default";
+}
+canvas.addEventListener("pointerdown", (e) => {
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  const p = canvasXY(e);
+  if (!pointers.size) justDragged = false;        // 터치는 끌기 뒤 click 이 안 올 수 있어, 새로 누를 때 푼다
+  pointers.set(e.pointerId, p);
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  if (pointers.size === 2) { endDrag(); justDragged = true; startPinch(); return; }
+  if (pointers.size > 2) return;
+  const v = hitTest(p.x, p.y);
+  const slop = e.pointerType === "mouse" ? 4 : 10;   // 손가락은 살짝 떨려도 '누르기'로 본다
+  // 빈 곳을 끌면 지도처럼 화면을 옮긴다. 캐릭터는 잡은 지점이 튀지 않게 발 위치와의 차이를 기억한다.
+  if (!v) pan = { x: p.x, y: p.y, cx: (Wc / 2 - OFFX) / SCALE, cy: (Hc / 2 - OFFY) / SCALE, slop, moved: false };
+  else if (!v.unit._patrol) drag = { v, x: p.x, y: p.y, dx: sx(v.wx) - p.x, dy: sy(v.wy) - p.y, slop, moved: false };
 });
-
-canvas.addEventListener("mousemove", (e) => {
-  if (drag || pan) return;
-  const r = canvas.getBoundingClientRect();
-  canvas.style.cursor = hitTest(e.clientX - r.left, e.clientY - r.top) ? "grab" : "default";
+canvas.addEventListener("pointermove", (e) => {
+  const p = canvasXY(e);
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, p);
+  if (pinch && pointers.size >= 2) {
+    const [a, b] = Array.from(pointers.values());
+    zoomTo(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, (a.x + b.x) / 2, (a.y + b.y) / 2);
+    return;
+  }
+  const g = drag || pan;
+  if (!g) {
+    if (e.pointerType === "mouse") canvas.style.cursor = hitTest(p.x, p.y) ? "grab" : "default";
+    return;
+  }
+  if (!g.moved && Math.hypot(p.x - g.x, p.y - g.y) <= g.slop) return;
+  g.moved = true;
+  canvas.style.cursor = "grabbing";
+  if (pan) {
+    CAMX = pan.cx - (p.x - pan.x) / SCALE; CAMY = pan.cy - (p.y - pan.y) / SCALE;
+    applyView();
+    return;
+  }
+  const v = drag.v;
+  v.courier = null; v.moveAnim = null;            // 옮기는 중엔 심부름·걷기 취소
+  v.wx = toWorldX(p.x + drag.dx);
+  v.wy = toWorldY(p.y + drag.dy);
+  rememberPos(v);
 });
+function pointerEnd(e) {
+  if (!pointers.delete(e.pointerId)) return;
+  if (pinch) { if (!pointers.size) pinch = null; return; }   // 손가락을 모두 뗄 때까지 끌기로 이어지지 않게
+  endDrag();
+}
+canvas.addEventListener("pointerup", pointerEnd);
+canvas.addEventListener("pointercancel", pointerEnd);
 canvas.addEventListener("click", (e) => {
   if (justDragged) { justDragged = false; return; }   // 방금 드래그였으면 패널 안 엶
   const r = canvas.getBoundingClientRect();

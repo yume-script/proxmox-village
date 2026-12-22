@@ -47,6 +47,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import appsource
+import auth
 import cronrun
 import layout
 
@@ -1745,19 +1746,27 @@ def _safe_web_path(url_path: str):
     return full
 
 
+# 로그인 없이 볼 수 있는 것: 로그인 화면, 살아 있는지 확인, 토큰으로 따로 지키는 외부 입력(구글 앱스 스크립트)
+LOGIN_FREE = {"/login.html", "/login.js", "/login.css", "/favicon.svg", "/apple-touch-icon.png",
+              "/api/auth/state", "/api/auth/login", "/api/auth/setup", "/api/auth/logout",
+              "/api/health", "/api/mail", "/api/gas"}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ProxmoxVillage"
 
     def log_message(self, *args):  # 조용히
         pass
 
-    def _send(self, code, body, ctype):
+    def _send(self, code, body, ctype, headers=()):
         if isinstance(body, str):
             body = body.encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for k, v in headers:
+            self.send_header(k, v)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -1766,7 +1775,72 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def _is_guest(self):
+        if auth.ENABLED:                 # 로그인한 사람은 어디서 오든 주인
+            return not (self._user() or self._direct_lan())
         return _is_guest_addr(self.client_address[0], self.headers.get("X-Real-IP"))
+
+    def _user(self):
+        return auth.user_from_cookie(self.headers.get("Cookie"))
+
+    def _direct_lan(self):
+        """리버스 프록시를 거치지 않고 집 안에서 바로 온 요청(크론 보고·디스코드봇·이웃 마을)."""
+        return not (self.headers.get("X-Real-IP") or self.headers.get("X-Forwarded-For")) \
+            and not _is_guest_addr(self.client_address[0], None)
+
+    def _login_blocked(self, path):
+        """로그인이 필요한 요청이면 응답을 보내고 True. 기본은 막고, 아래 것만 로그인 없이 통과한다."""
+        if not auth.ENABLED or path in LOGIN_FREE or self._user():
+            return False
+        if path.startswith("/api/") and self._direct_lan() \
+                and not (self.command == "POST" and path in ("/api/cron/run", "/api/layout")):
+            return False
+        if path in ("/", "/index.html"):
+            self._send(302, "", "text/plain; charset=utf-8", [("Location", "/login.html")])
+        else:
+            self._send(401, json.dumps({"ok": False, "error": "로그인이 필요합니다"}, ensure_ascii=False),
+                       "application/json; charset=utf-8")
+        return True
+
+    def _auth_post(self, path):
+        js = "application/json; charset=utf-8"
+
+        def reply(code, d, headers=()):
+            self._send(code, json.dumps(d, ensure_ascii=False), js, headers)
+
+        def cookie(value, age):
+            secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
+            life = "" if age is None else f"; Max-Age={age}"
+            return [("Set-Cookie", f"{auth.COOKIE}={value}; Path=/; HttpOnly; SameSite=Lax{life}{secure}")]
+        if not (self.headers.get("Content-Type") or "").strip().lower().startswith("application/json"):
+            return reply(415, {"ok": False, "error": "unsupported media type"})
+        if path == "/api/auth/logout":
+            return reply(200, {"ok": True}, cookie("", 0))
+        if path not in ("/api/auth/login", "/api/auth/setup"):
+            return reply(404, {"ok": False, "error": "not found"})
+        d, err = self._read_json_body(EVENT_BODY_MAX)
+        if err:
+            return reply(400, {"ok": False, "error": "잘못된 요청입니다."})
+        ip = self.client_address[0]
+        if not _is_guest_addr(ip, None):         # 집 안 프록시가 알려 준 진짜 주소
+            ip = self.headers.get("X-Real-IP") or ip
+        if auth.throttled(ip):
+            return reply(429, {"ok": False, "error": "여러 번 틀렸습니다. 10분 뒤에 다시 해 주세요."})
+        try:
+            if path == "/api/auth/setup":
+                user = auth.create_first(d.get("username"), d.get("password"), d.get("code"))
+            else:
+                user = auth.verify(d.get("username"), d.get("password"))
+        except auth.AuthError as e:
+            return reply(400, {"ok": False, "error": str(e)})
+        except PermissionError:
+            auth.record_failure(ip)
+            return reply(403, {"ok": False, "error": "설치 코드가 맞지 않습니다."})
+        if not user:
+            auth.record_failure(ip)
+            return reply(403, {"ok": False, "error": "아이디 또는 비밀번호가 맞지 않습니다."})
+        auth.clear_failures(ip)
+        remember = d.get("remember") is True
+        reply(200, {"ok": True}, cookie(auth.make_token(user, remember), auth.REMEMBER_SEC if remember else None))
 
     def _read_json_body(self, limit):
         try:
@@ -1785,6 +1859,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
+        if self._login_blocked(path):
+            return
+        if auth.ENABLED and path.startswith("/api/auth/"):
+            self._auth_post(path)
+            return
         if path == "/api/layout":
             if self._is_guest():
                 self._send(403, json.dumps({"ok": False, "reason": "forbidden"}),
@@ -1814,7 +1893,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/cron/run":
             js = "application/json; charset=utf-8"
             if self._is_guest():
-                self._send(403, json.dumps({"ok": False, "error": "집 안에서만 실행할 수 있어요"}, ensure_ascii=False), js)
+                self._send(403, json.dumps({"ok": False, "error": "로그인하거나 집 안에서만 실행할 수 있어요"}, ensure_ascii=False), js)
                 return
             if not (self.headers.get("Content-Type") or "").strip().lower().startswith("application/json"):
                 self._send(415, json.dumps({"ok": False, "error": "unsupported media type"}), js)
@@ -1930,6 +2009,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        if self._login_blocked(path):
+            return
+        if path == "/api/auth/state":
+            u = self._user() if auth.ENABLED else None
+            self._send(200, json.dumps({"login": auth.ENABLED, "user": u["username"] if u else None,
+                                        "setup": bool(auth.ENABLED and auth.needs_setup())}, ensure_ascii=False),
+                       "application/json; charset=utf-8")
+            return
         if path == "/api/layout":
             apps = (get_apps_snapshot() or {}).get("apps") or []
             layout.assign_slots(apps, DISPLAY.get("show_no_char", False))

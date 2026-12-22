@@ -2495,7 +2495,10 @@ let refreshTimer = null;
 async function refresh() {
   let top = null, apps = null;
   const [tR, aR] = await Promise.allSettled([
-    fetch("/api/top", { cache: "no-store" }).then(r => r.json()),
+    fetch("/api/top", { cache: "no-store" }).then(r => {
+      if (r.status === 401) { location.replace("/login.html"); throw new Error("login"); }   // 로그인이 풀림
+      return r.json();
+    }),
     fetch("/api/apps", { cache: "no-store" }).then(r => r.json()),
     fetchLayout(),               // 자리를 정하기 전에 서버의 공용 위치를 받는다
   ]);
@@ -2540,6 +2543,18 @@ async function refresh() {
   schedule(Math.max(2000, (top.ttl || 3) * 1000));
 }
 function schedule(ms) { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, ms); }
+
+/* ---------- 로그아웃(로그인을 켠 마을만) ---------- */
+fetch("/api/auth/state", { cache: "no-store" }).then((r) => r.json()).then((s) => {
+  const btn = document.getElementById("logout-btn");
+  if (!btn || !s.login || !s.user) return;
+  btn.title = `${s.user} 로그아웃`;
+  btn.hidden = false;
+  btn.addEventListener("click", async () => {
+    try { await fetch("/api/auth/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); } catch (e) {}
+    location.replace("/login.html");
+  });
+}).catch(() => {});
 
 /* ---------- 시작 ---------- */
 window.addEventListener("resize", resize);

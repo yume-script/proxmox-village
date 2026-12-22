@@ -246,6 +246,17 @@ crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민
   한 주민이 여러 서버의 일을 하면 apps.json 에 `"run": {"peers": true, "host": "run-logclean"}` 을 적습니다
   (`peers`: 이웃 마을의 같은 이름 작업도, `host`: 호스트 `village-ctl.sh` 의 정해진 명령).
 
+### 로그인 — `PROXMOX_VILLAGE_LOGIN=1`
+
+켜면 화면을 볼 때 아이디·비밀번호가 필요합니다(집 안팎 모두). 계정은 `data/`(또는 `PROXMOX_VILLAGE_DATA`)에 해시로만 저장합니다.
+
+- 처음 열면 **계정 만들기** 화면이 나옵니다. 서버에서 `python3 auth.py code` 로 본 1회용 설치 코드가 있어야 만들 수 있습니다.
+- 비밀번호 바꾸기: `python3 auth.py passwd <아이디>` (기존 로그인은 모두 끊깁니다).
+- 같은 주소에서 10분에 10번 틀리면 잠시 막습니다.
+- 로그인하면 집 밖에서도 [수동 실행]·위치 저장을 쓸 수 있고, 대화도 집 안과 같은 권한입니다.
+- 로그인 없이 되는 것: 집 안에서 프록시를 거치지 않고 바로 부르는 `/api/*`(크론 보고·디스코드봇·이웃 마을.
+  단 수동 실행·위치 저장은 제외), 토큰으로 지키는 `/api/mail`·`/api/gas`, `/api/health`.
+
 ### 주민 위치는 모든 화면이 같음 — `/api/layout`
 
 주민의 자리 번호, 끌어다 놓은 위치, 외곽으로 내보낸 주민은 서버의 `layout.json`(경로는 `PROXMOX_VILLAGE_LAYOUT`)에

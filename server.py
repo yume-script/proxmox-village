@@ -468,7 +468,7 @@ def add_event(d):
               "from": _clip(d.get("from")), "to": _clip(d.get("to")),
               "kind": _clip(d.get("kind"), 24), "icon": _clip(d.get("icon"), 8),
               # say/reply 는 일지·대화창에 전문을 쌓기 위해 넉넉히 둔다(말풍선은 클라이언트가 줄임).
-              "say": _clip(d.get("say"), 1200 if d.get("kind") == "ops_note" else 300), "reply": _clip(d.get("reply"), 300),
+              "say": _clip(d.get("say"), 1200 if d.get("kind") == "ops_note" or d.get("long") else 300), "reply": _clip(d.get("reply"), 300),
               "link": _clip(d.get("link"), 300), "source": _clip(d.get("source"), 40)}
         _events.append(ev)
         # 오래된 것·초과분 정리
@@ -1749,7 +1749,7 @@ def _safe_web_path(url_path: str):
 # 로그인 없이 볼 수 있는 것: 로그인 화면, 살아 있는지 확인, 토큰으로 따로 지키는 외부 입력(구글 앱스 스크립트)
 LOGIN_FREE = {"/login.html", "/login.js", "/login.css", "/favicon.svg", "/apple-touch-icon.png",
               "/api/auth/state", "/api/auth/login", "/api/auth/setup", "/api/auth/logout",
-              "/api/health", "/api/mail", "/api/gas"}
+              "/api/health", "/api/mail", "/api/gas", "/api/plex"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1967,6 +1967,22 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps({"ok": True, "count": count}, ensure_ascii=False),
                        "application/json; charset=utf-8")
             return
+        # PLEX 새 영상 소식(Tautulli 웹훅) — 토큰은 헤더로만 받는다. plexnews 가 모아 비서에게 한 번에 보고한다.
+        if path == "/api/plex":
+            if not MAIL_TOKEN:
+                self._send(503, json.dumps({"ok": False, "reason": "plex ingest disabled (PROXMOX_VILLAGE_MAIL_TOKEN 미설정)"}, ensure_ascii=False),
+                           "application/json; charset=utf-8")
+                return
+            if not hmac.compare_digest((self.headers.get("X-Village-Token") or "").encode(), MAIL_TOKEN.encode()):
+                self._send(403, json.dumps({"ok": False, "reason": "forbidden"}), "application/json; charset=utf-8")
+                return
+            d, err = self._read_json_body(MAIL_BODY_MAX)
+            if err or not isinstance(d, dict):
+                self._send(400, json.dumps({"ok": False, "reason": err or "bad json"}), "application/json")
+                return
+            import plexnews
+            self._send(200, json.dumps({"ok": True, "added": plexnews.add(d)}), "application/json; charset=utf-8")
+            return
         # 캐릭터 대화(litellm) — body {id, messages:[{role,content}]}. 서버가 대신
         # litellm(OpenAI 호환)에 물어 답을 돌려준다. 엔드포인트·키는 서버만 가진다.
         if path == "/api/chat":
@@ -2116,6 +2132,9 @@ def main():
             print("  비서 운영 알림 ON" + ("  · 디스코드 웹훅" if secretary.DISCORD_WEBHOOK else ""))
     except Exception as e:  # noqa: BLE001
         print(f"  비서 기동 실패: {type(e).__name__}: {e}")
+    if MAIL_TOKEN:
+        import plexnews
+        plexnews.start(add_event, MAIL_CHAIR)
     # 대화 창 → 디스코드 중계 (PROXMOX_VILLAGE_CHAT_RELAY=1)
     relay_on = False
     try:

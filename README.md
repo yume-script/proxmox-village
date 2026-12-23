@@ -257,7 +257,7 @@ crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민
 - 같은 주소에서 10분에 10번 틀리면 잠시 막습니다.
 - 로그인하면 집 밖에서도 [수동 실행]·위치 저장을 쓸 수 있고, 대화도 집 안과 같은 권한입니다.
 - 로그인 없이 되는 것: 집 안에서 프록시를 거치지 않고 바로 부르는 `/api/*`(크론 보고·디스코드봇·이웃 마을.
-  단 수동 실행·위치 저장은 제외), 토큰으로 지키는 `/api/mail`·`/api/gas`, `/api/health`.
+  단 수동 실행·위치 저장은 제외), 토큰으로 지키는 `/api/mail`·`/api/gas`·`/api/plex`, `/api/health`.
 
 ### 주민 위치는 모든 화면이 같음 — `/api/layout`
 
@@ -709,6 +709,18 @@ curl -X POST https://내빌리지/api/gas \
   ```
 - `PROXMOX_VILLAGE_GAS_NAME` 환경변수로 이름을 바꿀 수 있습니다.
 - 보고는 `reports.json` 에 7일간 보관되어, 나중에 마을을 열어도 대화 창에서 확인할 수 있습니다.
+
+### PLEX 새 영상 — Tautulli 가 비서에게 보고
+
+Tautulli 의 '새로 추가됨' 알림을 `POST /api/plex` 로 받으면, "Tautulli" 주민이 비서에게 걸어가 보고합니다.
+Tautulli 는 영상마다 하나씩 보내므로 마을이 모아 한 번에 알립니다(3분 동안 새 소식이 없거나 처음 소식 뒤 15분).
+대화 창은 디스코드로도 중계되므로 이름에 `🔞`·`성인` 이 든 보관함은 받지 않습니다(`PROXMOX_VILLAGE_PLEX_SKIP`, 설정은 `plexnews.py` 머리말).
+
+Tautulli > Settings > Notification Agents > **Webhook** 추가: URL `http://마을주소:8770/api/plex`, POST, Triggers 는 **Recently Added** 만.
+Data 의 Recently Added 칸:
+
+- JSON Headers: `{"X-Village-Token": "PROXMOX_VILLAGE_MAIL_TOKEN 값"}`
+- JSON Data: `{"library": "{library_name}", "type": "{media_type}", "title": "{title}", "show": "{show_name}", "season": "{season_num}", "episode": "{episode_num}", "year": "{year}"}`
 
 ## `top` 데이터 형식
 

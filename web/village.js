@@ -2600,14 +2600,14 @@ function openWeather() {
   const val = (v, unit) => (v == null ? "—" : esc(v) + unit);
   const rows = !w.ok ? [] : [
     ["날씨", esc(w.text)], ["기온", val(w.temp, "°C")], ["체감", val(w.feels, "°C")],
-    ["습도", val(w.humidity, "%")], ["바람", val(w.wind, " m/s")], ["강수량", val(w.rain, " mm")],
+    ["습도", val(w.humidity, "%")], ["바람", val(w.wind, " m/s")], ["1시간 강수량", val(w.rain, " mm")],
     ["오늘 최고 / 최저", `${val(w.max, "°")} / ${val(w.min, "°")}`], ["오늘 강수확률", val(w.pop, "%")],
     ["기준 시각", esc(w.time) + (w.stale ? " (지난 값)" : "")],
   ];
   panelBody.innerHTML = `<div id="weather-info"><h2>${esc(w.icon || "🌡️")} ${esc(w.name || "")} 날씨</h2>`
     + (rows.length ? rows.map(([k, v]) => `<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>`).join("")
                    : `<p class="desc">아직 날씨를 받지 못했어요. 잠시 뒤 다시 확인합니다.</p>`)
-    + `<div class="sub" style="margin:10px 0 0">자료: Open-Meteo</div></div>`;
+    + `<div class="sub" style="margin:10px 0 0">자료: 네이버 날씨${w.area ? " · " + esc(w.area) + " 기준" : ""}</div></div>`;
   panel.hidden = false;
   positionPanel({ _hit: weatherHit });
 }

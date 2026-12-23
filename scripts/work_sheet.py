@@ -36,17 +36,18 @@ def sheet(path):
     lab, n = ndimage.label(ndimage.binary_dilation(al > .5, iterations=3))
     size = ndimage.sum(al > .5, lab, range(1, n + 1))
     box = ndimage.find_objects(lab)
-    big = sorted((box[i][1].start, box[i][1].stop) for i in np.argsort(size)[-4:])
+    main = sorted(np.argsort(size)[-4:], key=lambda i: box[i][1].start)
+    big = [(box[i][1].start, box[i][1].stop) for i in main]
     if n < 4 or any(sum(b) - sum(a) < im.shape[1] / 4 for a, b in zip(big, big[1:])):
         raise SystemExit("%s: 네 칸으로 나뉘지 않아요" % path)
     # 떨어진 조각(불꽃·낙엽)은 가까운 칸에 붙인다
     out = [np.zeros(im.shape[:2] + (4,)) for _ in big]
     whole = np.dstack([rgb, al * 255])
+    far = [ndimage.distance_transform_edt(lab != i + 1) for i in main]
     for i, b in enumerate(box):
         if size[i] < 6:
             continue
-        c = (b[1].start + b[1].stop) / 2
-        k = min(range(4), key=lambda j: max(big[j][0] - c, c - big[j][1], 0))
+        k = min(range(4), key=lambda j: far[j][b][lab[b] == i + 1].min())
         out[k][lab == i + 1] = whole[lab == i + 1]
     pad = 60
     return [np.pad(o[:, max(0, a - 80):b + 80], ((pad, pad), (pad, pad), (0, 0))) for o, (a, b) in zip(out, big)]

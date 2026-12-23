@@ -2138,6 +2138,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(list_backgrounds(), ensure_ascii=False),
                        "application/json; charset=utf-8")
             return
+        if path == "/api/weather":
+            import weather
+            self._send(200, json.dumps(weather.snapshot(), ensure_ascii=False),
+                       "application/json; charset=utf-8")
+            return
         if path == "/api/events":
             self._send(200, json.dumps(get_events_snapshot(), ensure_ascii=False),
                        "application/json; charset=utf-8")

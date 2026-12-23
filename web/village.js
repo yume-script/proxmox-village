@@ -159,6 +159,12 @@ function patrolSpeed(cpu) { return cpu < 0.5 ? 0 : Math.min(360, 40 + cpu * 4); 
 function mailboxWorld() {
   return { x: VX + BGW * VILLAGE_FRAC * MAILBOX_R.fx, y: VY + BGH * VILLAGE_FRAC * MAILBOX_R.fy };
 }
+// 날씨 현황판의 발 위치(마을 영역 비율) — 동상 광장과 연못 사이
+const WEATHER_BOARD_R = { fx: 0.48, fy: 0.735 };
+function weatherWorld() {
+  return { x: VX + BGW * VILLAGE_FRAC * WEATHER_BOARD_R.fx, y: VY + BGH * VILLAGE_FRAC * WEATHER_BOARD_R.fy };
+}
+let WEATHER = null, weatherHit = null;   // /api/weather 응답, 판의 화면 영역(클릭용)
 let mailFxAt = 0;                   // 편지 도착 이펙트 시작 시각(performance.now), 0이면 없음
 const MAILFX_MS = 4800;
 
@@ -1383,11 +1389,21 @@ async function pollDirective() {
   try { lastDirective = await (await fetch("/api/directive", { cache: "no-store" })).json(); renderOps(lastDirective); }
   catch (e) {}
 }
+async function pollWeather() {
+  try {
+    const r = await fetch("/api/weather", { cache: "no-store" });
+    if (!r.ok) return;
+    WEATHER = await r.json();
+    if (weatherPanelOpen()) openWeather();
+  } catch (e) {}
+}
 function wireOps() {
   const pill = document.getElementById("ops-pill");
   if (pill) pill.addEventListener("click", () => cfeedOpen ? closeChatFeed() : openChatFeed());
   pollDirective();
   setInterval(pollDirective, 15000);
+  pollWeather();
+  setInterval(pollWeather, 300000);
 }
 
 function loadFeed() {
@@ -1527,7 +1543,9 @@ function closeFeed() {
 }
 // 상태창이 열려 있으면 선택된 캐릭터 옆으로 다시 보정(일지 토글·리사이즈 대응)
 function repositionOpenPanel() {
-  if (panel.hidden || !selectedVk) return;
+  if (panel.hidden) return;
+  if (weatherPanelOpen()) { positionPanel({ _hit: weatherHit }); return; }
+  if (!selectedVk) return;
   const v = residents.get(selectedVk);
   if (v) positionPanel(v);
 }
@@ -1647,10 +1665,56 @@ function draw(now) {
   const list = Array.from(residents.values());
   for (const v of list) v._ep = residentPos(v, now);  // 외곽 이동·복귀·심부름 중이면 이동한 위치
   list.sort((a, b) => a._ep.wy - b._ep.wy);
-  for (const v of list) drawResident(v, now);
+  const boardY = weatherWorld().y;
+  let i = 0;
+  while (i < list.length && list[i]._ep.wy <= boardY) drawResident(list[i++], now);
+  drawWeatherBoard();     // 판보다 앞(아래쪽)에 선 주민은 판 위에 그린다
+  while (i < list.length) drawResident(list[i++], now);
   drawTransfers(now);     // (보낸 이가 없는) 하늘 전달 토큰은 맨 위에
   drawMailFx(now);        // 우체통 편지 도착 이펙트(맨 위)
   requestAnimationFrame(draw);
+}
+
+// 날씨 현황판 — 나무 기둥 위의 칠판. 치수는 모두 월드 단위라 확대하면 함께 커진다.
+const deg = (v) => (v == null ? "—" : (Math.round(v) || 0) + "°");   // || 0: -0 방지
+function drawWeatherBoard() {
+  const W = 200, H = 84, LEG = 24, at = weatherWorld(), w = WEATHER;
+  const font = (px, bold) => `${bold ? "bold " : ""}${px}px -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Apple Color Emoji", sans-serif`;
+  ctx.save();
+  ctx.translate(sx(at.x), sy(at.y));
+  ctx.scale(SCALE, SCALE);                 // 원점 = 두 기둥 사이 땅
+  ctx.fillStyle = "rgba(0,0,0,0.22)";
+  ctx.beginPath(); ctx.ellipse(0, 0, W * 0.46, 7, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#4a3220";
+  for (const x of [-W * 0.36, W * 0.36]) { roundRect(x - 5, -LEG - 8, 10, LEG + 10, 3); ctx.fill(); }
+  const top = -LEG - H;
+  const g = ctx.createLinearGradient(0, top, 0, top + H);
+  g.addColorStop(0, "#8a6138"); g.addColorStop(1, "#5a3d25");
+  ctx.fillStyle = g; roundRect(-W / 2, top, W, H, 8); ctx.fill();
+  ctx.strokeStyle = "rgba(0,0,0,0.45)"; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = "#22362f"; roundRect(-W / 2 + 6, top + 6, W - 12, H - 12, 4); ctx.fill();
+  ctx.textBaseline = "middle"; ctx.textAlign = "center";
+  if (!w || !w.ok) {
+    ctx.fillStyle = "#f3e7d3"; ctx.font = font(14);
+    ctx.fillText(w ? "날씨를 받지 못했어요" : "날씨를 불러오는 중", 0, top + H / 2, W - 24);
+  } else {
+    ctx.fillStyle = w.stale ? "#ffcf7a" : "#c9d8cf"; ctx.font = font(12);
+    ctx.fillText(`${w.name} 날씨 · ${w.time}${w.stale ? " (지난 값)" : ""}`, 0, top + 18, W - 24);
+    ctx.fillStyle = "#fff"; ctx.font = font(30);
+    ctx.fillText(w.icon, -68, top + 51, 42);
+    ctx.font = font(30, true);
+    ctx.fillText(deg(w.temp), -14, top + 51, 58);
+    ctx.fillStyle = "#f3e7d3"; ctx.font = font(14, true);
+    ctx.fillText(w.text, 54, top + 41, 72);
+    ctx.font = font(12);
+    ctx.fillText(`↑${deg(w.max)} ↓${deg(w.min)}`, 54, top + 60, 72);
+  }
+  ctx.restore();
+  weatherHit = { x: sx(at.x - W / 2), y: sy(at.y - LEG - H), w: W * SCALE, h: (H + LEG) * SCALE };
+}
+function onWeatherBoard(mx, my) {
+  const h = weatherHit;
+  return !!h && mx >= h.x && mx <= h.x + h.w && my >= h.y && my <= h.y + h.h;
 }
 
 // 우편물 도착 이펙트 — 우체통 위로 편지가 떠오르고 글로우·반짝임이 잠깐 돈다.
@@ -1973,7 +2037,7 @@ canvas.addEventListener("pointermove", (e) => {
   }
   const g = drag || pan;
   if (!g) {
-    if (e.pointerType === "mouse") canvas.style.cursor = hitTest(p.x, p.y) ? "grab" : "default";
+    if (e.pointerType === "mouse") canvas.style.cursor = hitTest(p.x, p.y) ? "grab" : onWeatherBoard(p.x, p.y) ? "pointer" : "default";
     return;
   }
   if (!g.moved && Math.hypot(p.x - g.x, p.y - g.y) <= g.slop) return;
@@ -2000,8 +2064,9 @@ canvas.addEventListener("pointercancel", pointerEnd);
 canvas.addEventListener("click", (e) => {
   if (justDragged) { justDragged = false; return; }   // 방금 드래그였으면 패널 안 엶
   const r = canvas.getBoundingClientRect();
-  const v = hitTest(e.clientX - r.left, e.clientY - r.top);
-  if (!v) { closePanel(); return; }
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  const v = hitTest(mx, my);
+  if (!v) { if (onWeatherBoard(mx, my)) openWeather(); else closePanel(); return; }
   openResident(v);
 });
 // 더블클릭: 그 캐릭터를 자동 배치로 되돌린다(저장된 위치 삭제).
@@ -2520,6 +2585,27 @@ async function sendChat(cid) {
     const inp = document.getElementById("pc-input"), snd = document.getElementById("pc-send");
     if (inp) { inp.disabled = false; inp.focus(); } if (snd) snd.disabled = false;
   }
+}
+
+// 날씨 현황판 클릭 → 자세한 날씨
+function weatherPanelOpen() { return !panel.hidden && !!document.getElementById("weather-info"); }
+function openWeather() {
+  stopStatusPoll();
+  selectedVk = null;
+  const w = WEATHER || {};
+  const val = (v, unit) => (v == null ? "—" : esc(v) + unit);
+  const rows = !w.ok ? [] : [
+    ["날씨", esc(w.text)], ["기온", val(w.temp, "°C")], ["체감", val(w.feels, "°C")],
+    ["습도", val(w.humidity, "%")], ["바람", val(w.wind, " m/s")], ["강수량", val(w.rain, " mm")],
+    ["오늘 최고 / 최저", `${val(w.max, "°")} / ${val(w.min, "°")}`], ["오늘 강수확률", val(w.pop, "%")],
+    ["기준 시각", esc(w.time) + (w.stale ? " (지난 값)" : "")],
+  ];
+  panelBody.innerHTML = `<div id="weather-info"><h2>${esc(w.icon || "🌡️")} ${esc(w.name || "")} 날씨</h2>`
+    + (rows.length ? rows.map(([k, v]) => `<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>`).join("")
+                   : `<p class="desc">아직 날씨를 받지 못했어요. 잠시 뒤 다시 확인합니다.</p>`)
+    + `<div class="sub" style="margin:10px 0 0">자료: Open-Meteo</div></div>`;
+  panel.hidden = false;
+  positionPanel({ _hit: weatherHit });
 }
 
 // 상단 '🏕 외곽 N' 배지 클릭 → 외곽에 나간 주민 목록(개별/전체 불러오기).

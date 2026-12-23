@@ -14,4 +14,6 @@ updater.json.tmp
 layout.json
 layout.json.tmp
 layout.json.bad
+plexnews.json
+plexnews.json.tmp
 data/

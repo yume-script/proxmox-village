@@ -222,6 +222,11 @@ def make(name):
 
 
 if __name__ == "__main__":
+    # 그림 AI 로 새로 그린 캐릭터(art-src/work)는 work_sheet.py 가 만든 것을 덮어쓰지 않는다
+    drawn = os.path.join(os.path.dirname(os.path.dirname(ART)), "art-src", "work")
     for n in sys.argv[1:] or sorted(CHARS):
+        if os.path.exists(os.path.join(drawn, n + ".jpg")):
+            print(n, "건너뜀(work_sheet.py 로 만든 그림)")
+            continue
         make(n)
         print(n)

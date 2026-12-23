@@ -159,8 +159,8 @@ function patrolSpeed(cpu) { return cpu < 0.5 ? 0 : Math.min(360, 40 + cpu * 4); 
 function mailboxWorld() {
   return { x: VX + BGW * VILLAGE_FRAC * MAILBOX_R.fx, y: VY + BGH * VILLAGE_FRAC * MAILBOX_R.fy };
 }
-// 날씨 현황판의 발 위치(마을 영역 비율) — 동상 광장과 연못 사이
-const WEATHER_BOARD_R = { fx: 0.48, fy: 0.735 };
+// 날씨 현황판의 발 위치(마을 영역 비율) — 동상을 사이에 두고 우체통 반대편
+const WEATHER_BOARD_R = { fx: 0.33, fy: 0.57 };
 function weatherWorld() {
   return { x: VX + BGW * VILLAGE_FRAC * WEATHER_BOARD_R.fx, y: VY + BGH * VILLAGE_FRAC * WEATHER_BOARD_R.fy };
 }
@@ -356,13 +356,13 @@ function visibleWorldRect() {
   };
 }
 // 주민이 서는 자리(발 위치) 후보: 마을 영역 가로·세로 비율(%). 길과 탁 트인 잔디만 골랐다 -
-// 가운데 동상·돌바닥 광장, 아래 연못, 우체통, 네 모서리와 아래쪽의 울창한 나무 위는 뺐다.
+// 가운데 동상·돌바닥 광장, 아래 연못, 우체통, 날씨 현황판, 네 모서리와 아래쪽의 울창한 나무 위는 뺐다.
 // (background.png·background01.png 공통 배치 기준. 배경 구도가 바뀌면 다시 골라야 한다)
 const SLOT_SPOTS = [
   [25, 22], [25, 36], [25, 64], [25, 80], [75, 22], [75, 36], [75, 64], [75, 80],   // 세로 길
-  [8, 50], [17, 50], [32, 50], [70, 50], [84, 50], [93, 50],                         // 가로 길(광장·우체통 빼고)
+  [8, 50], [17, 50], [46, 69], [70, 50], [84, 50], [93, 50],                         // 가로 길(광장·우체통 빼고)
   [18, 22], [12, 36], [32, 24], [33, 38], [66, 24], [68, 38], [81, 36],               // 위쪽 잔디
-  [10, 62], [18, 64], [31, 62], [32, 76], [68, 72], [69, 84], [82, 62],               // 아래쪽 잔디
+  [10, 62], [18, 64], [38, 70], [32, 76], [68, 72], [69, 84], [82, 62],               // 아래쪽 잔디
 ];
 function buildSlots() {
   if (!SCALE) { SLOTS = []; return; }
@@ -1679,10 +1679,14 @@ function draw(now) {
 const deg = (v) => (v == null ? "—" : (Math.round(v) || 0) + "°");   // || 0: -0 방지
 function drawWeatherBoard() {
   const W = 200, H = 84, LEG = 24, at = weatherWorld(), w = WEATHER;
+  // 좁은 화면(휴대폰)에서 왼쪽이 잘리면, 오른쪽 끝은 그대로 두고 보이는 폭에 맞춰 줄인다.
+  const right = at.x + W / 2;
+  const k = Math.max(0.6, Math.min(1, (right - visibleWorldRect().left - 8) / W));
+  at.x = right - W * k / 2;
   const font = (px, bold) => `${bold ? "bold " : ""}${px}px -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Apple Color Emoji", sans-serif`;
   ctx.save();
   ctx.translate(sx(at.x), sy(at.y));
-  ctx.scale(SCALE, SCALE);                 // 원점 = 두 기둥 사이 땅
+  ctx.scale(SCALE * k, SCALE * k);         // 원점 = 두 기둥 사이 땅
   ctx.fillStyle = "rgba(0,0,0,0.22)";
   ctx.beginPath(); ctx.ellipse(0, 0, W * 0.46, 7, 0, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = "#4a3220";
@@ -1710,7 +1714,7 @@ function drawWeatherBoard() {
     ctx.fillText(`↑${deg(w.max)} ↓${deg(w.min)}`, 54, top + 60, 72);
   }
   ctx.restore();
-  weatherHit = { x: sx(at.x - W / 2), y: sy(at.y - LEG - H), w: W * SCALE, h: (H + LEG) * SCALE };
+  weatherHit = { x: sx(at.x - W * k / 2), y: sy(at.y - (LEG + H) * k), w: W * k * SCALE, h: (H + LEG) * k * SCALE };
 }
 function onWeatherBoard(mx, my) {
   const h = weatherHit;

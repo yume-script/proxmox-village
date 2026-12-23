@@ -26,7 +26,7 @@ def sheet(path):
     green = im[:9, :9, 1].mean() > im[:9, :9, 0].mean()
     key = np.array([0., 255., 0.] if green else [255., 0., 255.])
     m = im[..., 1] - np.maximum(im[..., 0], im[..., 2]) if green else np.minimum(im[..., 0], im[..., 2]) - im[..., 1]
-    near = ndimage.binary_dilation(m > 100, iterations=6)      # 배경 가까이만 투명하게(안쪽의 분홍·보라는 그대로)
+    near = ndimage.binary_dilation(m > 60, iterations=12)     # 배경 가까이만 투명하게(안쪽의 분홍·보라는 그대로)
     al = np.where(near, 1 - np.clip((m - 12) / 225, 0, 1), 1)
     al[al < .08] = 0
     rgb = np.clip(im - (1 - al[..., None]) * key, 0, 255 * al[..., None])   # 섞인 배경색을 뺀다

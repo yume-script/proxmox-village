@@ -232,6 +232,21 @@ function poseImg(char, pose) {
   return IMG[key];
 }
 
+// 일하는 움직임: work.png → work2 → work3 → work4 를 돌려 가며 보여 준다(scripts/work_frames.py 로 만든 그림).
+// 일하는 주민의 것만 읽고, 네 장이 다 오기 전이나 그림이 없는 캐릭터는 work.png 한 장으로 둔다.
+const WORK_FRAMES = ["work", "work2", "work3", "work4"];
+function workPose(char, now, phase, fast) {
+  let ready = !!poseImg(char, "work");
+  for (const p of WORK_FRAMES) {
+    const k = `art/${char}/${p}.png`;
+    if (!IMG[k]) { IMG[k] = new Image(); IMG[k].src = "/" + k; }
+    if (!IMG[k].naturalWidth) ready = false;
+  }
+  if (!ready) return "work";
+  const t = now / (fast ? 150 : 240) + phase * WORK_FRAMES.length;   // 주민마다 박자를 어긋나게
+  return WORK_FRAMES[Math.floor(t) % WORK_FRAMES.length];
+}
+
 /* ---------- 유틸 ---------- */
 function hashInt(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) & 0xffffffff; return h >>> 0; }
 function hashHue(s) { return hashInt(s) % 360; }
@@ -1728,9 +1743,10 @@ function drawResident(v, now) {
   const st = (v.cronActive && !v.courier && u._state !== "down") ? "busy" : u._state;
   const ep = v._ep || { wx: v.wx, wy: v.wy, moving: false, talking: false, dir: 0 };
   // 심부름 중: 이동 중이면 걷기, 전달 중이면 손 드는 포즈
-  const pose = ep.moving ? (Math.floor(now / 170) % 2 ? "walkA" : "walkB")
+  let pose = ep.moving ? (Math.floor(now / 170) % 2 ? "walkA" : "walkB")
              : ep.talking ? "raise"
              : poseFor(st, now, v.phase);
+  if (pose === "work") pose = workPose(u._char, now, v.phase, st === "hot");   // 아주 바쁘면 더 빠르게
   const img = tinted(u._char, pose, u._hue, st === "down");
   const nat = poseImg(u._char, pose);
   if (!img || !img.width || !nat || !nat.naturalWidth) return;

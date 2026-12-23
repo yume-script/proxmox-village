@@ -16,6 +16,7 @@ from scipy import ndimage
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ART = os.path.join(ROOT, "web", "art")
 SRC = os.path.join(ROOT, "art-src", "work")
+WALK = ("ad_animal_cat", "ad_animal_dog")   # 다리가 움직이는 그림: 발 대신 몸통으로 맞춘다
 KEY = np.array([255., 0., 255.])
 
 
@@ -92,7 +93,8 @@ def make(name):
     P = 24
     foot = np.zeros_like(fr[base])
     y0 = by + int(rh * .72)
-    foot[y0:] = fr[base][y0:]
+    part = slice(0, by + int(rh * .55)) if name in WALK else slice(y0, None)
+    foot[part] = fr[base][part]
     ys, xs = np.where(foot[..., 3] > 20)
     ya, yb, xa, xb = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
     pos = []

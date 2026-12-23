@@ -739,6 +739,12 @@ Data 의 Recently Added 칸:
 - JSON Headers: `{"X-Village-Token": "PROXMOX_VILLAGE_MAIL_TOKEN 값"}`
 - JSON Data: `{"library": "{library_name}", "type": "{media_type}", "title": "{title}", "show": "{show_name}", "season": "{season_num}", "episode": "{episode_num}", "year": "{year}"}`
 
+### 날씨 현황판
+
+동상 광장 앞 나무판에 현재 광주 날씨(기온·상태·오늘 최고/최저)를 보여 줍니다. 판을 누르면 체감·습도·바람·강수가 나옵니다.
+서버(`weather.py`)가 [Open-Meteo](https://open-meteo.com)에서 10분에 한 번만 받아 `GET /api/weather` 로 내주며, 키는 필요 없습니다.
+다른 지역은 `PROXMOX_VILLAGE_WEATHER_NAME`·`_LAT`·`_LON` 으로 바꿉니다(기본 광주광역시).
+
 ### 샤이니 — Shyni 재생 상태
 
 Shyni 의 Plex 호환 웹훅을 받아 "샤이니" 주민의 상태 카드와 머리 위 `재생중` 뱃지로 보여 줍니다(`shyni.py`).

@@ -608,6 +608,13 @@ def _load_roster_cfg():
         return _roster_cfg
 
 
+def _private_bot(e):
+    """chat.bot.private 주민(클로드 등)의 봇 설정. 아니면 None. 로그인한 사람의 브라우저에서만 대화할 수 있다."""
+    chat = e.get("chat") if isinstance(e, dict) else None
+    bot = chat.get("bot") if isinstance(chat, dict) else None
+    return bot if isinstance(bot, dict) and bot.get("private") else None
+
+
 def annotate_status_chat(pub, e, cid):
     """설정 e 의 status/chat 여부를 브라우저용 dict(pub)에 표시한다(엔드포인트·키는 빼고).
     상태나 대화가 하나라도 있으면 cid(상태/대화 조회용 식별자)를 붙인다."""
@@ -626,6 +633,8 @@ def annotate_status_chat(pub, e, cid):
             pub["status_refresh"] = 6
     if isinstance(e.get("chat"), (dict, bool)) and e.get("chat"):
         pub["has_chat"] = True
+        if _private_bot(e):
+            pub["chat_private"] = True      # 로그인한 화면에서만, 답은 나중에 받아 보는 대화
         has = True
     if has:
         pub["cid"] = cid
@@ -1504,6 +1513,8 @@ def relay_direct_chat(cid, messages, out, guest=False):
     """화면에서 직접 나눈 대화를 디스코드 웹훅으로도 보낸다(chat_relay 가 켜져 있을 때만). 실패해도 대화엔 영향 없음."""
     try:
         import chat_relay
+        if _private_bot(_resolve_cid(cid)[1]):
+            return
         text = _last_user_text(messages)
         if not text or not (chat_relay.ENABLED and chat_relay.WEBHOOK):
             return
@@ -1542,8 +1553,30 @@ def _bot_chat(bot, messages, guest):
     return {"ok": True, "reply": str(d.get("reply") or "")}
 
 
+def private_chat(cid, payload=None):
+    """private 봇과의 대화. payload 가 없으면 지금까지의 대화와 진행 상황, {"text"} 는 질문, {"reset": true} 는 새 대화.
+    로그인 확인은 부르는 쪽(Handler._private_chat)이 한다. 답이 오래 걸려서 접수만 하고 바로 돌아온다."""
+    import urllib.request
+    kind, e = _resolve_cid(cid)
+    bot = _private_bot(e) if kind == "local" else None
+    if not bot:
+        return {"ok": False, "error": "없는 주민"}
+    token = os.getenv(str(bot.get("token_env") or "PROXMOX_VILLAGE_CLAUDE_TOKEN"), "").strip()
+    try:
+        req = urllib.request.Request(str(bot.get("url") or ""), method="GET" if payload is None else "POST",
+                                     data=None if payload is None else json.dumps(payload).encode("utf-8"),
+                                     headers={"Content-Type": "application/json", "X-Village-Token": token})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            d = json.loads(r.read(2097152).decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        return {"ok": False, "error": "연결하지 못했어요 (꺼져 있거나 재시작 중)"}
+    return d if isinstance(d, dict) else {"ok": False, "error": "잘못된 응답"}
+
+
 def chat_complete(cid, messages, guest=False):
     kind, data = _resolve_cid(cid)
+    if kind == "local" and _private_bot(data):
+        return {"ok": False, "error": "이 주민은 마을 화면에 로그인한 사람하고만 이야기해요"}
     if kind == "peer":
         url, sub = data
         clean_msgs = []
@@ -1781,6 +1814,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _user(self):
         return auth.user_from_cookie(self.headers.get("Cookie"))
+
+    def _private_chat(self, cid, payload=None):
+        """private 주민과의 대화 — 집 안에서 왔더라도 로그인한 사람만."""
+        if not auth.ENABLED or not self._user():
+            code, out = 401, {"ok": False, "error": "로그인이 필요합니다"}
+        else:
+            code, out = 200, private_chat(cid, payload)
+        self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
 
     def _direct_lan(self):
         """리버스 프록시를 거치지 않고 집 안에서 바로 온 요청(크론 보고·디스코드봇·이웃 마을)."""
@@ -2023,6 +2064,14 @@ class Handler(BaseHTTPRequestHandler):
                 relay_direct_chat(d.get("id"), d.get("messages"), out, guest)
             self._send(200, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
             return
+        # private 주민(클로드)에게 질문 — body {id, text} 또는 {id, reset:true}. 답은 GET 으로 받아 간다.
+        if path == "/api/chat/private":
+            d, err = self._read_json_body(CHAT_BODY_MAX)
+            if err or not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+                self._send(400, json.dumps({"ok": False, "error": err or "bad type"}), "application/json; charset=utf-8")
+                return
+            self._private_chat(d.get("id"), {"reset": True} if d.get("reset") is True else {"text": str(d.get("text") or "")[:4000]})
+            return
         # 비서 중계 — body {to, text}. 비서가 대상 주민에게 가서 묻고 답을 받아 온다.
         #   to: 주민 cid(a#/r#/p#) 또는 표시 이름. 디스코드 봇 등 외부에서 이 하나만
         #   부르면, 답(reply)을 돌려주고 마을엔 '비서→대상' 전달 연출을 남긴다.
@@ -2119,6 +2168,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         # 캐릭터 상태(MCP/HTTP) 조회 — 세부창이 연 주민만 폴링한다. 엔드포인트·키는
         # 서버만 들고 있고, cid(id) 로만 지목받아 대신 호출해 결과(텍스트)만 돌려준다.
+        if path == "/api/chat/private":
+            from urllib.parse import parse_qs, urlparse
+            self._private_chat((parse_qs(urlparse(self.path).query).get("id") or [""])[0])
+            return
         if path == "/api/status":
             from urllib.parse import parse_qs, urlparse
             q = parse_qs(urlparse(self.path).query)

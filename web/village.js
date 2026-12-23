@@ -496,7 +496,7 @@ function buildResidents(top, appsData) {
       _patrol: !!a.patrol, patrol: a.patrol,
       _cid: (a.cid != null) ? String(a.cid) : null,       // 통합 상태/대화 조회용 식별자
       _role: a.role ? String(a.role) : "",                 // 역할(secretary=비서/메신저)
-      _hasStatus: !!a.has_status, _hasChat: !!a.has_chat,
+      _hasStatus: !!a.has_status, _hasChat: !!a.has_chat, _chatPrivate: !!a.chat_private,
       _statusKind: a.status_kind || "",                   // "mcp"|"http"(상태 소스 종류)
       _statusLabel: a.status_label || "", _statusRefresh: a.status_refresh || 6,
       _live: !!a.live,                                    // status.live(재생중 등) → 머리 위 오버레이
@@ -2370,6 +2370,7 @@ function appendResidentStatus(v, container) {
 function appendResidentChat(v, container) {
   const u = v.unit;
   if (!u._hasChat || u._cid == null) return;
+  if (u._chatPrivate) { appendPrivateChat(v, container); return; }
   const cid = u._cid;
   if (!chatHist.has(cid)) chatHist.set(cid, []);
   const box = document.createElement("div");
@@ -2383,6 +2384,73 @@ function appendResidentChat(v, container) {
   renderChatLog(cid);
   const form = document.getElementById("pc-form");
   form.addEventListener("submit", (e) => { e.preventDefault(); sendChat(cid); });
+}
+
+/* 로그인한 사람하고만 이야기하는 주민(클로드). 답이 몇 분 걸릴 수 있어 질문을 접수해 두고 진행 상황을 받아 본다.
+ * 대화는 서버 쪽에 남아 있어 창을 닫거나 다른 기기에서 열어도 이어진다. */
+let privateTimer = null;
+function appendPrivateChat(v, container) {
+  const cid = v.unit._cid;
+  clearTimeout(privateTimer);
+  const box = document.createElement("div");
+  box.className = "pchat";
+  box.innerHTML = `<div class="pc-head pc-head-row"><span>💬 ${esc(v.unit._name)}에게 말 걸기</span>`
+    + `<button class="ps-refresh" type="button">새 대화</button></div>`
+    + `<div class="pc-log" role="log" aria-live="polite"></div>`
+    + `<form class="pc-form" autocomplete="off">`
+    + `<input class="pc-input" id="pc-input" type="text" aria-label="메시지" placeholder="메시지를 입력…" maxlength="4000">`
+    + `<button class="pc-send" type="submit">보내기</button></form>`;
+  (container || panelBody).appendChild(box);
+  const log = box.querySelector(".pc-log"), form = box.querySelector("form"), input = box.querySelector("input");
+  const send = box.querySelector(".pc-send"), fresh = box.querySelector(".ps-refresh");
+  let shown = "", posting = false, turn = 0;
+  const add = (cls, text) => {
+    const row = document.createElement("div");
+    row.className = cls; row.textContent = text; log.appendChild(row);
+  };
+  const draw = (s, error) => {
+    const key = JSON.stringify([s.history, s.busy, s.step, error]);
+    if (key === shown) return;
+    shown = key;
+    log.textContent = "";
+    if (!s.history.length && !error) add("pc-hint", "서버 상태, 로그, 코드를 물어보세요. 살펴보기만 하고 바꾸지는 않습니다.");
+    for (const m of s.history) add("pc-msg " + (m.role === "user" ? "me" : "bot"), m.content);
+    if (s.busy) add("pc-msg bot pc-step", (s.step || "생각하는 중") + "…");
+    if (error) add("pc-hint", "⚠ " + error);
+    send.disabled = !!s.busy;
+    log.scrollTop = log.scrollHeight;
+  };
+  let last = { history: [], busy: false };
+  // 창이 닫히거나 다른 주민으로 바뀌면 멈춘다
+  const call = async (body) => {
+    clearTimeout(privateTimer);
+    const my = ++turn;
+    let j;
+    try {
+      const r = await fetch("/api/chat/private" + (body ? "" : "?id=" + encodeURIComponent(cid)), body
+        ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: cid, ...body }) }
+        : { cache: "no-store" });
+      j = await r.json();
+    } catch (e) { j = { ok: false, error: "연결 실패" }; }
+    if (!box.isConnected || my !== turn) return false;
+    if (j.ok) last = j;
+    draw(last, j.ok ? "" : (j.error || "대화를 불러오지 못했어요"));
+    if (last.busy) privateTimer = setTimeout(call, 2000);
+    return !!j.ok;
+  };
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text || posting || last.busy) return;
+    posting = send.disabled = true;
+    if (await call({ text })) input.value = "";   // 접수되지 않았으면 쓴 글을 남겨 둔다
+    posting = false; send.disabled = !!last.busy;
+    if (box.isConnected) input.focus();
+  });
+  fresh.addEventListener("click", () => {
+    if (last.history.length && confirm("지금까지의 대화를 지우고 새로 시작할까요?")) call({ reset: true });
+  });
+  call();
 }
 
 function renderChatLog(cid) {

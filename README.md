@@ -335,6 +335,20 @@ PROXMOX_VILLAGE_LITELLM_MODEL=gpt-4o-mini            # chat.model 없을 때 기
   토큰은 env `PROXMOX_VILLAGE_BOT_TOKEN`(봇 `.env` 의 `VILLAGE_CHAT_TOKEN` 과 같은 값)으로 넣습니다. 요청은
   `{"text","guest"}` — `guest` 는 집 밖(인터넷)에서 접속한 사람이면 true 이고, 봇은 그때 기본 도구만 씁니다.
 
+- **클로드 코드 주민(조회 전용)** — Claude Code가 깔린 호스트에서 `scripts/claude-bridge.py` 를 서비스로 띄우면,
+  마을에서 "스캔 어디까지 됐어?"처럼 물어볼 수 있습니다.
+
+  ```json
+  { "name": "클로드", "chat": { "bot": { "url": "http://<호스트>:8791/chat", "private": true } } }
+  ```
+
+  - `private: true` 인 주민은 **마을에 로그인한 화면에서만** 대화할 수 있습니다(`PROXMOX_VILLAGE_LOGIN=1` 필요).
+    집 안의 다른 기기, 비서 중계(`/api/ask`), 이웃 마을, 디스코드 중계로는 말을 걸 수 없습니다.
+  - Claude Code의 셸·파일·웹 도구는 모두 끄고, 상태·로그·코드를 보는 정해진 도구만 줍니다. 비밀값은 가려서 넘깁니다.
+  - 설치: 스크립트를 `/usr/local/lib/claude-bridge/` 에, `scripts/claude-bridge.service` 를 `/etc/systemd/system/` 에 두고
+    `/etc/claude-bridge.env`(권한 600)에 `CLAUDE_BRIDGE_TOKEN`·`CLAUDE_BRIDGE_ALLOW`(마을 서버 IP)를 적습니다. 나머지 설정은 스크립트 머리말에 있습니다.
+    마을 쪽에는 같은 토큰을 `PROXMOX_VILLAGE_CLAUDE_TOKEN` 으로 넣습니다.
+
 ### 무엇을 보여줄지 고르기 — 스캔 도우미
 
 각 컨테이너/호스트에서 아래를 돌리면 지금 도는 `docker`·프로세스 목록과 그대로 붙여 쓸

@@ -64,10 +64,15 @@ def parse(html):
     day = next((d for d in block("weeklyFcast")["domesticWeeklyFcastList"] if d["aplYmd"] == stamp[:8]), {})
     pops = [_num(day.get(k)) for k in (("amRainProb", "pmRainProb") if hour < 12 else ("pmRainProb",))]
     pops = [p for p in pops if p is not None]
-    is_day = 6 <= hour < 18
+    try:
+        sun = next(d for d in block("sunRiseSet")["sunRiseSetList"] if d["aplYmd"] == stamp[:8])
+        rise, sset = (f"{sun[k][:2]}:{sun[k][2:4]}" for k in ("sriseTm", "ssetTm"))
+    except (StopIteration, KeyError, TypeError):   # 해 시각이 없어도 날씨는 보여 준다
+        rise = sset = None
+    is_day = (rise or "07:00") <= f"{stamp[8:10]}:{stamp[10:12]}" < (sset or "18:00")
     out = {
         "ok": True, "name": NAME, "area": f"{now['mareaNm']} {now['sareaNm']}".strip(),
-        "text": text, "icon": _icon(text, is_day), "is_day": is_day,
+        "text": text, "icon": _icon(text, is_day), "is_day": is_day, "sunrise": rise, "sunset": sset,
         "temp": _num(now["tmpr"]), "feels": _num(now.get("stmpr")), "humidity": _num(now.get("humd")),
         "wind": _num(now.get("windSpd")), "rain": _num(now.get("oneHourRainAmt")),
         "max": _num(day.get("maxTmpr")), "min": _num(day.get("minTmpr")), "pop": max(pops) if pops else None,

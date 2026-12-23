@@ -165,6 +165,10 @@ function weatherWorld() {
   return { x: VX + BGW * VILLAGE_FRAC * WEATHER_BOARD_R.fx, y: VY + BGH * VILLAGE_FRAC * WEATHER_BOARD_R.fy };
 }
 let WEATHER = null, weatherHit = null;   // /api/weather 응답, 판의 화면 영역(클릭용)
+const SKY_KEY = "pv_sky_off";        // 밤·날씨 연출 끄기(이 브라우저에만)
+let skyOff = false;
+try { skyOff = localStorage.getItem(SKY_KEY) === "1"; } catch (e) {}
+const CALM = matchMedia("(prefers-reduced-motion: reduce)");   // 움직임 줄이기를 켠 기기는 비·눈 입자 생략
 let mailFxAt = 0;                   // 편지 도착 이펙트 시작 시각(performance.now), 0이면 없음
 const MAILFX_MS = 4800;
 
@@ -1662,13 +1666,16 @@ function draw(now) {
   if (!imgReady) { requestAnimationFrame(draw); return; }
   const bg = IMG[BG_SRC];
   if (bg && bg.naturalWidth) ctx.drawImage(bg, OFFX, OFFY, BGW * SCALE, BGH * SCALE);
+  // 밤·비·눈은 배경에만 입힌다 — 주민·이름표·현황판은 그 위에 원래 밝기로 그려 밤에도 잘 보인다.
+  const dark = skyOff ? 0 : Sky.darkness(Date.now(), WEATHER && WEATHER.sunrise, WEATHER && WEATHER.sunset);
+  if (!skyOff) Sky.draw(ctx, Wc, Hc, now, dark, Sky.kind(WEATHER), CALM.matches);
   const list = Array.from(residents.values());
   for (const v of list) v._ep = residentPos(v, now);  // 외곽 이동·복귀·심부름 중이면 이동한 위치
   list.sort((a, b) => a._ep.wy - b._ep.wy);
   const boardY = weatherWorld().y;
   let i = 0;
   while (i < list.length && list[i]._ep.wy <= boardY) drawResident(list[i++], now);
-  drawWeatherBoard();     // 판보다 앞(아래쪽)에 선 주민은 판 위에 그린다
+  drawWeatherBoard(dark);     // 판보다 앞(아래쪽)에 선 주민은 판 위에 그린다
   while (i < list.length) drawResident(list[i++], now);
   drawTransfers(now);     // (보낸 이가 없는) 하늘 전달 토큰은 맨 위에
   drawMailFx(now);        // 우체통 편지 도착 이펙트(맨 위)
@@ -1677,7 +1684,7 @@ function draw(now) {
 
 // 날씨 현황판 — 나무 기둥 위의 칠판. 치수는 모두 월드 단위라 확대하면 함께 커진다.
 const deg = (v) => (v == null ? "—" : (Math.round(v) || 0) + "°");   // || 0: -0 방지
-function drawWeatherBoard() {
+function drawWeatherBoard(dark) {
   const W = 200, H = 84, LEG = 24, at = weatherWorld(), w = WEATHER;
   // 좁은 화면(휴대폰)에서 왼쪽이 잘리면, 오른쪽 끝은 그대로 두고 보이는 폭에 맞춰 줄인다.
   const right = at.x + W / 2;
@@ -1687,6 +1694,11 @@ function drawWeatherBoard() {
   ctx.save();
   ctx.translate(sx(at.x), sy(at.y));
   ctx.scale(SCALE * k, SCALE * k);         // 원점 = 두 기둥 사이 땅
+  if (dark > 0) {                          // 밤에는 판 둘레에 은은한 등불빛
+    const lamp = ctx.createRadialGradient(0, -LEG - H / 2, 30, 0, -LEG - H / 2, W * 0.85);
+    lamp.addColorStop(0, `rgba(255,214,130,${0.45 * dark})`); lamp.addColorStop(1, "rgba(255,214,130,0)");
+    ctx.fillStyle = lamp; ctx.fillRect(-W, -LEG - H / 2 - W, W * 2, W * 2);
+  }
   ctx.fillStyle = "rgba(0,0,0,0.22)";
   ctx.beginPath(); ctx.ellipse(0, 0, W * 0.46, 7, 0, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = "#4a3220";
@@ -2602,12 +2614,19 @@ function openWeather() {
     ["날씨", esc(w.text)], ["기온", val(w.temp, "°C")], ["체감", val(w.feels, "°C")],
     ["습도", val(w.humidity, "%")], ["바람", val(w.wind, " m/s")], ["1시간 강수량", val(w.rain, " mm")],
     ["오늘 최고 / 최저", `${val(w.max, "°")} / ${val(w.min, "°")}`], ["오늘 강수확률", val(w.pop, "%")],
+    ["해돋이 / 해넘이", `${esc(w.sunrise || "—")} / ${esc(w.sunset || "—")}`],
     ["기준 시각", esc(w.time) + (w.stale ? " (지난 값)" : "")],
   ];
   panelBody.innerHTML = `<div id="weather-info"><h2>${esc(w.icon || "🌡️")} ${esc(w.name || "")} 날씨</h2>`
     + (rows.length ? rows.map(([k, v]) => `<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>`).join("")
                    : `<p class="desc">아직 날씨를 받지 못했어요. 잠시 뒤 다시 확인합니다.</p>`)
-    + `<div class="sub" style="margin:10px 0 0">자료: 네이버 날씨${w.area ? " · " + esc(w.area) + " 기준" : ""}</div></div>`;
+    + `<div class="sub" style="margin:10px 0 0">자료: 네이버 날씨${w.area ? " · " + esc(w.area) + " 기준" : ""}</div>`
+    + `<div class="pactions"><button class="act-btn" id="sky-toggle" type="button">${skyOff ? "🌙 밤·날씨 연출 켜기" : "☀️ 밤·날씨 연출 끄기"}</button></div></div>`;
+  document.getElementById("sky-toggle").addEventListener("click", () => {
+    skyOff = !skyOff;
+    try { localStorage.setItem(SKY_KEY, skyOff ? "1" : "0"); } catch (e) {}
+    openWeather();
+  });
   panel.hidden = false;
   positionPanel({ _hit: weatherHit });
 }

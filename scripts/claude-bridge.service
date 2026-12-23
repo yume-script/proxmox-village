@@ -1,0 +1,23 @@
+[Unit]
+Description=마을 주민 '클로드' ↔ Claude Code 조회 전용 다리
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/claude-bridge/claude-bridge.py serve
+EnvironmentFile=/etc/claude-bridge.env
+Environment=HOME=/root
+Restart=on-failure
+RestartSec=5
+Nice=5
+MemoryMax=2G
+StateDirectory=claude-bridge
+StateDirectoryMode=0700
+# 이중 안전장치: 프로그램에 허점이 있어도 호스트 파일은 못 바꾸게 한다
+ProtectSystem=strict
+ReadWritePaths=/root/.claude -/root/.claude.json /run
+PrivateTmp=yes
+ProtectKernelModules=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -723,6 +723,25 @@ Data 의 Recently Added 칸:
 - JSON Headers: `{"X-Village-Token": "PROXMOX_VILLAGE_MAIL_TOKEN 값"}`
 - JSON Data: `{"library": "{library_name}", "type": "{media_type}", "title": "{title}", "show": "{show_name}", "season": "{season_num}", "episode": "{episode_num}", "year": "{year}"}`
 
+### 샤이니 — Shyni 재생 상태
+
+Shyni 의 Plex 호환 웹훅을 받아 "샤이니" 주민의 상태 카드와 머리 위 `재생중` 뱃지로 보여 줍니다(`shyni.py`).
+Shyni 비밀번호나 관리자 토큰은 필요 없습니다. 계정 이름·IP·파일 경로는 저장하지 않고, 이름에 `🔞`·`성인` 이 든
+보관함은 제목 대신 "비공개 영상"으로만 남깁니다(`PROXMOX_VILLAGE_SHYNI_SKIP`).
+
+1. Shyni 가 도는 서버의 마을에 `PROXMOX_VILLAGE_SHYNI_TOKEN=<긴 임의 문자열>` 을 넣고 다시 켭니다.
+2. Shyni 관리자 Web 의 웹훅 주소에 `http://마을주소:8770/api/shyni?token=<같은 값>` 을 등록합니다.
+3. 그 서버의 `apps.json` 에 주민을 적습니다. 상태 주소(`GET /api/shyni`)는 같은 서버 안에서만 열립니다.
+
+```json
+{ "name": "샤이니", "type": "media", "char": "ad_treyni", "desc": "Shyni 미디어 서버", "match": ["shyni"],
+  "overlay": { "icon": "📺", "label": "재생중" },
+  "status": { "http": { "url": "http://127.0.0.1:8770/api/shyni" }, "live": { "field": "playing" },
+              "label": "Shyni 상태", "refresh": 10 } }
+```
+
+마을을 다시 켜면 그때 재생 중이던 기록은 비워지고, 다음 재생·일시정지 소식부터 다시 보입니다.
+
 ## `top` 데이터 형식
 
 호스트의 `village-ctl.sh top` 이 돌려주는 형식을 그대로 읽습니다 (CPU는 코어 1개 = 100 기준):

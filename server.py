@@ -1983,6 +1983,33 @@ class Handler(BaseHTTPRequestHandler):
             import plexnews
             self._send(200, json.dumps({"ok": True, "added": plexnews.add(d)}), "application/json; charset=utf-8")
             return
+        # Shyni 재생 소식(Plex 호환 웹훅, multipart) — 토큰은 헤더나 ?token= 으로. 샤이니 주민의 상태가 된다.
+        if path == "/api/shyni":
+            import shyni
+            if not shyni.TOKEN:
+                self._send(503, json.dumps({"ok": False, "reason": "shyni disabled (PROXMOX_VILLAGE_SHYNI_TOKEN 미설정)"}, ensure_ascii=False),
+                           "application/json; charset=utf-8")
+                return
+            tok = self.headers.get("X-Village-Token") or ""
+            if not tok:
+                from urllib.parse import parse_qs, urlparse
+                tok = (parse_qs(urlparse(self.path).query).get("token") or [""])[0]
+            if not hmac.compare_digest(tok.encode(), shyni.TOKEN.encode()):
+                self._send(403, json.dumps({"ok": False, "reason": "forbidden"}), "application/json; charset=utf-8")
+                return
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            if not 1 <= n <= shyni.BODY_MAX:
+                self._send(400, json.dumps({"ok": False, "reason": "bad length"}), "application/json")
+                return
+            d = shyni.parse_multipart(self.headers.get("Content-Type"), self.rfile.read(n))
+            if d is None:
+                self._send(400, json.dumps({"ok": False, "reason": "bad payload"}), "application/json")
+                return
+            self._send(200, json.dumps({"ok": True, "used": shyni.event(d)}), "application/json; charset=utf-8")
+            return
         # 캐릭터 대화(litellm) — body {id, messages:[{role,content}]}. 서버가 대신
         # litellm(OpenAI 호환)에 물어 답을 돌려준다. 엔드포인트·키는 서버만 가진다.
         if path == "/api/chat":
@@ -2068,6 +2095,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/health":
             self._send(200, json.dumps({"ok": True}), "application/json")
+            return
+        # 샤이니 상태(지금 재생 중 등) — 이 서버 안(status.http)에서만 읽는다.
+        if path == "/api/shyni":
+            import shyni
+            if not shyni.TOKEN:
+                self._send(503, json.dumps({"ok": False, "reason": "shyni disabled"}), "application/json; charset=utf-8")
+                return
+            if self.client_address[0] not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+                self._send(403, json.dumps({"ok": False, "reason": "forbidden"}), "application/json; charset=utf-8")
+                return
+            self._send(200, json.dumps(shyni.status(), ensure_ascii=False), "application/json; charset=utf-8")
             return
         # 마을 자율 운영자의 현재 지시(연출·표시용, 비밀값 없음).
         if path == "/api/directive":

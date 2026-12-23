@@ -345,6 +345,8 @@ PROXMOX_VILLAGE_LITELLM_MODEL=gpt-4o-mini            # chat.model 없을 때 기
   - `private: true` 인 주민은 **마을에 로그인한 화면에서만** 대화할 수 있습니다(`PROXMOX_VILLAGE_LOGIN=1` 필요).
     집 안의 다른 기기, 비서 중계(`/api/ask`), 이웃 마을, 디스코드 중계로는 말을 걸 수 없습니다.
   - Claude Code의 셸·파일·웹 도구는 모두 끄고, 상태·로그·코드를 보는 정해진 도구만 줍니다. 비밀값은 가려서 넘깁니다.
+  - "스캔 끝나면 알려줘"라고 하면 지켜보다가 비서에게 보고합니다(서비스가 끝남 / 로그에 글자가 나옴). 1분마다 조건만 확인하고
+    모델은 부르지 않습니다. `CLAUDE_BRIDGE_VILLAGE`(마을 주소)가 필요하고, 호스트 터미널에서는 `claude-bridge.py say|watch` 로 씁니다.
   - 설치: 스크립트를 `/usr/local/lib/claude-bridge/` 에, `scripts/claude-bridge.service` 를 `/etc/systemd/system/` 에 두고
     `/etc/claude-bridge.env`(권한 600)에 `CLAUDE_BRIDGE_TOKEN`·`CLAUDE_BRIDGE_ALLOW`(마을 서버 IP)를 적습니다. 나머지 설정은 스크립트 머리말에 있습니다.
     마을 쪽에는 같은 토큰을 `PROXMOX_VILLAGE_CLAUDE_TOKEN` 으로 넣습니다.

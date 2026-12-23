@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """그림 AI(agy)로 받은 4칸 시트 -> work.png work2.png work3.png work4.png
 
-시트는 art-src/work/<캐릭터>.jpg (배경 마젠타 #FF00FF, 가로로 4칸)에 둔다. 배경을 빼고,
+시트는 art-src/work/<캐릭터>.jpg (배경 마젠타 #FF00FF 또는 초록 #00FF00, 가로로 4칸)에 둔다. 배경을 빼고,
 지금 있는 work.png 에 크기와 자리를 맞춘 뒤 네 장을 같은 크기로 저장한다(발·이름표가 튀지 않게).
 
   python3 scripts/work_sheet.py [캐릭터 ...]      (Pillow·numpy·scipy 필요: 호스트 /root/work/venv-rembg)
@@ -17,19 +17,23 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ART = os.path.join(ROOT, "web", "art")
 SRC = os.path.join(ROOT, "art-src", "work")
 WALK = ("ad_animal_cat", "ad_animal_dog")   # 다리가 움직이는 그림: 발 대신 몸통으로 맞춘다
-KEY = np.array([255., 0., 255.])
 
 
 def sheet(path):
     """배경을 뺀 네 칸(곱해 둔 알파, float RGBA)"""
     im = np.asarray(Image.open(path).convert("RGB")).astype(float)
-    m = np.minimum(im[..., 0], im[..., 2]) - im[..., 1]
+    # 배경은 마젠타, 분홍·보라 캐릭터는 초록(#00FF00). 모서리 색으로 알아본다
+    green = im[:9, :9, 1].mean() > im[:9, :9, 0].mean()
+    key = np.array([0., 255., 0.] if green else [255., 0., 255.])
+    m = im[..., 1] - np.maximum(im[..., 0], im[..., 2]) if green else np.minimum(im[..., 0], im[..., 2]) - im[..., 1]
     near = ndimage.binary_dilation(m > 100, iterations=6)      # 배경 가까이만 투명하게(안쪽의 분홍·보라는 그대로)
     al = np.where(near, 1 - np.clip((m - 12) / 225, 0, 1), 1)
     al[al < .08] = 0
-    rgb = np.clip(im - (1 - al[..., None]) * KEY, 0, 255 * al[..., None])   # 섞인 배경색을 뺀다
+    rgb = np.clip(im - (1 - al[..., None]) * key, 0, 255 * al[..., None])   # 섞인 배경색을 뺀다
     # 그래도 남은 분홍빛: 붉은 쪽(불꽃·낙엽)은 파랑을, 푸른 쪽은 빨강을 초록 높이까지 낮춘다
-    pink = near & (np.minimum(rgb[..., 0], rgb[..., 2]) > rgb[..., 1])
+    if green:
+        rgb[..., 1] = np.where(near, np.minimum(rgb[..., 1], np.maximum(rgb[..., 0], rgb[..., 2])), rgb[..., 1])
+    pink = near & (not green) & (np.minimum(rgb[..., 0], rgb[..., 2]) > rgb[..., 1])
     warm = rgb[..., 0] >= rgb[..., 2]
     rgb[..., 2] = np.where(pink & warm, rgb[..., 1], rgb[..., 2])
     rgb[..., 0] = np.where(pink & ~warm, rgb[..., 1], rgb[..., 0])

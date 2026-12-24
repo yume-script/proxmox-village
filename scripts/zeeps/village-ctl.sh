@@ -2,6 +2,8 @@
 # 집스마을 호스트(zeeps) 제어 - 봇(CT102 etc)이 SSH로 부르는 유일한 입구.
 # authorized_keys에 command="/usr/local/sbin/village-ctl.sh" 로 고정해서, 봇 키로는 아래 것들 말고 아무것도 못 한다.
 #   probe      : 부하 측정값 출력 (/proc/stat 두 번, meminfo, PSI, rclone 마운트 서비스의 cgroup 압박) - 읽기만
+#                "playing N" : CT105 village-playback 이 잰 재생 수 (60초 넘게 안 바뀌었으면 안 냄 = 모름)
+#                "play_<서비스>" : 재생 서비스가 CPU 를 기다린 비율
 #   top        : 호스트 전체에서 CPU를 쓰는 곳 - 게스트(CT/VM)별 합계와 상위 프로세스 (1초 측정, 읽기만)
 #                프로세스는 이름(comm)만 낸다 - 명령줄에는 토큰·비밀번호가 들어 있을 수 있어서.
 #                출력: "cores N" / "guest <종류>:<번호>:<이름> <CPU%>" / "proc <종류>:<번호>:<이름> <프로세스 이름> <CPU%>"
@@ -13,7 +15,7 @@
 #   run-albumzip N B64 : 그중 앨범 하나만 (G.A.S통신의 "다운로드 완료" 보고가 오면 마을이 부름)
 #   expire     : 타이머(village-expire.timer, 5분마다)가 부름 - 단계 파일이 15분 넘게 그대로면(마을이 멈춤) 배경 작업 제한을 푼다
 # 배경 작업(BG_UNITS·BG_DOCKER, CT BG_CT 안) — 호스트가 cgroup v2 파일을 직접 쓴다:
-#   2단계 이상 : cpu.weight 20 (재생·웹 응답에 CPU 양보)   3단계 : cpu.max 1코어   4단계 이상 : cpu.max 반 코어
+#   1단계 이상 : cpu.weight 20 (재생·웹 응답에 CPU 양보)   3단계 : cpu.max 1코어   4단계 이상 : cpu.max 반 코어
 #   단계 숫자를 CT 안 /run/village/stage 에도 쓴다 → tgup 은 4단계 이상이면 새 올리기를 안 시작, 폐지줍기 cron 은 5단계에서만 건너뜀(3·4단계에도 돈다 - 사용자 결정 2026-12-22)
 #   5단계(메모리 비상) : tgup 멈춤(systemctl stop), 폐지줍기와 자식 크롬 종료. 5 미만이 되면 멈췄던 tgup 을 다시 켠다.
 # 방역관 조절 (가이드 5.1/7.3):
@@ -41,6 +43,7 @@ MOVER_SLOWER=512k
 BG_CT=105
 BG_UNITS="tgup.service bookoasis_assistant.service"
 BG_DOCKER="flaskfarm"
+PLAY_UNITS="plexmediaserver.service ym_player.service"   # probe 로 CPU 대기만 읽는다 (늦추지 않음)
 TGUP_UNIT=tgup.service          # 5단계(메모리 비상)에서 멈춘다(systemctl stop), 4단계는 tgup 이 스스로 새 작업을 안 시작
 NAVER_PAT="[p]ython naverpaper[.]py"   # (대괄호: 이 패턴을 넘기는 셸 자신은 안 걸리게) 5단계에서 이 프로세스와 자식(크롬)을 끈다
 [ -r /etc/village/staging.conf ] && . /etc/village/staging.conf
@@ -59,6 +62,16 @@ probe() {
     printf 'svc_%s ' "$u"; head -1 "$d/cpu.pressure" 2>/dev/null || echo
     printf 'svcio_%s ' "$u"; head -1 "$d/io.pressure" 2>/dev/null || echo
   done
+  for u in $PLAY_UNITS; do
+    d=/sys/fs/cgroup/lxc/$BG_CT/ns/system.slice/$u/cpu.pressure
+    [ -r "$d" ] && { printf 'play_%s ' "$u"; head -1 "$d"; }
+  done
+  local pid f n
+  pid=$(lxc-info -n "$BG_CT" -p -H 2>/dev/null); f=/proc/${pid:-0}/root/run/village/playing
+  if [ -f "$f" ] && [ $(( $(date +%s) - $(stat -c %Y "$f") )) -lt 60 ]; then
+    n=$(head -c 8 "$f"); [[ "$n" =~ ^[0-9]+$ ]] && echo "playing $n"
+  fi
+  return 0
 }
 
 tt_now() {   # 시간표("08:00,5M 01:00,off") -> 지금 시각의 속도 (한 값이면 그대로)
@@ -133,7 +146,7 @@ bg_dirs() {   # 배경 작업의 cgroup 폴더들 (지금 있는 것만)
 }
 bg() {   # 단계 -> 배경 작업 CPU 가중치·상한 (매번 맞춰 둔다: 서비스가 다시 뜨면 cgroup 이 새로 생기므로)
   local n=$1 w m d
-  if [ "$n" -ge 2 ]; then w=20; else w=100; fi
+  if [ "$n" -ge 1 ]; then w=20; else w=100; fi
   if [ "$n" -ge 4 ]; then m="50000 100000"; elif [ "$n" -ge 3 ]; then m="100000 100000"; else m="max 100000"; fi
   for d in $(bg_dirs); do
     [ "$(cat "$d/cpu.weight" 2>/dev/null)" = "$w" ] || { echo "$w" > "$d/cpu.weight" && echo "bg ${d##*/} weight=$w"; }
@@ -178,7 +191,8 @@ stage() {
   if [ "$n" -ge 5 ]; then tgup_hold 1; kill_naver; else tgup_hold 0; fi
   if [ "$n" -ge 2 ]; then
     for u in $SCANS; do
-      if systemctl is-active --quiet "$u"; then
+      # 검사는 oneshot 이라 도는 동안 상태가 active 가 아니라 activating 이다
+      if [[ "$(systemctl is-active "$u")" =~ ^(active|activating)$ ]]; then
         systemctl stop "$u" && echo "stopped $u" && logger -t village "결계 경보 ${n}단계 - $u 중단"
       fi
     done

@@ -3,6 +3,9 @@
 - parse_probe(): 호스트 `village-ctl.sh probe` 출력 → CPU%·남은 메모리%·스왑·PSI.
 - Ladder.update(): 1분마다 숫자를 넣으면 단계를 정한다. 올릴 땐 바로(여러 칸도), 내릴 땐 아래 단계 조건이
   DOWN_MIN 분 이어질 때마다 한 칸씩. 5단계(메모리 비상)는 메모리가 MEMOK% 이상으로 DOWN_MIN 분 회복돼야 4로.
+- 영상을 보는 중이면(probe 의 playing, CT105 village-playback 이 잰다) 바로 3단계로 배경 작업을 늦추고, 재생 서비스가
+  CPU 를 기다리면 4단계. 아무도 안 보면 CPU 가 꽉 차도 1단계까지만(배경 작업이 남는 힘을 다 쓴다).
+  재생 여부를 모르면 CPU·압력 숫자로만 정하는 예전 규칙을 쓴다. 메모리 비상은 언제나 5단계.
 - 문턱은 PROXMOX_VILLAGE_STAGE_* 환경 변수로 바꾼다 (README '자율 운영' 절).
 """
 from __future__ import annotations
@@ -26,6 +29,8 @@ PSI4 = _f("PROXMOX_VILLAGE_STAGE_PSI4", 50)
 # IO 압력은 rclone 마운트(네트워크 대기)도 섞여 평소 30% 안팎이라 문턱을 따로, 높게 둔다.
 IO1 = _f("PROXMOX_VILLAGE_STAGE_IO1", 30)
 IO2 = _f("PROXMOX_VILLAGE_STAGE_IO2", 60)
+# 보는 중일 때: 재생 서비스(Plex·YM 플레이어)가 CPU 를 기다린 비율이 이만큼이면 4단계
+PLAY4 = _f("PROXMOX_VILLAGE_STAGE_PLAY4", 20)
 MEM5 = _f("PROXMOX_VILLAGE_STAGE_MEM5", 10)
 MEMOK = _f("PROXMOX_VILLAGE_STAGE_MEMOK", 20)
 MEMFULL5 = _f("PROXMOX_VILLAGE_STAGE_MEMFULL5", 5)
@@ -66,7 +71,10 @@ def parse_probe(text: str) -> dict | None:
         m = re.search(rf"^{re.escape(key)} \w+ [^\n]*?avg60=([\d.]+)", text, re.M)
         return float(m.group(1)) if m else 0.0
 
+    playing = re.search(r"^playing (\d+)$", text, re.M)
     return {
+        "playing": int(playing.group(1)) if playing else None,      # None = 모름
+        "psi_play": max([float(x) for x in re.findall(r"^play_\S+ some [^\n]*?avg60=([\d.]+)", text, re.M)] or [0.0]),
         "cpu": cpu_pct,
         "mem_avail_pct": mem_avail_pct,
         "swap_used_mb": swap_used_mb,
@@ -104,6 +112,12 @@ class Ladder:
             return 5, (f"메모리 비상 - 남은 메모리 {m['mem_avail_pct']}% · 메모리 압력 {m['mem_full']}% · "
                        f"스왑 {m['swap_used_mb'] or 0}MB")
         why = f"CPU 3분 {c3:.0f}% · 5분 {c5:.0f}% · CPU 압력 {pc:.0f}% · IO 압력 {m['psi_io']:.0f}%"
+        playing = m.get("playing")
+        if playing:
+            why = f"영상 재생 중 {playing}개 · 재생 쪽 CPU 대기 {m.get('psi_play', 0):.0f}% · " + why
+            return (4 if m.get("psi_play", 0) >= PLAY4 else 3), why
+        if playing == 0:        # 보는 사람이 없으면 바쁜 것은 정상이다
+            return (1 if c5 >= CPU3 or pc >= PSI3 else 0), "보는 사람 없음 · " + why
         if c5 >= CPU4 or pc >= PSI4: return 4, why
         if c5 >= CPU3 or pc >= PSI3:
             if self.stage == 3 and now - self.stage_since >= STUCK_MIN * 60:
@@ -131,8 +145,9 @@ class Ladder:
         elif w < self.stage:
             if self.below_since is None: self.below_since = now
             elif now - self.below_since >= DOWN_MIN * 60:
-                self.stage, self.stage_since, self.below_since, changed = self.stage - 1, now, now, True
-                why = f"{DOWN_MIN:.0f}분 동안 {self.stage + 1}단계 조건 아래 ({why})"
+                to = w if m.get("playing") == 0 else self.stage - 1      # 보는 사람이 없으면 한 번에 내린다
+                why = f"{DOWN_MIN:.0f}분 동안 {self.stage}단계 조건 아래 ({why})"
+                self.stage, self.stage_since, self.below_since, changed = to, now, now, True
         else: self.below_since = None
         
         return {"stage": self.stage, "prev": prev, "changed": changed, "reason": why, "metrics": m, "avg3": self.avg(now, 3), "avg5": self.avg(now, 5)}
@@ -181,4 +196,17 @@ if __name__ == "__main__":
     assert l3.stage == 2, l3.stage      # IO 압력만 높으면 2단계까지
     l2 = Ladder(); l2.set_stage(5, 0)
     l2.update({"cpu": 1, "mem_avail_pct": None, "swap_used_mb": None, "psi_cpu": 0, "psi_io": 0, "mem_full": 0}, 60)
+    busy = {"cpu": 100, "mem_avail_pct": 60, "swap_used_mb": 0, "psi_cpu": 60, "psi_io": 99, "mem_full": 0}
+    p = Ladder()
+    for i in range(1, 30): p.update({**busy, "playing": 0}, i * 60)
+    assert p.stage == 1, p.stage                                     # 아무도 안 보면 꽉 차도 1단계
+    assert p.update({**busy, "cpu": 5, "psi_cpu": 0, "playing": 1, "psi_play": 2}, 1800)["stage"] == 3   # 틀면 바로
+    assert p.update({**busy, "playing": 1, "psi_play": 25}, 1860)["stage"] == 4
+    for i in range(32, 45): p.update({**busy, "playing": 1, "psi_play": 1}, i * 60)
+    assert p.stage == 3, p.stage                                     # 보는 동안은 3 아래로 안 내려간다
+    for i in range(45, 57): p.update({**busy, "cpu": 5, "psi_cpu": 0, "playing": 0}, i * 60)
+    assert p.stage == 0, p.stage                                     # 다 보면 한 번에
+    assert p.update({**busy, "playing": 0, "mem_avail_pct": 5}, 3600)["stage"] == 5
+    pr = parse_probe(real + "playing 2\nplay_plexmediaserver.service some avg10=1 avg60=7.50 avg300=1 total=1\n")
+    assert (pr["playing"], pr["psi_play"], parse_probe(real)["playing"]) == (2, 7.5, None), pr
     print("ok")

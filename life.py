@@ -103,8 +103,13 @@ def persona_prompt(name):
 def bond_prompt(name):
     """사람과 이야기할 때 덧붙일 요즘 사이와 기억(이야기를 나눠 본 주민만)."""
     res = residents()
-    near = [x for x in bonds.of(name, res, res, n=12) if x["talks"]][:4] if ENABLED and name in res else []
-    return "[요즘 마을 사이] " + " / ".join("%s: %s%s" % (x["name"], x["stage"], ", 기억 - " + x["memo"] if x["memo"] else "") for x in near) if near else ""
+    if not ENABLED or name not in res:
+        return ""
+    near = [x for x in bonds.of(name, res, res, n=12) if x["talks"]][:4]
+    if not near:
+        return "[요즘 마을 사이] 최근에 다른 주민과 나눈 이야기가 없다. 물으면 없었다고 말하고, 만남이나 대화를 지어내지 않는다."
+    return ("[요즘 마을 사이] " + " / ".join("%s: %s%s" % (x["name"], x["stage"], ", 기억 - " + x["memo"] if x["memo"] else "") for x in near)
+            + ". 다른 주민과의 일은 여기 적힌 것만 말하고, 없는 만남이나 대화를 지어내지 않는다.")
 
 
 def asleep(p, hour):
@@ -453,6 +458,9 @@ def _selftest():
         assert lifelog.said()[-1]["topics"] == [["뉴스", "산타 120명 모인 겨울 축제 개막"]]
         b = bonds.get("A", "B", residents())
         assert b["talks"] == 2 and b["score"] > 50 and not b["memos"] and public()["residents"]["A"]["bonds"][0]["name"] == "B" and "친구" in bond_prompt("A")
+        bonds._data, keep = {}, bonds._data
+        assert "없었다고" in bond_prompt("A") and bond_prompt("없음") == ""
+        bonds._data = keep
         assert clean_memo("같이 둘레길에 가기로 함", {}) and not clean_memo("35원 벌었다고 자랑함", {}) and not clean_memo("서버를 재시작했다고 함", {}) and not clean_memo("함박눈을 같이 봄", {"text": "흐림"})
         with open(PERSONAS, "w", encoding="utf-8") as f:
             json.dump({"talkers": "*", "residents": {n: dict(two, friends=["P1"] if n == "P0" else []) for n in ["P%d" % i for i in range(20)]}}, f)

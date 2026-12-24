@@ -313,6 +313,8 @@ def get_apps_snapshot():
                         a["role"] = str(c["role"])[:24]
                 if c and isinstance(c.get("place"), str) and c["place"].strip():
                     a["place"] = c["place"].strip()[:20]         # 일터가 있는 배경에서 설 앞마당
+                if c and isinstance(c.get("village"), str) and c["village"].strip():
+                    a["village"] = c["village"].strip()[:20]     # 여러 마을 배경에서 사는 마을
                 if c and c.get("home") == "outside":
                     a["home"] = "outside"
                 if c and isinstance(c.get("patrol"), dict):

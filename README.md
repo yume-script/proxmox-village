@@ -224,6 +224,9 @@ stdio 에서는 `args` 가 **명령 인자**이고, 도구 인자는 `arguments`
 주민에 `"place": "library"` 처럼 적으면 그 배경에서 그 일터 앞에 섭니다(`theater` `library` `depot` `yard` `plaza`).
 끌어 둔 자리는 배경마다 따로 저장됩니다. 그림 `web/art/background-workshop.webp` 는 저장소에 없으며, 넣으면 배경 메뉴에 "일터 마을"로 나옵니다.
 
+"다섯 마을"(`background-villages.webp`, 역시 저장소에 없음)은 성을 가운데 두고 네 마을을 이은 배경입니다. 주민의 `"village"`
+(`castle` `office` `theater` `library` `works`)로 사는 마을을 정하고, 위쪽 단추나 마을을 눌러 확대합니다. 단추의 숫자는 일하는·멈춘 주민 수입니다.
+
 ### crontab 작업 주민 — `home: "outside"` + `scripts/village-cron`
 
 crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민으로 적고, crontab 줄을 `village-cron` 으로 감쌉니다.

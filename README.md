@@ -249,6 +249,16 @@ crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민
   한 주민이 여러 서버의 일을 하면 apps.json 에 `"run": {"peers": true, "host": "run-logclean"}` 을 적습니다
   (`peers`: 이웃 마을의 같은 이름 작업도, `host`: 호스트 `village-ctl.sh` 의 정해진 명령).
 
+### 앨범 포장꾼 — 낱장 사진을 앨범 zip 으로 (`scripts/zeeps/village-album-zip`)
+
+드라이브의 `SRC/<분류>/<앨범>/사진들`을 `DEST/<분류>/<앨범>/<앨범>.zip` + `kavita.yaml`로 묶어 올립니다. [수동 실행]을 누르면 호스트에서 돌고, 끝나면 비서에게 개수만 보고합니다.
+
+- 받은 사진과 올라간 zip 의 MD5 가 맞을 때만 원본 폴더를 드라이브 **휴지통**으로 옮깁니다.
+- 결과 zip 이 이미 있으면 보류, 60분 안에 사진이 들어온 앨범은 다음에, 경보 5단계면 멈춥니다.
+- 설치(호스트): `/usr/local/bin/village-album-zip`(같은 파일을 `village-album-zip-say` 로도 링크), `village-ctl.sh`, 설정 `/etc/village/album-zip.conf`(권한 600: `REMOTE`·`SRC`·`DEST`·`RCLONE_CONFIG`, 나머지는 스크립트 머리말).
+- 주민: `{ "name": "앨범 포장꾼", "type": "cron", "virtual": true, "home": "outside", "char": "ad_aine", "run": {"host": "run-albumzip"} }`
+- 세어 보기만: `village-album-zip --dry-run`, 몇 개만: `--limit 3`
+
 ### 로그인 — `PROXMOX_VILLAGE_LOGIN=1`
 
 켜면 화면을 볼 때 아이디·비밀번호가 필요합니다(집 안팎 모두). 계정은 `data/`(또는 `PROXMOX_VILLAGE_DATA`)에 해시로만 저장합니다.

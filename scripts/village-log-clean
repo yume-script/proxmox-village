@@ -1,13 +1,91 @@
-#!/bin/sh
-# village-log-clean — 시스템 로그(journal)를 3일치만 남기고, 비운 용량을 마지막 줄에 한 줄로 알린다.
-# crontab: village-cron "로그 청소부" /usr/local/bin/village-log-clean   (root 로 실행, sudo 불필요)
-KEEP="${1:-3d}"
-DIR=/var/log/journal
-size() { du -sB1 "$DIR" 2>/dev/null | cut -f1; }
-human() { numfmt --to=iec --suffix=B "$1"; }
-BEFORE=$(size)
-journalctl --vacuum-time="$KEEP" 2>&1 || exit $?
-AFTER=$(size)
-FREED=$(( ${BEFORE:-0} - ${AFTER:-0} ))
-[ "$FREED" -gt 0 ] || FREED=0
-echo "시스템 로그 $(human "$FREED") 정리, $(human "${AFTER:-0}") 남음"
+#!/usr/bin/env python3
+"""village-log-clean — 로그 정리 한 곳에서. 마지막 줄에 결과를 한 줄로 알린다(village-cron 이 비서에게 전한다).
+
+  village-log-clean [보관 기간=3d] [--rotate 로그파일 …] [--max-mb 1] [--keep-days 7]
+- 시스템 로그(journal)를 보관 기간만큼만 남긴다. 서비스로 도는 rclone 의 기록도 여기에 들어 있다.
+- --rotate 로 적은 로그 파일이 --max-mb 보다 크면 압축본(파일이름-날짜.gz)을 만들고 비운다. 쓰고 있는 프로그램이
+  계속 이어 쓸 수 있게 파일은 지우지 않는다. 그 파일의 압축본은 --keep-days 일이 지나면 지운다. 없는 파일은 건너뛴다.
+crontab: village-cron "로그 청소부" '/usr/local/bin/village-log-clean --rotate /mnt/log/rclone.log'   (root)
+"""
+import argparse
+import glob
+import gzip
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+JOURNAL = "/var/log/journal"
+
+
+def size(path):
+    total = 0
+    for root, _, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.stat(os.path.join(root, f)).st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def human(n):
+    for unit in ("B", "KB", "MB"):
+        if n < 1024:
+            return f"{n:.0f}{unit}"
+        n /= 1024
+    return f"{n:.1f}GB"
+
+
+def journal(keep):
+    before = size(JOURNAL)
+    subprocess.run(["journalctl", f"--vacuum-time={keep}"], check=True)
+    after = size(JOURNAL)
+    return f"시스템 로그 {human(max(0, before - after))} 정리, {human(after)} 남음"
+
+
+def rotate(path, max_bytes, keep_days):
+    """(압축했는지, 지운 옛 압축본 수)"""
+    done = False
+    if os.path.isfile(path) and os.path.getsize(path) > max_bytes:
+        out = f"{path}-{time.strftime('%Y%m%d-%H%M%S')}.gz"
+        with open(path, "rb") as src, gzip.open(out + ".tmp", "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        os.replace(out + ".tmp", out)
+        os.truncate(path, 0)
+        done = True
+    old = [g for g in glob.glob(glob.escape(path) + "*.gz") if time.time() - os.path.getmtime(g) > keep_days * 86400]
+    for g in old:
+        os.remove(g)
+    return done, len(old)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="시스템 로그와 로그 파일 정리")
+    ap.add_argument("keep", nargs="?", default="3d", help="시스템 로그 보관 기간 (기본 3d)")
+    ap.add_argument("--rotate", nargs="+", action="extend", default=[], metavar="파일")
+    ap.add_argument("--max-mb", type=float, default=1)
+    ap.add_argument("--keep-days", type=float, default=7)
+    a = ap.parse_args()
+    said, bad = [], []
+    try:
+        said.append(journal(a.keep))
+    except (OSError, subprocess.SubprocessError) as e:
+        bad.append(f"시스템 로그 정리 실패({type(e).__name__})")
+    packed = removed = 0
+    for path in a.rotate:
+        try:
+            done, old = rotate(path, a.max_mb * 1024 * 1024, a.keep_days)
+            packed, removed = packed + done, removed + old
+        except OSError as e:
+            bad.append(f"{os.path.basename(path)} 정리 실패({e.strerror})")
+    if packed or removed:
+        said.append(f"로그 파일 {packed}개 압축, 옛 압축본 {removed}개 삭제")
+    sys.stdout.flush()
+    print(" · ".join(bad + said))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

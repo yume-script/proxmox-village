@@ -281,6 +281,14 @@ crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민
 - 자동: `run`에 `"gas": "이름"`을 더하면, `/api/gas`로 `source: "이름 / 분류"`, `title: 앨범`, `text: "다운로드 완료 (총 N장)"` 보고가 올 때 그 앨범만 바로 묶습니다. 여러 개가 오면 차례대로 하고, 사진이 N장보다 적거나 zip 이 이미 있으면 그대로 둡니다.
 - 세어 보기만: `village-album-zip --dry-run`, 몇 개만: `--limit 3`
 
+### 등대지기 · 문지기 · 기록관 (`scripts/zeeps/village-lighthouse`, `village-doorman`, `village-recorder`)
+호스트에서 10분마다 도는 읽기 전용 스크립트가 CT102 `data/*.json` 에 결과를 쓰고, 주민은 `status.http` 의 `file://` 로 보여 줍니다.
+
+- **등대지기**: 집 밖(구글 앱스 스크립트 감시자의 웹앱)이 본 서버 상태. 꺼졌을 때의 알림은 바깥 스크립트가 바로 보내고, 마을은 복구 뒤 끊긴 시간과 바깥 감시 자체가 멈췄는지를 알립니다. 주소는 `/etc/village-lighthouse.env` 의 `LIGHTHOUSE_URL`(권한 600).
+- **문지기**: Nginx Proxy Manager 의 인증서 만료일(14일 남으면 알림)과 10분 동안의 접속·서버 오류(30건 이상이면서 20% 이상이면 알림).
+- **기록관**: CPU 온도·열 제한·CPU·메모리·경보 단계를 14일 보관. 주민 설정에 `"trend": {"file": "/…/data/trend.json"}` 을 넣으면 창에 [추이] 탭이 생깁니다(`/api/trend`). 온도는 호스트의 마을 의사(`village-doctor`)가 잰 값을 씁니다.
+- 설치: 스크립트를 `/usr/local/sbin/`, `.service`·`.timer` 를 `/etc/systemd/system/` 에 복사하고 `systemctl enable --now <이름>.timer`. 확인만 할 때는 `--dry`.
+
 ### 로그인 — `PROXMOX_VILLAGE_LOGIN=1`
 
 켜면 화면을 볼 때 아이디·비밀번호가 필요합니다(집 안팎 모두). 계정은 `data/`(또는 `PROXMOX_VILLAGE_DATA`)에 해시로만 저장합니다.

@@ -1,0 +1,44 @@
+#!/usr/bin/python3
+"""빌리지 '기록관' — 10분마다 호스트 숫자 한 줄을 남겨 CT102 data/trend.json 으로 보낸다(읽기만).
+줄 = [시각, CPU 온도, 열 제한 %, CPU 사용 %, 메모리 사용 %, 경보 단계]. 14일치 보관. 온도·열 제한은 마을 의사가 잰 값을 쓴다."""
+import json, os, re, subprocess, sys, time
+
+ST = "/var/lib/village-recorder/state.json"
+DOCTOR = "/var/lib/village-doctor/state.json"
+KEEP = 14 * 86400
+now, dry = round(time.time()), "--dry" in sys.argv
+
+
+def load(path):
+    try:
+        return json.load(open(path))
+    except (OSError, ValueError):
+        return {}
+
+
+st, hist = load(ST), load(DOCTOR).get("hist", [])
+rows = st.get("rows")
+if rows is None:                                    # 처음 한 번: 의사가 모아 둔 하루치로 시작
+    rows = [[h[0], h[1], h[2], None, None, None] for h in hist if now - h[0] > 600]
+v = [int(x) for x in open("/proc/stat").readline().split()[1:9]]
+total, idle = sum(v), v[3] + v[4]
+pt, pi = st.get("cpu", (0, 0))
+cpu = round(100 * (1 - (idle - pi) / (total - pt))) if pt and total > pt and idle >= pi else None   # 지난 10분 평균
+mem = dict(re.findall(r"^(\w+):\s+(\d+)", open("/proc/meminfo").read(), re.M))
+used = round(100 * (1 - int(mem["MemAvailable"]) / int(mem["MemTotal"])))
+try:
+    f = "/run/village/stage"
+    stage = int(open(f).read()) if now - os.stat(f).st_mtime < 1200 else None
+except (OSError, ValueError):
+    stage = None
+last = hist[-1] if hist and now - hist[-1][0] < 900 else [0, None, None]
+rows = [r for r in rows if now - r[0] < KEEP] + [[now, last[1], last[2], cpu, used, stage]]
+if dry:
+    print(len(rows), rows[-1]); sys.exit()
+os.makedirs(os.path.dirname(ST), exist_ok=True)
+with open(ST + ".tmp", "w") as fp:
+    json.dump({"cpu": (total, idle), "rows": rows}, fp)
+os.replace(ST + ".tmp", ST)
+f = "/mnt/proxmox-village/data/trend.json"
+sys.exit(subprocess.run(["pct", "exec", "102", "--", "sh", "-c", f"cat > {f}.tmp && mv -f {f}.tmp {f}"],
+                        input=json.dumps(rows, separators=(",", ":")), text=True, timeout=45).returncode)

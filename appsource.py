@@ -161,7 +161,9 @@ def load_apps(path):
                      # 크론 주민 수동 실행 범위(cronrun.py) — 서버 전용
                      "run": e.get("run"),
                      # scan — 창의 [스캔] 탭 (scanview.py)
-                     "scan": e.get("scan")})
+                     "scan": e.get("scan"),
+                     # trend — 창의 [📈 추이] 탭
+                     "trend": e.get("trend")})
     return apps
 
 

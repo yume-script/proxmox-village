@@ -646,6 +646,7 @@ function buildResidents(top, appsData) {
       _cron: (a.cron && typeof a.cron === "object") ? a.cron : null,   // 서버가 기억하는 지금 도는 개수·마지막 보고
       _guest: !!a.guest, _place: a.place || "", _village: a.village || "",
       _busyNote: (typeof a.busy_note === "string") ? a.busy_note : "",   // 지금 하는 일(예: 스캔 중 · 약 31%)
+      _hasTrend: !!a.has_trend,                           // 창에 [추이] 탭 (기록관)
       _hasScan: !!a.has_scan,                             // 창에 [스캔] 탭 (Plex·샤이니)
       _canRun: !!a.can_run,                               // 크론 주민: 프로필에 [수동 실행] 버튼
       _hue: (a.hue != null) ? a.hue : hashHue(a.name),
@@ -2575,22 +2576,26 @@ function openResident(v) {
   const hasChat = u._hasChat && u._cid != null;
   const hasStatus = u._hasStatus && u._cid != null;
   const hasScan = u._hasScan && u._cid != null;
-  if (hasChat || hasStatus || hasScan) {
+  const hasTrend = u._hasTrend && u._cid != null;
+  if (hasChat || hasStatus || hasScan || hasTrend) {
     const statusTab = u._statusKind === "mcp" ? "🔌 MCP" : "📡 상태";
     panelBody.innerHTML =
       `<div class="ptabs">
          <button class="ptab active" type="button" data-pane="profile">프로필</button>
          ${hasStatus ? `<button class="ptab" type="button" data-pane="status">${statusTab}</button>` : ""}
          ${hasScan ? `<button class="ptab" type="button" data-pane="scan">🔎 스캔</button>` : ""}
+         ${hasTrend ? `<button class="ptab" type="button" data-pane="trend">📈 추이</button>` : ""}
          ${hasChat ? `<button class="ptab" type="button" data-pane="chat">💬 대화</button>` : ""}
        </div>
        <div class="ppane" id="pane-profile"><div id="pinfo">${panelInfoHtml(u)}</div></div>
        ${hasStatus ? `<div class="ppane" id="pane-status" hidden></div>` : ""}
        ${hasScan ? `<div class="ppane" id="pane-scan" hidden></div>` : ""}
+       ${hasTrend ? `<div class="ppane" id="pane-trend" hidden></div>` : ""}
        ${hasChat ? `<div class="ppane" id="pane-chat" hidden></div>` : ""}`;
     appendResidentActions(v, document.getElementById("pane-profile"));
     if (hasStatus) appendResidentStatus(v, document.getElementById("pane-status"));
     if (hasScan) appendResidentScan(v, document.getElementById("pane-scan"));
+    if (hasTrend) appendResidentTrend(v, document.getElementById("pane-trend"));
     if (hasChat) appendResidentChat(v, document.getElementById("pane-chat"));
     wirePanelTabs();
   } else {
@@ -2623,7 +2628,7 @@ function wirePanelTabs() {
   for (const t of tabs) t.addEventListener("click", () => {
     const pane = t.getAttribute("data-pane");
     for (const x of tabs) x.classList.toggle("active", x === t);
-    for (const name of ["profile", "status", "scan", "chat"]) {
+    for (const name of ["profile", "status", "scan", "trend", "chat"]) {
       const el = document.getElementById("pane-" + name);
       if (el) el.hidden = pane !== name;
     }
@@ -2758,6 +2763,94 @@ function appendResidentScan(v, pane) {
     if (!pane.isConnected || panel.hidden) { clearInterval(timer); return; }
     if (!pane.hidden) load();
   }, 10000);
+}
+
+// 추이 탭(기록관). 줄 = [유닉스초, CPU 온도, 열 제한 %, CPU %, 메모리 %, 경보 단계], 10분 간격, 값은 null 일 수 있다.
+const TREND_ROWS = [["CPU 온도", "°C", 40, 100], ["열로 느려진 시간", "%", 0, 100], ["CPU 사용", "%", 0, 100],
+  ["메모리 사용", "%", 0, 100], ["경보 단계", "단계", 0, 5]];
+const TREND_GAP = 1500;      // 이보다 벌어지면(초) 기록이 끊긴 것 — 선을 잇지 않는다
+function appendResidentTrend(v, pane) {
+  const cid = v.unit._cid;
+  let days = 1, rows = [], from = 0, to = 1, busy = false;
+  pane.innerHTML = `<div class="trend-ctl" role="group" aria-label="기간">`
+    + [[1, "24시간"], [7, "7일"], [14, "14일"]].map(([d, t]) => `<button type="button" data-d="${d}" aria-pressed="${d === 1}">${t}</button>`).join("")
+    + `</div><div class="trend-msg" role="status">불러오는 중…</div><div class="trend-plots" hidden>`
+    + TREND_ROWS.map(([name, unit, lo, hi]) => `<div class="trend-row"><div class="trend-head"><span>${name}</span><span class="trend-val"></span></div>`
+      + `<div class="trend-plot"><svg viewBox="0 0 300 54" preserveAspectRatio="none" role="img" aria-label="${name} 추이"><path class="trend-line"/></svg>`
+      + `<i class="trend-x" hidden></i><span class="trend-hi">${hi}</span><span class="trend-lo">${lo}</span></div></div>`).join("")
+    + `<div class="trend-foot"><span></span><span></span><span></span></div></div>`;
+  const msg = pane.querySelector(".trend-msg"), plots = pane.querySelector(".trend-plots");
+  const vals = [...pane.querySelectorAll(".trend-val")], lines = [...pane.querySelectorAll(".trend-line")];
+  const marks = [...pane.querySelectorAll(".trend-x")], foot = [...pane.querySelectorAll(".trend-foot span")];
+  const two = (n) => String(n).padStart(2, "0");
+  const when = (t) => { const d = new Date(t * 1000); return `${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
+  const withUnit = (n, unit) => unit === "단계" ? `${n}단계` : `${n}${unit}`;
+  const summary = () => {
+    TREND_ROWS.forEach(([, unit], i) => {
+      const a = rows.map((r) => r[i + 1]).filter((n) => n != null);
+      vals[i].textContent = a.length ? `지금 ${withUnit(a[a.length - 1], unit)} · `
+        + (unit === "단계" ? "" : `평균 ${Math.round(a.reduce((x, y) => x + y, 0) / a.length)} · `) + `최고 ${Math.max(...a)}` : "아직 기록 없음";
+    });
+    marks.forEach((m) => { m.hidden = true; });
+    foot[1].textContent = "";
+  };
+  const draw = (all) => {
+    to = Date.now() / 1000; from = to - days * 86400;
+    rows = all.filter((r) => Array.isArray(r) && r[0] >= from && r[0] <= to);
+    TREND_ROWS.forEach(([, unit, lo, hi], i) => {
+      let d = "", prev = null;
+      for (const r of rows) {
+        const n = r[i + 1];
+        if (n == null) { prev = null; continue; }
+        const x = ((r[0] - from) / (to - from) * 300).toFixed(2);
+        const y = (52 - (Math.max(lo, Math.min(hi, n)) - lo) / (hi - lo) * 50).toFixed(1);
+        if (prev == null || r[0] - prev > TREND_GAP) d += `M${x} ${y}h0.01`;     // 혼자 있는 점도 보이게
+        else d += unit === "단계" ? `H${x}V${y}` : `L${x} ${y}`;
+        prev = r[0];
+      }
+      lines[i].setAttribute("d", d);
+    });
+    foot[0].textContent = when(from); foot[2].textContent = "지금";
+    summary();
+  };
+  let all = [];
+  const load = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const j = await (await fetch("/api/trend?id=" + encodeURIComponent(cid), { cache: "no-store" })).json();
+      if (j.ok && Array.isArray(j.rows)) {
+        const first = plots.hidden;
+        all = j.rows; msg.textContent = ""; plots.hidden = false;
+        if (first || !marks.some((m) => !m.hidden)) draw(all);     // 짚어 보는 중에는 다시 그리지 않는다
+        if (first) repositionOpenPanel();
+      } else msg.textContent = "⚠ " + (j.error || "기록을 가져오지 못했습니다");
+    } catch (e) { msg.textContent = "⚠ 연결 실패"; }
+    busy = false;
+  };
+  pane.querySelectorAll(".trend-ctl button").forEach((b) => b.addEventListener("click", () => {
+    days = Number(b.dataset.d);
+    pane.querySelectorAll(".trend-ctl button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    draw(all);
+  }));
+  const point = (e) => {
+    if (!rows.length) return;
+    const box = marks[0].parentNode.getBoundingClientRect();
+    const t = from + (e.clientX - box.left) / box.width * (to - from);
+    const r = rows.reduce((a, b) => Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a);
+    marks.forEach((m) => { m.hidden = false; m.style.left = (r[0] - from) / (to - from) * 100 + "%"; });
+    TREND_ROWS.forEach(([, unit], i) => { vals[i].textContent = r[i + 1] == null ? "기록 없음" : withUnit(r[i + 1], unit); });
+    foot[1].textContent = when(r[0]);
+  };
+  plots.addEventListener("pointermove", point);
+  plots.addEventListener("pointerdown", point);
+  plots.addEventListener("pointerleave", summary);
+  plots.addEventListener("pointercancel", summary);
+  load();
+  const timer = setInterval(() => {
+    if (!pane.isConnected || panel.hidden) { clearInterval(timer); return; }
+    if (!pane.hidden) load();
+  }, 60000);
 }
 
 // litellm 대화창. chat 설정이 있는 주민만. 대화 내역은 cid 별로 세션 동안 유지.

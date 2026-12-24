@@ -339,6 +339,9 @@ def get_apps_snapshot():
                 if c and c.get("type") == "cron" and (isinstance(c.get("run"), dict) or a.get("name") in cronrun.jobs()):
                     a["can_run"] = True                          # 프로필에 [수동 실행] 버튼
                     a["cid"] = cid                               # 상태·대화가 없는 주민도 지목할 수 있게
+                if c and isinstance(c.get("trend"), dict) and c["trend"].get("file"):
+                    a["has_trend"] = True                        # 창에 [📈 추이] 탭
+                    a["cid"] = cid
                 if c:
                     # status.live 가 있으면 "지금 재생 중" 같은 상태를 서버가 백그라운드로
                     # 가볍게 확인해 live(true/false)만 실어 준다(머리 위 오버레이용). 세부
@@ -1159,6 +1162,20 @@ def get_scan_for(cid):
     if kind != "local" or not scanview.enabled(data):
         return {"ok": False, "error": "스캔 설정 없음"}
     return scanview.get(data)
+
+
+def get_trend_for(cid):
+    """주민 창의 '추이' 탭."""
+    kind, data = _resolve_cid(cid)
+    if kind == "peer":
+        return _peer_get_json(data[0], "/api/trend?id=" + urllib.parse.quote(data[1]), 12)
+    if kind != "local" or not isinstance(data.get("trend"), dict) or not data["trend"].get("file"):
+        return {"ok": False, "error": "추이 설정 없음"}
+    try:
+        with open(data["trend"]["file"], encoding="utf-8") as f:
+            return {"ok": True, "rows": json.load(f)}
+    except (OSError, ValueError):
+        return {"ok": False, "error": "기록을 읽지 못했습니다"}
 
 
 def get_status_for(cid):
@@ -2288,6 +2305,11 @@ class Handler(BaseHTTPRequestHandler):
             from urllib.parse import parse_qs, urlparse
             cid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
             self._send(200, json.dumps(get_scan_for(cid), ensure_ascii=False), "application/json; charset=utf-8")
+            return
+        if path == "/api/trend":
+            from urllib.parse import parse_qs, urlparse
+            cid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
+            self._send(200, json.dumps(get_trend_for(cid), ensure_ascii=False), "application/json; charset=utf-8")
             return
         if path == "/api/status":
             from urllib.parse import parse_qs, urlparse

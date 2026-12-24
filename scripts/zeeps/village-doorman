@@ -1,0 +1,122 @@
+#!/usr/bin/python3
+"""빌리지 '문지기' — 프록시(CT100 Nginx Proxy Manager)의 인증서 만료일과 접속 기록을 읽어 CT102 data/doorman.json 으로 보낸다.
+10분마다 돈다. 읽기만 하고 아무것도 바꾸지 않는다. 문제는 처음·하루 한 번·나았을 때만 비서에게 알린다."""
+import glob, json, os, re, sqlite3, subprocess, sys, time
+from datetime import datetime, timezone
+
+ST = "/var/lib/village-doorman/state.json"
+CERT_DAYS = 14                      # 자동 갱신은 만료 30일 전부터 → 14일 남았으면 갱신이 실패하고 있는 것
+ERR_MIN, ERR_PCT = 30, 20           # 한 주소에서 10분 동안 5xx 가 이만큼 이상이고 비율도 이만큼이면 문제
+READ_MAX = 20_000_000               # 한 번에 읽는 기록 상한(주소마다)
+REMIND = 86400
+now, dry = time.time(), "--dry" in sys.argv
+
+
+def run(cmd, **k):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=45, **k)
+    except (OSError, subprocess.TimeoutExpired):
+        return subprocess.CompletedProcess(cmd, 1, "", "")
+
+
+try:
+    st = json.load(open(ST))
+except (OSError, ValueError):
+    st = {}
+cur, out, pos = {}, {}, {}
+hits = [h for h in st.get("hits", []) if now - h[0] < 86400]         # [시각, 접속 수, 5xx 수]
+hosts = certs = []
+root = None
+try:
+    pid = open("/sys/fs/cgroup/lxc/100/ns/init.scope/cgroup.procs").readline().strip()
+    root = f"/proc/{int(pid)}/root/data"
+    db = sqlite3.connect(":memory:")         # /proc 너머 파일은 sqlite 가 직접 못 열어 내용을 읽어서 연다
+    db.deserialize(open(f"{root}/database.sqlite", "rb").read())
+    hosts = db.execute("select id, domain_names, certificate_id, ssl_forced from proxy_host where is_deleted=0 and enabled=1").fetchall()
+    certs = db.execute("select id, expires_on from certificate where is_deleted=0").fetchall()
+    db.close()
+except (OSError, ValueError, sqlite3.Error):
+    cur["read"] = "프록시(CT100) 상태를 읽지 못함"
+
+name = {}
+for i, d, _, _ in hosts:
+    try:
+        name[i] = str(json.loads(d)[0]).split(".")[0]
+    except (ValueError, IndexError):
+        name[i] = f"{i}번"
+if root and "read" not in cur:
+    # --- 프록시가 도는지
+    if run(["pct", "exec", "100", "--", "systemctl", "is-active", "openresty", "npm"]).stdout.split() != ["active", "active"]:
+        cur["svc"] = "프록시 프로그램이 멈춰 있음"
+    # --- 인증서: 켜진 주소가 쓰는 것만
+    exp, left = dict(certs), {}
+    for i, _, c, _ in hosts:
+        if c and exp.get(c):
+            t = datetime.strptime(str(exp[c])[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+            left[i] = int((t - now) // 86400)
+    if left:
+        k = min(left, key=left.get)
+        out["인증서"] = f"{len(left)}개 · 가장 빠른 만료 {left[k]}일 뒤({name[k]})"
+        for i, d in left.items():
+            if d < CERT_DAYS:
+                cur[f"cert{i}"] = f"{name[i]} 인증서가 " + (f"{d}일 뒤 만료" if d >= 0 else "만료됨")
+    # --- 접속 기록: 지난번 읽은 곳부터
+    n_all = n_bad = 0
+    busy, first = {}, not st.get("pos")
+    for i in name:
+        path = f"{root}/logs/proxy-host-{i}_access.log"
+        try:
+            s = os.stat(path)
+            ino, off = st.get("pos", {}).get(str(i), (None, None))
+            off = s.st_size if first else (off if ino == s.st_ino and off <= s.st_size else 0)   # 첫 실행은 끝부터, 새 파일은 처음부터
+            off = max(off, s.st_size - READ_MAX)
+            with open(path, "rb") as fp:
+                fp.seek(off)
+                data = fp.read(s.st_size - off)
+            data = data[:data.rfind(b"\n") + 1]
+            pos[str(i)] = (s.st_ino, off + len(data))
+        except OSError:
+            continue
+        codes = re.findall(rb"^\[[^\]]+\] \S+ \S+ (\d{3}) - ", data, re.M)
+        bad = sum(1 for c in codes if c[:1] == b"5")
+        n_all += len(codes); n_bad += bad
+        busy[i] = len(codes)
+        if bad >= ERR_MIN and bad * 100 >= ERR_PCT * len(codes):
+            cur[f"err{i}"] = f"{name[i]} 에서 서버 오류가 많음"
+    if not first:
+        hits.append([round(now), n_all, n_bad])
+        out["지난 10분"] = f"접속 {n_all:,}건 · 서버 오류 {n_bad:,}건"
+        top = [i for i in sorted(busy, key=busy.get, reverse=True)[:3] if busy[i]]
+        out["붐비는 곳"] = " · ".join(f"{name[i]} {busy[i]:,}" for i in top) or "조용해요"
+    if hits:
+        out["24시간"] = f"접속 {sum(h[1] for h in hits):,}건 · 서버 오류 {sum(h[2] for h in hits):,}건"
+    out["열린 주소"] = f"{len(hosts)}곳"
+
+# --- 알림
+old, told = st.get("bad", {}), {}
+for k, msg in cur.items():
+    told[k] = {"msg": msg, "told": old.get(k, {}).get("told", 0)}
+say = [k for k in cur if now - told[k]["told"] >= REMIND]
+healed = [v["msg"] for k, v in old.items() if k not in cur and v.get("told") and not ("read" in cur)]
+doc = {"상태": "⚠️ " + " · ".join(cur.values()) if cur else "✅ 이상 없음", **out,
+       "확인": time.strftime("%m-%d %H:%M"), "active": bool(cur)}
+body = json.dumps(doc, ensure_ascii=False, indent=1)
+if dry:
+    print(body); print("알림:", [cur[k] for k in say], "나음:", healed); sys.exit()
+f = "/mnt/proxmox-village/data/doorman.json"
+sent = run(["pct", "exec", "102", "--", "sh", "-c", f"cat > {f}.tmp && mv -f {f}.tmp {f}"], input=body).returncode
+text = "문 앞 상황이에요: " + " · ".join(cur[k] for k in say) if say else "해결됐어요: " + " · ".join(healed) if healed else ""
+if text:
+    if run(["village-tell", "say", text]).returncode == 0:
+        for k in say:
+            told[k]["told"] = now
+    else:                                    # 못 알렸으면 다음에 다시
+        told.update({k: v for k, v in old.items() if k not in cur})
+if "read" in cur:                            # 못 읽은 동안은 읽던 자리와 다른 문제를 그대로 둔다
+    pos = st.get("pos", {})
+    told.update({k: v for k, v in old.items() if k not in told})
+os.makedirs(os.path.dirname(ST), exist_ok=True)
+with open(ST + ".tmp", "w") as fp:
+    json.dump({"pos": pos, "hits": hits, "bad": told}, fp, ensure_ascii=False)
+os.replace(ST + ".tmp", ST)
+sys.exit(sent)

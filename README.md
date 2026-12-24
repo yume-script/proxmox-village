@@ -218,6 +218,12 @@ stdio 에서는 `args` 가 **명령 인자**이고, 도구 인자는 `arguments`
 `{ "name": "plex01", "type": "proxmox", "char": "ad_paladin", "virtual": true, "guest": "plex01" }` — 컨테이너·호스트 자체를 주민으로 둡니다.
 상태는 그 구역이 쓰는 CPU(서버 전체 대비 %, 호스트는 전체 CPU)이고, 이름이 같아 부하 회의 발언도 이 캐릭터가 합니다.
 
+### 일터가 있는 배경 — `place`
+
+구도가 다른 배경은 `web/village.js` 의 `SCENES` 에 자리표(일터 앞마당, 쉬는 자리, 순찰 길, 날씨판)를 둡니다.
+주민에 `"place": "library"` 처럼 적으면 그 배경에서 그 일터 앞에 섭니다(`theater` `library` `depot` `yard` `plaza`).
+끌어 둔 자리는 배경마다 따로 저장됩니다. 그림 `web/art/background-workshop.webp` 는 저장소에 없으며, 넣으면 배경 메뉴에 "일터 마을"로 나옵니다.
+
 ### crontab 작업 주민 — `home: "outside"` + `scripts/village-cron`
 
 crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민으로 적고, crontab 줄을 `village-cron` 으로 감쌉니다.

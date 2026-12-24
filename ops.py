@@ -75,8 +75,8 @@ STAGE_NAMES = {0: "평온", 1: "경계", 2: "양보", 3: "늦춤", 4: "새 작�
 # 단계마다 호스트가 하는 일(village-ctl.sh stage) — 회의·알림 글에 쓴다.
 STAGE_DOES = {
     0: "모두 원래대로",
-    1: "바이러스 검사 25%로 제한, 가벼운 정기 작업 건너뜀",
-    2: "검사 중단·업로드 2M, 배경 작업(tgup·BOA·FlaskFarm) CPU 양보",
+    1: "바이러스 검사 25%로 제한, 배경 작업(tgup·BOA·FlaskFarm) CPU 양보",
+    2: "검사 중단·업로드 2M, 배경 작업 CPU 양보",
     3: "배경 작업마다 CPU 1코어로 제한",
     4: "업로드 512k, 배경 작업 반 코어, tgup 새 올리기 멈춤",
     5: "폐지줍기 크롬 종료, tgup 멈춤",
@@ -282,7 +282,7 @@ def _tick_rules(force: bool = False) -> dict | None:
     with _lock:
         _state.update(stage=("경보" if st >= 3 else ("주의" if st >= 1 else "평온")),
                       host_percent=m.get("cpu"), at=now, control=CONTROL, enabled=ENABLED,
-                      metrics={k: m.get(k) for k in ("cpu", "mem_avail_pct", "swap_used_mb", "psi_cpu", "psi_io", "mem_full")})
+                      metrics={k: m.get(k) for k in ("cpu", "mem_avail_pct", "swap_used_mb", "psi_cpu", "psi_io", "mem_full", "playing", "psi_play")})
     if not (r["changed"] or force):
         return None
     _slow_active = st >= 2

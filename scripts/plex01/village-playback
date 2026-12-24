@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""village-playback — 지금 영상을 보고 있는지 살펴 /run/village/playing 에 적고, 보는 동안 샤이니 스캔을 멈춘다.
+
+CT105(plex01)에서 서비스로 돈다(village-playback.service). STEP 초마다:
+- Plex 세션(일시정지 제외) + YM 플레이어 /api/activity + 샤이니(이 마을의 /api/shyni) 의 재생 수를 센다. 숫자만 쓴다.
+- 재생이 끝나도 HOLD 초 동안은 보는 중으로 친다 (다음 회차로 넘어가는 사이에 풀렸다 걸리지 않게).
+- 결과를 /run/village/playing 에 숫자로 적는다. 호스트 village-ctl.sh probe 가 읽어 경보 단계를 정한다.
+  아무 데서도 답을 못 받으면 파일을 새로 쓰지 않는다 → 마을은 '모름'으로 보고 재생과 무관한 규칙을 쓴다.
+- 보는 동안 샤이니의 파일 분석 프로세스(uvicorn 이 만든 같은 이름의 자식)만 SIGSTOP, 끝나면 SIGCONT.
+  재생·웹을 맡는 본체는 건드리지 않는다. 멈춘 사이 시간이 넘은 파일은 샤이니가 다시 시도한다.
+  이 서비스가 어떻게 끝나든 ExecStopPost(--resume)가 다시 풀어 준다.
+
+  village-playback            서비스로 돌기      --once    한 번 재서 보여 주기(아무것도 안 바꿈)
+  village-playback --resume   멈춘 분석 프로세스 풀기
+"""
+import glob
+import json
+import os
+import re
+import signal
+import sys
+import time
+import urllib.request
+import xml.etree.ElementTree as ET
+
+STEP, HOLD = 5, 300
+OUT = "/run/village/playing"
+PREFS = "/var/lib/plexmediaserver/Library/Application Support/Plex Media Server/Preferences.xml"
+YMP_ENV = "/etc/ym_player.env"
+SHYNI_CMD = "uvicorn app.main:app"
+
+
+def get(url, headers=None):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=4) as r:
+        return r.read(2_000_000)
+
+
+def plex():
+    with open(PREFS, encoding="utf-8") as f:
+        token = re.search(r'PlexOnlineToken="([^"]+)"', f.read()).group(1)
+    root = ET.fromstring(get("http://127.0.0.1:32400/status/sessions", {"X-Plex-Token": token}))
+    return sum(any(p.get("state") != "paused" for p in v.iter("Player")) for v in root)
+
+
+def ymp():
+    with open(YMP_ENV, encoding="utf-8") as f:
+        token = re.search(r"^MP_ACTIVITY_TOKEN=(.*)$", f.read(), re.M).group(1).strip().strip("\"'")
+    return int(json.loads(get("http://127.0.0.1:8899/api/activity", {"X-Activity-Token": token}))["playing"])
+
+
+def shyni():
+    return int(json.loads(get("http://127.0.0.1:8770/api/shyni"))["playing"])
+
+
+def measure():
+    """{이름: 재생 수 또는 None(답 없음)}. YM 플레이어로 보는 Plex 는 양쪽에 잡히지만 보는지 여부만 쓰므로 괜찮다."""
+    out = {}
+    for name, f in (("plex", plex), ("ymp", ymp), ("shyni", shyni)):
+        try:
+            out[name] = f()
+        except Exception:  # noqa: BLE001  — 꺼져 있거나 형식이 바뀜
+            out[name] = None
+    return out
+
+
+def _proc(pid):
+    """(부모, 상태, 명령줄) 또는 None"""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            st = f.read().rsplit(")", 1)[1].split()
+        with open(f"/proc/{pid}/cmdline") as f:
+            return int(st[1]), st[0], f.read().replace("\0", " ").strip()
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def scan_workers():
+    """샤이니 본체와 명령줄이 똑같은 자식 = 스캔 분석 프로세스 [(pid, 상태)]"""
+    ps = {}
+    for d in glob.glob("/proc/[0-9]*"):
+        p = _proc(int(d[6:]))
+        if p and SHYNI_CMD in p[2]:
+            ps[int(d[6:])] = p
+    return [(pid, p[1]) for pid, p in ps.items() if p[0] in ps and ps[p[0]][2] == p[2]]
+
+
+def hold_scan(stop):
+    """멈추거나 푼다. 바뀐 수를 돌려준다"""
+    n = 0
+    for pid, state in scan_workers():
+        if (state == "T") != stop:
+            try:
+                os.kill(pid, signal.SIGSTOP if stop else signal.SIGCONT)
+                n += 1
+            except ProcessLookupError:
+                pass
+    return n
+
+
+def write(n):
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    with open(OUT + ".tmp", "w") as f:
+        f.write(f"{n}\n")
+    os.replace(OUT + ".tmp", OUT)
+
+
+def main():
+    seen, last, n = 0.0, None, 0          # 마지막으로 재생을 본 시각, 지난 상태, 그때 재생 수
+    while True:
+        got = measure()
+        known = [v for v in got.values() if v is not None]
+        if sum(known):
+            seen, n = time.monotonic(), sum(known)
+        watching = bool(seen) and time.monotonic() - seen < HOLD
+        if known:
+            write(n if watching else 0)
+        moved = hold_scan(watching)
+        if watching != last:
+            print(f"{'재생 중' if watching else '재생 없음'} {got}", flush=True)
+            last = watching
+        if moved:
+            print(f"샤이니 스캔 분석 {moved}개 {'멈춤' if watching else '다시 시작'}", flush=True)
+        time.sleep(STEP)
+
+
+if __name__ == "__main__":
+    if "--once" in sys.argv:
+        print(measure(), "분석 프로세스", scan_workers())
+    elif "--resume" in sys.argv:
+        print("푼 분석 프로세스", hold_scan(False))
+    else:
+        main()

@@ -57,7 +57,7 @@ mkdir -p /run/village
 cat <<MSG
 
 설치 끝. 시험:
-  echo 3 > /run/village/stage; /usr/local/sbin/village-gate.sh 1; echo \$?   # 1 = 건너뜀
+  echo 3 > /run/village/stage; /usr/local/sbin/village-gate.sh 1; echo \$?   # 75 = 건너뜀
   echo 0 > /run/village/stage; /usr/local/sbin/village-gate.sh 1; echo \$?   # 0 = 실행
   systemctl show clamav-risk-scan.service -p CPUQuotaPerSecUSec -p ExecCondition
   journalctl -u clamav-risk-scan --since today | grep -c CLAMAV_SKIP     # 새 파일이 없어 건너뛴 횟수

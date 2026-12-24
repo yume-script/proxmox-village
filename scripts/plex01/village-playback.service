@@ -1,0 +1,13 @@
+[Unit]
+Description=village: 영상 재생 감지, 보는 동안 샤이니 스캔 멈춤 (village-playback)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/village-playback
+ExecStopPost=/usr/local/bin/village-playback --resume
+Restart=always
+RestartSec=5
+MemoryMax=100M
+
+[Install]
+WantedBy=multi-user.target

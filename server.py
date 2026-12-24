@@ -51,6 +51,7 @@ import appsource
 import auth
 import cronrun
 import layout
+import life
 import mcpview
 import scanview
 
@@ -550,6 +551,8 @@ def add_event(d):
         del _events[:max(0, len(_events) - EVENT_MAX)]
         while _events and _events[0]["ts"] < cutoff:
             _events.pop(0)
+        if ev["kind"] == "life" and isinstance(d.get("lines"), list):      # 주민 잡담(life.py 가 만든 것만)
+            ev["lines"] = [{"who": _clip(x.get("who")), "say": _clip(x.get("say"), 80)} for x in d["lines"][:4] if isinstance(x, dict)]
     if ev["kind"] in REPORT_KINDS:
         _add_report(ev)
     if ev["kind"] in ("cron_start", "cron_done"):
@@ -1764,6 +1767,9 @@ def chat_complete(cid, messages, guest=False):
         return {"ok": False, "error": "모델이 설정되지 않음 (chat.model 또는 PROXMOX_VILLAGE_LITELLM_MODEL)"}
     sys_prompt = chat.get("system") or f"너는 '{e.get('name') or '마을 주민'}' 캐릭터야. 한국어로 친근하고 간결하게 답해."
     msgs = [{"role": "system", "content": str(sys_prompt)[:4000]}]
+    who = life.persona_prompt(e.get("name"))
+    if who:
+        msgs.append({"role": "system", "content": who + "\n이 성격과 말투로 답하되, 사실과 숫자는 상태에 있는 것만 말해."})
     if chat.get("context_status"):
         st = get_status_for(cid)
         if st.get("ok"):
@@ -2066,6 +2072,20 @@ class Handler(BaseHTTPRequestHandler):
         if auth.ENABLED and path.startswith("/api/auth/"):
             self._auth_post(path)
             return
+        if path == "/api/life":
+            code, body = 200, {"ok": True}
+            if self._is_guest():
+                code, body = 403, {"ok": False, "reason": "forbidden"}
+            elif not (self.headers.get("Content-Type") or "").strip().lower().startswith("application/json"):
+                code, body = 415, {"ok": False, "reason": "unsupported media type"}
+            else:
+                d, err = self._read_json_body(1024)
+                if err or not isinstance(d, dict) or not isinstance(d.get("on"), bool):
+                    code, body = 400, {"ok": False, "reason": err or "on 은 true/false"}
+                else:
+                    life.set_on(d["on"])
+            self._send(code, json.dumps(body, ensure_ascii=False), "application/json; charset=utf-8")
+            return
         if path == "/api/layout":
             if self._is_guest():
                 self._send(403, json.dumps({"ok": False, "reason": "forbidden"}),
@@ -2270,6 +2290,9 @@ class Handler(BaseHTTPRequestHandler):
                                         "setup": bool(auth.ENABLED and auth.needs_setup())}, ensure_ascii=False),
                        "application/json; charset=utf-8")
             return
+        if path == "/api/life":
+            self._send(200, json.dumps(life.public(), ensure_ascii=False), "application/json; charset=utf-8")
+            return
         if path == "/api/layout":
             apps = (get_apps_snapshot() or {}).get("apps") or []
             layout.assign_slots(apps, DISPLAY.get("show_no_char", False))
@@ -2392,6 +2415,13 @@ def main():
                   + ("  · 제어 ON" if ops.CONTROL else "  · 제어 OFF(읽기 전용)"))
     except Exception as e:  # noqa: BLE001
         print(f"  운영자 기동 실패: {type(e).__name__}")
+    # 마을 생활(life.py): 주민 성격과 가끔 나누는 잡담. PROXMOX_VILLAGE_LIFE=1 로 켠다(서버 제어는 하지 않는다).
+    try:
+        import ops as _ops
+        if life.start(add_event, _ops_llm_json, get_apps_snapshot, get_status_for, _ops.current_directive):
+            print("  마을 생활 ON")
+    except Exception as e:  # noqa: BLE001
+        print(f"  마을 생활 기동 실패: {type(e).__name__}")
     # 비서(secretary.py): 서비스 응답 확인·원고 대기열 경고·하루 운영 요약. PROXMOX_VILLAGE_SECRETARY=1 로 켠다.
     try:
         import secretary

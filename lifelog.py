@@ -68,11 +68,11 @@ def said(n=None):
     return rows if n is None else rows[-n:]
 
 
-def add(a, b, lines, topics=(), why="", now=None):
+def add(a, b, lines, topics=(), why="", now=None, extra=None):
     """대화 하나를 남긴다. why 가 있으면 버린 대화."""
     global _rows, _quiet_until
     now = now or time.time()
-    row = {"ts": round(now), "a": a, "b": b, "lines": lines, "topics": list(topics), "why": why}
+    row = {"ts": round(now), "a": a, "b": b, "lines": lines, "topics": list(topics), "why": why, **(extra or {})}
     with _lock:
         rows = _load()
         rows.append(row)

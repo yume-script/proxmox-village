@@ -2419,7 +2419,8 @@ def main():
     # 마을 생활(life.py): 주민 성격과 가끔 나누는 잡담. PROXMOX_VILLAGE_LIFE=1 로 켠다(서버 제어는 하지 않는다).
     try:
         import ops as _ops
-        if life.start(add_event, _ops_llm_json, get_apps_snapshot, get_status_for, _ops.current_directive):
+        import weather
+        if life.start(add_event, _ops_llm_json, get_apps_snapshot, get_status_for, _ops.current_directive, weather.snapshot):
             print("  마을 생활 ON")
     except Exception as e:  # noqa: BLE001
         print(f"  마을 생활 기동 실패: {type(e).__name__}")

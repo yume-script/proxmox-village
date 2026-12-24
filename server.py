@@ -568,6 +568,23 @@ def add_event(d):
     return ev
 
 
+def _web_version():
+    """화면 파일(html·js·css)의 지문. 서버가 켜질 때 한 번만 잰다: git pull 뒤 재시작이 끝나야 화면이 새로 고쳐지게."""
+    import hashlib
+    h = hashlib.sha1()
+    for n in sorted(os.listdir(WEB_DIR)):
+        if n.endswith((".html", ".js", ".css")):
+            with open(os.path.join(WEB_DIR, n), "rb") as f:
+                h.update(n.encode() + b"\0" + f.read())
+    return h.hexdigest()[:12]
+
+
+try:
+    WEB_VERSION = _web_version()
+except OSError:
+    WEB_VERSION = ""
+
+
 def get_events_snapshot():
     now = time.time()
     cutoff = now - EVENT_TTL
@@ -585,7 +602,7 @@ def get_events_snapshot():
         except Exception:
             pass
     out.sort(key=lambda e: e.get("ts", 0))
-    return {"ok": True, "ts": now, "events": out[-EVENT_MAX:]}
+    return {"ok": True, "ts": now, "web": WEB_VERSION, "events": out[-EVENT_MAX:]}
 
 
 def _ingest_mail(items):
@@ -1675,6 +1692,10 @@ def _last_user_text(messages):
     return ""
 
 
+def _peer_name(cid):
+    return next((a.get("name") for a in (get_apps_snapshot() or {}).get("apps") or [] if a.get("cid") == cid), None)
+
+
 def relay_direct_chat(cid, messages, out, guest=False):
     """화면에서 직접 나눈 대화를 디스코드 웹훅으로도 보낸다(chat_relay 가 켜져 있을 때만). 실패해도 대화엔 영향 없음."""
     try:
@@ -1686,8 +1707,7 @@ def relay_direct_chat(cid, messages, out, guest=False):
             return
         name = _cid_display_name(cid)
         if not name:      # 이웃(p#) 주민
-            name = next((a.get("name") for a in (get_apps_snapshot() or {}).get("apps") or []
-                         if a.get("cid") == cid), None)
+            name = _peer_name(cid)
         if not name:
             return
         chat_relay.offer_chat(str(name), text, out.get("reply"), bool(out.get("ok")), guest)
@@ -1739,7 +1759,8 @@ def private_chat(cid, payload=None):
     return d if isinstance(d, dict) else {"ok": False, "error": "잘못된 응답"}
 
 
-def chat_complete(cid, messages, guest=False):
+def chat_complete(cid, messages, guest=False, bond=""):
+    """bond: 이웃 마을이 함께 보낸 그 주민의 친밀도·기억(기록이 그쪽에만 있다)."""
     kind, data = _resolve_cid(cid)
     if kind == "local" and _private_bot(data):
         return {"ok": False, "error": "이 주민은 마을 화면에 로그인한 사람하고만 이야기해요"}
@@ -1751,7 +1772,8 @@ def chat_complete(cid, messages, guest=False):
                     and isinstance(m.get("content"), str):
                 clean_msgs.append({"role": m["role"], "content": m["content"][:4000]})
         return _peer_post_json(url, "/api/chat",
-                               {"id": sub, "messages": clean_msgs, "via": "peer", "guest": bool(guest)}, CHAT_TIMEOUT + 4)
+                               {"id": sub, "messages": clean_msgs, "via": "peer", "guest": bool(guest),
+                                "bond": life.bond_prompt(_peer_name(cid))}, CHAT_TIMEOUT + 4)
     if kind == "local" and data and isinstance(data.get("chat"), dict) and isinstance(data["chat"].get("bot"), dict):
         return _bot_chat(data["chat"]["bot"], messages, guest)
     if not LITELLM_URL:
@@ -1771,7 +1793,7 @@ def chat_complete(cid, messages, guest=False):
     msgs = [{"role": "system", "content": str(sys_prompt)[:4000]}]
     who = life.persona_prompt(e.get("name"))
     if who:
-        who += " " + life.bond_prompt(e.get("name"))
+        who += " " + (life.bond_prompt(e.get("name")) or bond)
         msgs.append({"role": "system", "content": who + "\n이 성격과 말투로 답하되, 사실과 숫자는 상태에 있는 것만 말해."})
     if chat.get("context_status"):
         st = get_status_for(cid)
@@ -2243,7 +2265,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, json.dumps({"ok": False, "error": err}), "application/json; charset=utf-8")
                 return
             guest = self._is_guest() or bool(d.get("guest"))
-            out = chat_complete(d.get("id"), d.get("messages"), guest=guest)
+            out = chat_complete(d.get("id"), d.get("messages"), guest=guest,
+                                bond=" ".join(d["bond"].split())[:600] if d.get("via") == "peer" and isinstance(d.get("bond"), str) and not self._is_guest() else "")
             if d.get("via") != "peer":      # 이웃 마을이 넘긴 대화는 그쪽이 디스코드로 보낸다
                 relay_direct_chat(d.get("id"), d.get("messages"), out, guest)
             self._send(200, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")

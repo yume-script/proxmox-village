@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """village-log-clean — 로그 정리 한 곳에서. 마지막 줄에 결과를 한 줄로 알린다(village-cron 이 비서에게 전한다).
 
-  village-log-clean [보관 기간=3d] [--rotate 로그파일 …] [--max-mb 1] [--keep-days 7]
+  village-log-clean [보관 기간=3d] [--rotate 로그파일 …] [--max-mb 1] [--keep-days 7] [--swap] [--dry]
 - 시스템 로그(journal)를 보관 기간만큼만 남긴다. 서비스로 도는 rclone 의 기록도 여기에 들어 있다.
 - --rotate 로 적은 로그 파일이 --max-mb 보다 크면 압축본(파일이름-날짜.gz)을 만들고 비운다. 쓰고 있는 프로그램이
   계속 이어 쓸 수 있게 파일은 지우지 않는다. 그 파일의 압축본은 --keep-days 일이 지나면 지운다. 없는 파일은 건너뛴다.
+- --swap (Proxmox 호스트에서만): 밀려난 채 남은 스왑을 비운다. 스왑 안의 내용은 살아 있는 프로그램의 메모리라 골라서
+  지울 수 없다. 그래서 메모리가 넉넉하고 스왑이 조용할 때만 swapoff 로 RAM 에 되돌려 놓고 바로 다시 켠다.
+  조금만 쓰였거나(--swap-min-mb), 되돌리면 메모리가 모자라거나, 지금 스왑을 쓰는 중이면 그대로 둔다.
+- --dry: 아무것도 바꾸지 않고 스왑 상태와 판단만 보여 준다.
 crontab: village-cron "로그 청소부" '/usr/local/bin/village-log-clean --rotate /mnt/log/rclone.log'   (root)
+   호스트: village-cron "로그 청소부" '/usr/local/bin/village-log-clean --swap'
 """
 import argparse
 import glob
@@ -17,6 +22,11 @@ import sys
 import time
 
 JOURNAL = "/var/log/journal"
+CGROUP = "/sys/fs/cgroup"
+MB = 1024 * 1024
+SWAP_BUSY = 50 * MB          # 5초 동안 이보다 많이 오가면 '지금 쓰는 스왑'
+SWAP_FULL = 1.0              # 메모리 압력(full avg60 %)이 이 이상이면 손대지 않는다
+CT_FILL = 0.9                # 되돌린 뒤 CT 메모리가 한도의 이 비율을 넘으면 손대지 않는다
 
 
 def size(path):
@@ -61,13 +71,123 @@ def rotate(path, max_bytes, keep_days):
     return done, len(old)
 
 
+def read(path):
+    with open(path) as f:
+        return f.read()
+
+
+def swaps():
+    """켜져 있는 스왑 영역 [(이름, 사용량, 우선순위)]"""
+    rows = [l.split() for l in read("/proc/swaps").splitlines()[1:]]
+    return [(r[0], int(r[3]) * 1024, int(r[4])) for r in rows]
+
+
+def fields(path):
+    """'이름 숫자 …' 꼴 파일을 dict 로"""
+    return {p[0].rstrip(":"): int(p[1]) for p in map(str.split, read(path).splitlines()) if len(p) > 1}
+
+
+def cts():
+    """CT 마다 (번호, 비울 수 없는 메모리, 스왑, 한도(없으면 None), 켜진 뒤 스왑에서 다시 읽은 양)"""
+    out = []
+    for d in sorted(glob.glob(CGROUP + "/lxc/[0-9]*")):
+        try:
+            st = fields(d + "/memory.stat")
+            hard = sum(st.get(k, 0) for k in ("anon", "shmem", "slab_unreclaimable", "kernel_stack", "pagetables"))
+            top = read(d + "/memory.max").strip()
+            out.append((os.path.basename(d), hard, int(read(d + "/memory.swap.current")),
+                        None if top == "max" else int(top), st.get("pswpin", 0) * os.sysconf("SC_PAGE_SIZE")))
+        except (OSError, ValueError):
+            pass                 # 그 사이 꺼진 CT
+    return out
+
+
+def swap_block(used, avail, reserve, min_used, moved, full, boxes):
+    """스왑을 비우지 않을 이유(없으면 None). 크기는 모두 바이트."""
+    if used < min_used:
+        return "정리할 만큼 아님"
+    if moved > SWAP_BUSY:
+        return "지금 쓰는 중"
+    if full >= SWAP_FULL:
+        return f"메모리 압력 {full:.1f}%"
+    if avail < used + reserve:
+        return f"남은 메모리 {human(avail)}로는 모자람"
+    for name, hard, swap, limit, _ in boxes:
+        if limit is not None and hard + swap > limit * CT_FILL:
+            return f"CT{name} 메모리 한도에 걸림"
+    return None
+
+
+def swap_state(used, a):
+    """지금 상태를 재서 swap_block 에 묻는다 (5초 걸림)"""
+    def moved():
+        v = fields("/proc/vmstat")
+        return (v["pswpin"] + v["pswpout"]) * os.sysconf("SC_PAGE_SIZE")
+    m0 = moved()
+    time.sleep(5)
+    m = moved() - m0
+    full = float(read("/proc/pressure/memory").split("full", 1)[1].split("avg60=")[1].split()[0])
+    return swap_block(used, fields("/proc/meminfo")["MemAvailable"] * 1024, a.swap_reserve_mb * MB,
+                      a.swap_min_mb * MB, m, full, cts())
+
+
+def swap_on(dev, prio):
+    """꺼져 있으면 다시 켠다. 켜져 있게 됐는지 돌려준다. (음수 우선순위는 커널이 매긴 것이라 지정하지 않는다)"""
+    for _ in range(3):
+        if dev in [s[0] for s in swaps()]:
+            return True
+        subprocess.run(["swapon", *(["-p", str(prio)] if prio >= 0 else []), dev])
+        time.sleep(1)
+    return dev in [s[0] for s in swaps()]
+
+
+def clean_swap(a):
+    """(알릴 말, 잘못된 것) 목록 둘"""
+    said, bad = [], []
+    host = int(read(CGROUP + "/system.slice/memory.swap.current"))
+    for name, swap, back in sorted([("호스트 서비스", host, None)] + [("CT" + c[0], c[2], c[4]) for c in cts()],
+                                   key=lambda r: -r[1]):
+        print(f"스왑 {name}: {human(swap)}" + ("" if back is None else f" (켜진 뒤 다시 읽은 양 {human(back)})"))
+    for dev, used, prio in swaps():
+        why = swap_state(used, a)
+        if why:
+            said.append(f"스왑 {human(used)} 그대로({why})")
+            continue
+        if a.dry:
+            said.append(f"스왑 {human(used)} 비울 수 있음")
+            continue
+        t0, err = time.time(), ""
+        try:
+            # 시간이 넘으면 신호로 끝낸다. 그때 커널은 그 영역을 켠 채로 둔다.
+            subprocess.run(["swapoff", dev], check=True, timeout=a.swap_timeout)
+        except (OSError, subprocess.SubprocessError) as e:
+            err = type(e).__name__
+        finally:
+            if not swap_on(dev, prio):
+                bad.append(f"스왑 {dev} 이 꺼진 채임 - swapon {dev} 필요")
+        left = sum(s[1] for s in swaps() if s[0] == dev)
+        if err:
+            bad.append(f"스왑 비우기 실패({err}), {human(left)} 남음")
+        else:
+            said.append(f"스왑 {human(max(0, used - left))} 비움({time.time() - t0:.0f}초), {human(left)} 남음")
+    return said, bad
+
+
 def main():
     ap = argparse.ArgumentParser(description="시스템 로그와 로그 파일 정리")
     ap.add_argument("keep", nargs="?", default="3d", help="시스템 로그 보관 기간 (기본 3d)")
     ap.add_argument("--rotate", nargs="+", action="extend", default=[], metavar="파일")
     ap.add_argument("--max-mb", type=float, default=1)
     ap.add_argument("--keep-days", type=float, default=7)
+    ap.add_argument("--swap", action="store_true", help="오래 남은 스왑 비우기 (Proxmox 호스트에서만)")
+    ap.add_argument("--swap-min-mb", type=float, default=1024, help="이보다 적게 쓰였으면 그대로 둔다")
+    ap.add_argument("--swap-reserve-mb", type=float, default=4096, help="되돌린 뒤에도 남아야 하는 메모리")
+    ap.add_argument("--swap-timeout", type=int, default=900, help="초")
+    ap.add_argument("--dry", action="store_true", help="스왑 판단만 보여 주고 끝낸다")
     a = ap.parse_args()
+    if a.dry:
+        print(" · ".join(sum(clean_swap(a), [])))
+        return 0
     said, bad = [], []
     try:
         said.append(journal(a.keep))
@@ -82,6 +202,12 @@ def main():
             bad.append(f"{os.path.basename(path)} 정리 실패({e.strerror})")
     if packed or removed:
         said.append(f"로그 파일 {packed}개 압축, 옛 압축본 {removed}개 삭제")
+    if a.swap:
+        try:
+            s, b = clean_swap(a)
+            said, bad = said + s, bad + b
+        except (OSError, ValueError, KeyError, IndexError) as e:
+            bad.append(f"스왑 확인 실패({type(e).__name__})")
     sys.stdout.flush()
     print(" · ".join(bad + said))
     return 1 if bad else 0

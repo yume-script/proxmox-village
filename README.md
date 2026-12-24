@@ -222,9 +222,9 @@ stdio 에서는 `args` 가 **명령 인자**이고, 도구 인자는 `arguments`
 
 구도가 다른 배경은 `web/village.js` 의 `SCENES` 에 자리표(일터 앞마당, 쉬는 자리, 순찰 길, 날씨판)를 둡니다.
 주민에 `"place": "library"` 처럼 적으면 그 배경에서 그 일터 앞에 섭니다(`theater` `library` `depot` `yard` `plaza`).
-끌어 둔 자리는 배경마다 따로 저장됩니다. 그림 `web/art/background-workshop.webp` 는 저장소에 없으며, 넣으면 배경 메뉴에 "일터 마을"로 나옵니다.
+끌어 둔 자리는 배경마다 따로 저장됩니다. 그림은 `web/art/background-workshop.webp` 이고 배경 메뉴에 "일터 마을"로 나옵니다.
 
-"다섯 마을"(`background-villages.webp`, 역시 저장소에 없음)은 성을 가운데 두고 네 마을을 이은 배경입니다. 주민의 `"village"`
+"다섯 마을"(`background-villages.webp`)은 성을 가운데 두고 네 마을을 이은 배경입니다. 주민의 `"village"`
 (`castle` `office` `theater` `library` `works`)로 사는 마을을 정하고, 위쪽 단추나 마을을 눌러 확대합니다. 단추의 숫자는 일하는·멈춘 주민 수입니다.
 
 ### crontab 작업 주민 — `home: "outside"` + `scripts/village-cron`
@@ -491,6 +491,8 @@ PROXMOX_VILLAGE_HOST=0.0.0.0 python3 run.py --no-browser
   가공 스크립트: `scripts/sprites_from_reference.py`
   (`python3 scripts/sprites_from_reference.py <cells_dir> web/art`).
   저작권·라이선스는 `web/art/ATTRIBUTION.md` 참고.
+- **일터 마을·다섯 마을 배경**(`web/art/background-workshop.webp`, `background-villages.webp`) — 이미지 생성 AI(MOSS-Image)로 만든 그림을
+  이어 붙이고, 둘레 나무는 기존 배경의 것을 썼습니다.
 - **마을 배경**(`web/art/background.png`) — 가운데 분수대 마을은 오픈소스 **agent-village**
   (https://github.com/kangCCCC/agent-village, MIT, 저작자 강C) 아트를 재사용했고, 그 **바깥 외곽**
   (풀밭·숲·바깥 길)은 이 저장소에서 생성해 덧붙인 것입니다. 생성 스크립트: `scripts/extend_background.py`

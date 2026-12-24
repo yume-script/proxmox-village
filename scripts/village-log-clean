@@ -136,7 +136,7 @@ def swap_on(dev, prio):
     for _ in range(3):
         if dev in [s[0] for s in swaps()]:
             return True
-        subprocess.run(["swapon", *(["-p", str(prio)] if prio >= 0 else []), dev])
+        subprocess.run(["/usr/sbin/swapon", *(["-p", str(prio)] if prio >= 0 else []), dev])
         time.sleep(1)
     return dev in [s[0] for s in swaps()]
 
@@ -159,7 +159,7 @@ def clean_swap(a):
         t0, err = time.time(), ""
         try:
             # 시간이 넘으면 신호로 끝낸다. 그때 커널은 그 영역을 켠 채로 둔다.
-            subprocess.run(["swapoff", dev], check=True, timeout=a.swap_timeout)
+            subprocess.run(["/usr/sbin/swapoff", dev], check=True, timeout=a.swap_timeout)
         except (OSError, subprocess.SubprocessError) as e:
             err = type(e).__name__
         finally:

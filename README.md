@@ -162,7 +162,7 @@ CPU를 거의 안 쓰면 재생 중이어도 안 뜨죠. `status.live` 를 넣�
 
 `personas.example.json` 을 `personas.json` 으로 복사해 주민마다 성격을 적으면 대화창의 답에 성격과 말투가 묻어납니다.
 `PROXMOX_VILLAGE_LIFE=1` 이면 주민들이 산책하고, 친한 주민(friends)·티격태격하는 주민(rivals)을 찾아가 인사하고, 밤(sleep)에는 쉽니다(AI 호출 없음).
-`talkers` 에 적은 주민은 가끔 실제 상태(facts 에 적은 값만)를 소재로 💭 잡담을 나눕니다. 누가 화면을 보고 있고, 영상 재생이 없고, 경보 단계가 낮을 때만
+`talkers` 에 적은 주민은 가끔 실제 상태(facts 에 적은 값만)를 소재로 💭 잡담을 나눕니다. 낮(8~23시)이거나 누가 화면을 보고 있고, 영상 재생이 없고, 경보 단계가 낮을 때만
 하루 30번까지입니다. 날씨는 날씨판과 같은 실제 값만 말합니다. 소재는 오늘의 생활 뉴스 제목(음식·여행·날씨·취미·문화, `lifenews.py`)·이야깃거리·마을 소식을 섞고, 나눈 대화는 `data/life_talks.jsonl` 에 남겨 되풀이되거나 이상한 말을 거릅니다(`python3 lifelog.py` 로 봅니다). 서버를 제어하지 않습니다. 대화는 대화 창에 남고, 디스코드 중계(`PROXMOX_VILLAGE_CHAT_RELAY=1`)를 켰으면 말한 주민 이름으로 디스코드에도 갑니다(빼려면 `PROXMOX_VILLAGE_CHAT_RELAY_KINDS` 에서 `life` 를 지웁니다). 위쪽 [💭 생활] 단추로 끕니다. 자세한 환경 변수는 `life.py` 맨 위에 있습니다.
 
 #### 머리 위 접속자 수 — `status.users`

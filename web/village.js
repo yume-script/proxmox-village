@@ -219,7 +219,7 @@ function applyScene(src) {
     PATROL_EDGES = SCENE.patrol.loops.flatMap((l) => l.slice(1).map((k, i) => [l[i], k]));
   }
   linkPatrol();
-  for (const v of residents.values()) { v.pe = null; v.at = null; v.moveAnim = null; }   // 순찰 주민은 새 길에서 다시 시작
+  for (const v of residents.values()) { v.pe = null; v.at = null; v.moveAnim = null; v.life = null; }   // 순찰 주민은 새 길에서 다시 시작
 }
 // 끌어 둔 자리의 저장 이름 — 배경마다 구도가 달라 따로 기억한다.
 const posKey = (vk) => (SCENE ? vk + "@@" + SCENE.key : vk);
@@ -958,6 +958,7 @@ function courierPos(v, now) {
   const tx = toV.wx + side * 64, ty = toV.wy; // 대상 바로 옆
   const e = now - c.start;
   if (e < 0) return { wx: hx, wy: hy, moving: false, talking: false, dir: 0 };   // 출발 대기(걸어오는 중 등)
+  if (toV.life) goHome(toV);                  // 받을 주민이 산책 중이면 불러들인다
   if (!c.go) { c.go = roadPath(hx, hy, tx, ty); c.goMs = Math.max(COURIER_GO, walkMs(c.go, ERRAND_SPEED)); }
   if (e < c.goMs) return { ...pathAt(c.go, smooth(e / c.goMs)), moving: true, talking: false };
   const [ax, ay] = c.go.pts[c.go.pts.length - 1];      // 도착해 선 자리
@@ -1149,9 +1150,108 @@ function outsideTarget(v) {
   if (st) return { wx: BGW * st.spot[0] / 100, wy: BGH * st.spot[1] / 100 };
   return { wx: tx, wy: ty };
 }
+/* ---------- 마을 생활(life): 산책·친구 방문·밤잠·잡담 ----------
+ * 성격은 서버의 personas.json(/api/life). 산책과 인사는 브라우저가 알아서 하고(AI 호출 없음),
+ * 두 주민의 잡담은 서버가 가끔 kind "life" 이벤트로 준다. 진짜 보고와 헷갈리지 않게 늘 💭 를 붙인다.
+ * 일하는 중·심부름 중·외곽·순찰·누구 옆에 가 있는 주민은 건드리지 않는다. */
+let LIFE = null, lifeNext = 0;
+const LIFE_WALKERS = 3, LIFE_SPEED = 130, LIFE_LINE_MS = 3200;
+const lifeOf = (v) => (LIFE && LIFE.on && v && v.unit && LIFE.residents && LIFE.residents[v.unit._base]) || null;
+async function pollLife() {
+  if (document.hidden) return;
+  try { const r = await fetch("/api/life", { cache: "no-store" }); if (r.ok) LIFE = await r.json(); } catch (e) { return; }
+  const b = document.getElementById("life-toggle");
+  if (!b) return;
+  b.hidden = !(LIFE && LIFE.enabled);
+  b.textContent = LIFE && LIFE.on ? "💭 생활" : "💤 생활 꺼짐";
+  b.title = LIFE && LIFE.on ? `산책·잡담 켜짐 (오늘 잡담 ${LIFE.today}/${LIFE.daily}번) — 눌러서 끄기` : "눌러서 켜기";
+}
+async function toggleLife() {
+  if (!LIFE) return;
+  try {
+    const r = await fetch("/api/life", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on: !LIFE.on }) });
+    if (!r.ok) return;
+    LIFE.on = !LIFE.on;
+  } catch (e) { return; }
+  if (!LIFE.on) for (const v of residents.values()) goHome(v);
+  pollLife();
+}
+function lifeAsleep(v) {
+  const p = lifeOf(v), s = p && p.sleep;
+  if (!s || s[0] === s[1]) return false;
+  const h = new Date().getHours();
+  return s[0] < s[1] ? h >= s[0] && h < s[1] : h >= s[0] || h < s[1];
+}
+// 집에서 쉬고 있어 불러내도 되는 주민인가
+function lifeFree(v) {
+  const u = v.unit, g = u && u._goto;
+  return !!lifeOf(v) && !v.life && !v.courier && !v.moveAnim && !v.mailrun && !v.cronActive && !isOutside(v)
+    && u._state !== "down" && u._state !== "busy" && u._state !== "hot" && !u._live && !(g && g.to) && !(drag && drag.v === v);
+}
+function lifeTick() {
+  const now = performance.now();
+  if (document.hidden || !LIFE || !LIFE.on || now < lifeNext) return;
+  lifeNext = now + 9000 + Math.random() * 14000;
+  const all = Array.from(residents.values());
+  if (all.filter((v) => v.life).length >= LIFE_WALKERS) return;
+  const pool = all.filter((v) => lifeFree(v) && !lifeAsleep(v)).flatMap((v) => Array(Math.max(0, lifeOf(v).roam | 0)).fill(v));
+  if (!pool.length) return;
+  const v = pool[Math.floor(Math.random() * pool.length)], p = lifeOf(v);
+  const pals = [...(p.friends || []), ...(p.rivals || [])].map((n) => residents.get(vkByName(n)))
+    .filter((t) => t && t !== v && !t.life && !t.courier && !t.moveAnim && !isOutside(t) && t.unit._state !== "down");
+  if (pals.length && Math.random() < 0.45) return lifeVisit(v, pals[Math.floor(Math.random() * pals.length)], null);
+  const keys = Object.keys(PATROL_NODES).map((k) => patrolNode(k)).filter((q) => {   // 너무 멀지 않은 길목까지
+    const d = Math.hypot(q.x - v.wx, q.y - v.wy);
+    return d > 90 && d < BGW * VILLAGE_FRAC * (SCENE && SCENE.villages ? 0.2 : 0.4);
+  });
+  if (!keys.length) return;
+  const q = keys[Math.floor(Math.random() * keys.length)];
+  v.life = { tx: q.x, ty: q.y, start: now, stay: 2500 + Math.random() * 5000, say: Math.random() < 0.5 ? pick(p.lines || [], Math.floor(now)) : "" };
+}
+// t 에게 걸어가 말을 나누고 돌아온다. lines 가 없으면 각자 준비된 인사 한마디씩.
+function lifeVisit(v, t, lines) {
+  const now = performance.now();
+  const hi = (x) => pick((lifeOf(x) || {}).lines || [], Math.floor(now + Math.random() * 1000)) || "안녕하세요!";
+  const talk = lines || [{ who: v.unit._base, say: hi(v) }, { who: t.unit._base, say: hi(t) }];
+  if (t.life) goHome(t);
+  const side = t.wx >= v.wx ? -1 : 1;
+  v.life = { tx: t.wx + side * 64, ty: t.wy, toVk: t.unit._vk, start: now, stay: talk.length * LIFE_LINE_MS + 400, talk, said: 0 };
+}
+function lifePos(v, now) {
+  const c = v.life;
+  if (!c.go) { c.go = roadPath(v.wx, v.wy, c.tx, c.ty); c.goMs = walkMs(c.go, LIFE_SPEED); }
+  const e = now - c.start;
+  if (e < c.goMs) return { ...pathAt(c.go, smooth(e / c.goMs)), moving: true, talking: false };
+  const s = e - c.goMs;
+  if (s < c.stay) {
+    const t = c.toVk && residents.get(c.toVk);
+    if (c.talk) {
+      const i = Math.floor(s / LIFE_LINE_MS);
+      if (i < c.talk.length && i >= c.said) {
+        c.said = i + 1;
+        const l = c.talk[i], me = l.who === v.unit._base;
+        setBubble(me ? v.unit._vk : c.toVk, { emoji: "💭", text: l.say, dur: LIFE_LINE_MS + 300 });
+      }
+    } else if (c.say) { setBubble(v.unit._vk, { emoji: "💭", text: c.say, dur: 3000 }); c.say = ""; }
+    return { wx: c.tx, wy: c.ty, moving: false, talking: !!c.talk, dir: t ? Math.sign(t.wx - c.tx) : 0 };
+  }
+  if (!c.back) { c.back = roadPath(c.tx, c.ty, v.wx, v.wy); c.backMs = walkMs(c.back, LIFE_SPEED); }
+  const b = s - c.stay;
+  if (b < c.backMs) return { ...pathAt(c.back, smooth(b / c.backMs)), moving: true, talking: false };
+  v.life = null;
+  return { wx: v.wx, wy: v.wy, moving: false, talking: false, dir: 0 };
+}
+// 산책을 그만두고 제자리로(할 일이 생겼을 때). 돌아오는 데 걸리는 ms
+function goHome(v, speed) {
+  if (!v.life) return 0;
+  v.life = null;
+  startMove(v, { wx: v.wx, wy: v.wy }, speed || ERRAND_SPEED);
+  return v.moveAnim.dur;
+}
 // 걸어서 이동하는 애니메이션 시작: 렌더는 moveAnim 으로 보간하고, 논리 위치는 즉시 목표로.
 // 지금 화면에 서 있는 자리(v.at)에서 출발한다(자리 계산이 논리 위치를 먼저 바꿔 두어도 순간 이동하지 않게).
 function startMove(v, to, speed) {
+  v.life = null;
   const from = v.at || v, path = roadPath(from.wx, from.wy, to.wx, to.wy);
   v.moveAnim = { path, start: performance.now(), dur: walkMs(path, speed) };
   v.wx = to.wx; v.wy = to.wy;
@@ -1176,6 +1276,11 @@ function residentPos(v, now) {
     v.wx = p.wx; v.wy = p.wy;
     return { wx: p.wx, wy: p.wy, moving: sp > 0, talking: false, dir: p.dir };
   }
+  if (v.life && (v.courier || v.mailrun)) {      // 산책 중에 일이 생기면 제자리로 뛰어와서 시작한다
+    const at = now + goHome(v);
+    if (v.courier) v.courier.start = Math.max(v.courier.start, at);
+    if (v.mailrun) v.mailrun.start = Math.max(v.mailrun.start, at);
+  }
   const m = v.moveAnim;
   if (m) {
     const p = (now - m.start) / m.dur;
@@ -1184,6 +1289,7 @@ function residentPos(v, now) {
     }
     v.moveAnim = null;
   }
+  if (v.life) return lifePos(v, now);
   if (v.mailrun) { const mp = courierToMailbox(v, now); if (mp) return mp; }
   return courierPos(v, now);
 }
@@ -1332,6 +1438,16 @@ async function pollEvents() {
       if (sv) setBubble(sv, { emoji: icon, text: (e.say || "").split("\n")[0].slice(0, 60), dur: 4200 });
       if (!reportSeen.has(e.id)) { markReportSeen(e.id); pushChat(secretaryName(), "", reportText(e), ""); }
       pushEvent(sv, icon, secretaryName(), "ops", esc((e.say || "").split("\n")[0]));
+      continue;
+    }
+    // 주민끼리의 잡담: 걸어가서 주고받고, 대화 창에는 💭 를 붙여 조용히(배지 없이) 남긴다.
+    if (e.kind === "life") {
+      const a = fromVk && residents.get(fromVk), t = toVk && residents.get(toVk), lines = Array.isArray(e.lines) ? e.lines : [];
+      if (!LIFE || !LIFE.on || !lines.length) continue;
+      if (a && t && lifeFree(a) && !isOutside(t)) lifeVisit(a, t, lines);
+      cfeed.push({ t: Date.now(), from: e.from, to: e.to, q: lines.map((l) => `💭 ${l.who}: ${l.say}`).join("\n"), a: "" });
+      if (cfeed.length > CFEED_MAX) cfeed = cfeed.slice(-CFEED_MAX);
+      saveCFeed(); appendCFRow(cfeed[cfeed.length - 1], true); updateCFCount();
       continue;
     }
     // 편지(mail)는 비서가 우체통까지 '걸어가' 확인하는 연출을 쓰므로, 날아가는 토큰은 생략한다.
@@ -2136,7 +2252,7 @@ function drawResident(v, now) {
   // 심부름 중: 이동 중이면 걷기, 전달 중이면 손 드는 포즈
   let pose = ep.moving ? (Math.floor(now / 170) % 2 ? "walkA" : "walkB")
              : ep.talking ? "raise"
-             : poseFor(st, now, v.phase);
+             : poseFor(lifeAsleep(v) && lifeFree(v) ? "sleep" : st, now, v.phase);   // 밤에는 집에서 잔다
   if (pose === "work") pose = workPose(u._char, now, v.phase, st === "hot");   // 아주 바쁘면 더 빠르게
   const img = tinted(u._char, pose, u._hue, st === "down");
   const nat = poseImg(u._char, pose);
@@ -2406,7 +2522,7 @@ canvas.addEventListener("pointermove", (e) => {
     return;
   }
   const v = drag.v;
-  v.courier = null; v.moveAnim = null;            // 옮기는 중엔 심부름·걷기 취소
+  v.courier = null; v.moveAnim = null; v.life = null;            // 옮기는 중엔 심부름·걷기 취소
   v.wx = toWorldX(p.x + drag.dx);
   v.wy = toWorldY(p.y + drag.dy);
   rememberPos(v);
@@ -2629,6 +2745,7 @@ function panelInfoHtml(u) {
       </div>
     </div>
     ${u._desc ? `<p class="desc">${esc(u._desc)}</p>` : ""}
+    ${LIFE && LIFE.residents && LIFE.residents[u._base] ? `<p class="desc">💭 ${esc(LIFE.residents[u._base].persona)}</p>` : ""}
     ${rows}`;
 }
 
@@ -3239,6 +3356,10 @@ wireOps();
 // 실제 이벤트 훅 폴링(읽기 전용). 첫 호출은 기준만 잡고 이후 새 이벤트만 연출.
 pollEvents();
 setInterval(pollEvents, 3000);
+pollLife();
+setInterval(pollLife, 45000);
+setInterval(lifeTick, 1000);
+document.getElementById("life-toggle").addEventListener("click", toggleLife);
 setInterval(() => { if (!document.hidden) updateVillageNav(); }, 1000);      // 걸어서 오가는 주민도 바로 센다
 // 지난 보고 채우기: 주민 목록이 뜬 뒤(설명 붙이기 위해) 곧바로 한 번, 이후 30초마다.
 (function reportLoop() {

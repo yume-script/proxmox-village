@@ -114,6 +114,8 @@ def offer(ev: dict) -> None:
         if rows and ev.get("news"):
             src = f" ({_clean(ev['source'])})" if ev.get("source") else ""
             rows.append((rows[-1][0], f"-# 📰 {_clean(ev['news'])}{src}" + (f" <{_clean(ev['link'])}>" if ev.get("link") else "")))
+        if rows and ev.get("bond"):
+            rows.append((rows[-1][0], f"-# 💞 {_clean(ev['bond'])}"))
         with _lock:
             _queue.extend(rows)
             del _queue[:-200]

@@ -554,6 +554,7 @@ def add_event(d):
         if ev["kind"] == "life" and isinstance(d.get("lines"), list):      # 주민 잡담(life.py 가 만든 것만)
             ev["lines"] = [{"who": _clip(x.get("who")), "say": _clip(x.get("say"), 80)} for x in d["lines"][:4] if isinstance(x, dict)]
             ev["news"] = _clip(d.get("news"), 100)
+            ev["bond"] = _clip(d.get("bond"), 80)
     if ev["kind"] in REPORT_KINDS:
         _add_report(ev)
     if ev["kind"] in ("cron_start", "cron_done"):
@@ -1770,6 +1771,7 @@ def chat_complete(cid, messages, guest=False):
     msgs = [{"role": "system", "content": str(sys_prompt)[:4000]}]
     who = life.persona_prompt(e.get("name"))
     if who:
+        who += " " + life.bond_prompt(e.get("name"))
         msgs.append({"role": "system", "content": who + "\n이 성격과 말투로 답하되, 사실과 숫자는 상태에 있는 것만 말해."})
     if chat.get("context_status"):
         st = get_status_for(cid)

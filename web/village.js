@@ -1183,10 +1183,18 @@ function lifeAsleep(v) {
   const h = new Date().getHours();
   return s[0] < s[1] ? h >= s[0] && h < s[1] : h >= s[0] || h < s[1];
 }
+// 프로필의 친밀도: 하트 다섯 개와 사이, 마지막 기억 한 줄
+function bondsHtml(list) {
+  if (!Array.isArray(list) || !list.length) return "";
+  return `<div class="bonds"><b>💞 친밀도</b>${list.map((b) => {
+    const n = Math.max(0, Math.min(5, Math.round(b.score / 20)));
+    return `<div class="bond" title="${b.score}점 · 대화 ${b.talks}번"><span class="hearts">${"♥".repeat(n)}<i>${"♥".repeat(5 - n)}</i></span> ${esc(b.name)} <small>${esc(b.stage)}</small>${b.memo ? `<div class="memo">“${esc(b.memo)}”</div>` : ""}</div>`;
+  }).join("")}</div>`;
+}
 // 집에서 쉬고 있어 불러내도 되는 주민인가
 function lifeFree(v) {
   const u = v.unit, g = u && u._goto;
-  return !!lifeOf(v) && !v.life && !v.courier && !v.moveAnim && !v.mailrun && !v.cronActive && !isOutside(v)
+  return !!lifeOf(v) && !u._patrol && !v.life && !v.courier && !v.moveAnim && !v.mailrun && !v.cronActive && !isOutside(v)
     && u._state !== "down" && u._state !== "busy" && u._state !== "hot" && !u._live && !(g && g.to) && !(drag && drag.v === v);
 }
 function lifeTick() {
@@ -1198,8 +1206,9 @@ function lifeTick() {
   const pool = all.filter((v) => lifeFree(v) && !lifeAsleep(v)).flatMap((v) => Array(Math.max(0, lifeOf(v).roam | 0)).fill(v));
   if (!pool.length) return;
   const v = pool[Math.floor(Math.random() * pool.length)], p = lifeOf(v);
-  const pals = [...(p.friends || []), ...(p.rivals || [])].map((n) => residents.get(vkByName(n)))
-    .filter((t) => t && t !== v && !t.life && !t.courier && !t.moveAnim && !isOutside(t) && t.unit._state !== "down");
+  const near = (p.bonds || []).flatMap((b) => Array(1 + Math.floor(b.score / 20)).fill(b.name));    // 가까울수록 자주 찾아간다
+  const pals = (near.length ? near : [...(p.friends || []), ...(p.rivals || [])]).map((n) => residents.get(vkByName(n)))
+    .filter((t) => t && t !== v && !t.life && !t.courier && !t.moveAnim && !t.unit._patrol && !isOutside(t) && t.unit._state !== "down");
   if (pals.length && Math.random() < 0.45) return lifeVisit(v, pals[Math.floor(Math.random() * pals.length)], null);
   const keys = Object.keys(PATROL_NODES).map((k) => patrolNode(k)).filter((q) => {   // 너무 멀지 않은 길목까지
     const d = Math.hypot(q.x - v.wx, q.y - v.wy);
@@ -1445,8 +1454,12 @@ async function pollEvents() {
     if (e.kind === "life") {
       const a = fromVk && residents.get(fromVk), t = toVk && residents.get(toVk), lines = Array.isArray(e.lines) ? e.lines : [];
       if (!LIFE || !LIFE.on || !lines.length) continue;
-      if (a && t && lifeFree(a) && !isOutside(t)) lifeVisit(a, t, lines);
-      addLifeTalks([{ ts: Date.now() / 1000, a: e.from, b: e.to, lines, news: e.news, source: e.source, link: e.link }]);
+      if (a && t && lifeFree(a) && !isOutside(t) && !t.unit._patrol) lifeVisit(a, t, lines);
+      else if (a && t && lifeFree(t) && !isOutside(a) && !a.unit._patrol) lifeVisit(t, a, lines);
+      else lines.forEach((l, i) => setTimeout(() => {      // 순찰·일하는 중이면 걸어가지 않고 제자리에서 주고받는다
+        const vk = vkByName(l.who); if (vk && residents.has(vk) && LIFE && LIFE.on) setBubble(vk, { emoji: "💭", text: l.say, dur: LIFE_LINE_MS + 300 });
+      }, i * LIFE_LINE_MS));
+      addLifeTalks([{ ts: Date.now() / 1000, a: e.from, b: e.to, lines, news: e.news, source: e.source, link: e.link, bond: e.bond }]);
       continue;
     }
     // 편지(mail)는 비서가 우체통까지 '걸어가' 확인하는 연출을 쓰므로, 날아가는 토큰은 생략한다.
@@ -1523,7 +1536,7 @@ function addLifeTalks(talks) {
     const q = lines.map((l) => `💭 ${l.who}: ${l.say}`).join("\n");
     if (cfeed.some((c) => (c.q || "").startsWith(q))) continue;
     cfeed.push({ t: Math.round(k.ts * 1000), from: k.a, to: k.b, a: "",
-                 q: q + (k.news ? `\n📰 ${k.news}${k.source ? ` (${k.source})` : ""}${k.link ? "\n" + k.link : ""}` : "") });
+                 q: q + (k.news ? `\n📰 ${k.news}${k.source ? ` (${k.source})` : ""}${k.link ? "\n" + k.link : ""}` : "") + (k.bond ? `\n💞 ${k.bond}` : "") });
     n++;
   }
   if (!n) return;
@@ -2763,7 +2776,7 @@ function panelInfoHtml(u) {
       </div>
     </div>
     ${u._desc ? `<p class="desc">${esc(u._desc)}</p>` : ""}
-    ${LIFE && LIFE.residents && LIFE.residents[u._base] ? `<p class="desc">💭 ${esc(LIFE.residents[u._base].persona)}</p>` : ""}
+    ${LIFE && LIFE.residents && LIFE.residents[u._base] ? `<p class="desc">💭 ${esc(LIFE.residents[u._base].persona)}</p>${bondsHtml(LIFE.residents[u._base].bonds)}` : ""}
     ${rows}`;
 }
 

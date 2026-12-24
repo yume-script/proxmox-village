@@ -354,6 +354,8 @@ def get_apps_snapshot():
                             a["live"] = dyn["live"]
                         if dyn.get("live_title"):
                             a["live_title"] = dyn["live_title"]   # 재생 중 제목(머리 위 뱃지)
+                        if dyn.get("users"):
+                            a["users"] = dyn["users"]             # 접속 중인 사람 수(이름은 안 나간다)
                         if dyn.get("goto"):
                             a["goto"] = dyn["goto"]
             payload = {"ok": True, "configured": len(cfg), "host": host,
@@ -1268,6 +1270,33 @@ _LIVE_AUTO_FIELDS = ("playing", "is_playing", "now_playing", "active", "sessions
                      "response.data.stream_count", "response.data.sessions")
 
 
+def _count_dir(cfg):
+    """{"dir": 폴더, "within": 초}: 그 폴더에서 최근 within 초 안에 바뀐 파일 수(앱이 사용자마다 파일 하나를 만져 둔다)."""
+    try:
+        within = float(cfg.get("within") or 300)
+        now = time.time()
+        with os.scandir(str(cfg["dir"])) as it:
+            return sum(1 for f in it if f.is_file(follow_symlinks=False) and now - f.stat().st_mtime < within)
+    except (OSError, ValueError, TypeError):
+        return 0
+
+
+def _eval_users(cfg, text):
+    """로그인해 접속 중인 사람 수(머리 위 숫자). status.users 는
+    {"field": "users"} 숫자 필드, {"list": "a.b", "key": "User.id"} 목록에서 서로 다른 사람 수. 모르면 0."""
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return 0
+    if cfg.get("list"):
+        ok, rows = _dig(data, cfg["list"])
+        if not ok or not isinstance(rows, list):
+            return 0
+        return len({str(v) for ok, v in (_dig(r, cfg.get("key") or "id") for r in rows) if ok and v not in (None, "")})
+    ok, val = _dig(data, cfg.get("field") or "users")
+    return max(0, int(val)) if ok and isinstance(val, (int, float)) and not isinstance(val, bool) else 0
+
+
 def _eval_live(status_cfg, text):
     """상태 결과(JSON 문자열)에서 '재생/활성 여부' boolean 을 뽑는다.
     status.live 가 {"field":"playing"} 이면 먼저 그 필드(중첩 경로 "a.b" 도 됨)를 본다.
@@ -1542,7 +1571,10 @@ def get_app_dynamic(cid, e):
     live_on = st.get("live") not in (None, False)
     goto_on = isinstance(st.get("goto"), dict)
     narrate_cfg = st.get("narrate") if isinstance(st.get("narrate"), dict) else None
-    if not st or (not live_on and not goto_on and not narrate_cfg):
+    users_cfg = st.get("users") if isinstance(st.get("users"), dict) else None
+    if users_cfg and users_cfg.get("dir") and not live_on and not goto_on and not narrate_cfg:
+        return {"users": _count_dir(users_cfg)}          # 파일만 세면 되는 앱은 상태를 부르지 않는다
+    if not st or (not live_on and not goto_on and not narrate_cfg and not users_cfg):
         return None
     try:
         refresh = max(3, int(st.get("refresh") or 6))
@@ -1553,13 +1585,14 @@ def get_app_dynamic(cid, e):
         c = _live_cache.get(cid)
         if c and (now - c["ts"] < refresh or c.get("refreshing")):
             return {"live": c.get("live"), "goto": c.get("goto"), "has_live": live_on,
-                    "live_title": c.get("live_title") or ""}
+                    "live_title": c.get("live_title") or "", "users": c.get("users") or 0}
         last_live = c.get("live") if c else None
         last_goto = c.get("goto") if c else None
         last_title = c.get("live_title") if c else ""
+        last_users = (c.get("users") or 0) if c else 0
         last_nsig = c.get("narrate_sig") if c else None
         last_nts = c.get("narrate_ts") if c else 0
-        _live_cache[cid] = {"ts": (c["ts"] if c else 0), "live": last_live, "live_title": last_title,
+        _live_cache[cid] = {"ts": (c["ts"] if c else 0), "live": last_live, "live_title": last_title, "users": last_users,
                             "goto": last_goto, "refreshing": True,
                             "narrate_sig": last_nsig, "narrate_ts": last_nts}
 
@@ -1569,6 +1602,9 @@ def get_app_dynamic(cid, e):
         goto_val = (_eval_goto(st, text) if (goto_on and text is not None) else None)
         # 재생 중일 때만 제목 한 줄을 뽑는다(안 켜졌으면 빈 값 — 세부 노출 방지).
         title_val = (_now_title(text) if (live_on and live_val and text is not None) else "")
+        users_val = 0
+        if users_cfg:
+            users_val = _count_dir(users_cfg) if users_cfg.get("dir") else _eval_users(users_cfg, text) if text is not None else 0
         new_sig, new_ts = last_nsig, last_nts
         if narrate_cfg and text is not None:
             try:
@@ -1595,12 +1631,13 @@ def get_app_dynamic(cid, e):
         with _live_lock:
             _live_cache[cid] = {"ts": time.time(),
                                 "live": (bool(live_val) if live_on else None),
-                                "live_title": title_val,
+                                "live_title": title_val, "users": users_val,
                                 "goto": goto_val, "refreshing": False,
                                 "narrate_sig": new_sig, "narrate_ts": new_ts}
 
     threading.Thread(target=_refresh, daemon=True).start()
-    return {"live": last_live, "goto": last_goto, "has_live": live_on, "live_title": last_title}
+    return {"live": last_live, "goto": last_goto, "has_live": live_on, "live_title": last_title,
+            "users": last_users}
 
 
 # ---- litellm 대화 (OpenAI 호환) -------------------------------------------

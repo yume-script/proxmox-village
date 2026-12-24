@@ -219,7 +219,7 @@ function applyScene(src) {
     PATROL_EDGES = SCENE.patrol.loops.flatMap((l) => l.slice(1).map((k, i) => [l[i], k]));
   }
   linkPatrol();
-  for (const v of residents.values()) v.pe = null;   // 순찰 주민은 새 길에서 다시 시작
+  for (const v of residents.values()) { v.pe = null; v.at = null; v.moveAnim = null; }   // 순찰 주민은 새 길에서 다시 시작
 }
 // 끌어 둔 자리의 저장 이름 — 배경마다 구도가 달라 따로 기억한다.
 const posKey = (vk) => (SCENE ? vk + "@@" + SCENE.key : vk);
@@ -263,7 +263,67 @@ function patrolAdvance(v, dist) {
   else if (v.patrolDir == null) v.patrolDir = 1;
   return { wx, wy, dir: v.patrolDir };
 }
-function patrolSpeed(cpu) { return cpu < 0.5 ? 0 : Math.min(360, 40 + cpu * 4); }
+/* ---------- 길로 걷기 ----------
+ * 주민도 순찰 길(점과 선) 위로 다닌다: 가장 가까운 길로 나가 → 길을 따라 가장 짧게 → 목적지 앞에서 길을 벗어난다.
+ * 바로 옆이라 길로 나가는 쪽이 더 멀면 곧장 걷는다. */
+function nearestRoad(x, y) {
+  let best = null;
+  for (const [a, b] of PATROL_EDGES) {
+    const p = patrolNode(a), q = patrolNode(b), dx = q.x - p.x, dy = q.y - p.y, len2 = dx * dx + dy * dy;
+    const t = len2 ? Math.max(0, Math.min(1, ((x - p.x) * dx + (y - p.y) * dy) / len2)) : 0;
+    const rx = p.x + dx * t, ry = p.y + dy * t, d = Math.hypot(x - rx, y - ry);
+    if (!best || d < best.d) best = { d, x: rx, y: ry, a, b };
+  }
+  return best;
+}
+// 두 점 사이를 걸을 길 {pts: [[x, y]…], cum: [그 점까지의 거리…], len}
+function roadPath(x0, y0, x1, y1) {
+  let pts = [[x0, y0], [x1, y1]];
+  const straight = Math.hypot(x1 - x0, y1 - y0);
+  const s = straight > 1 ? nearestRoad(x0, y0) : null, e = s && nearestRoad(x1, y1);
+  if (s && e && straight > (s.d + e.d) * 1.2) {
+    const mid = (s.a === e.a && s.b === e.b) ? [] : roadNodes(s, e);
+    if (mid) pts = [[x0, y0], [s.x, s.y], ...mid.map((k) => { const p = patrolNode(k); return [p.x, p.y]; }), [e.x, e.y], [x1, y1]];
+  }
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  return { pts, cum, len: cum[cum.length - 1] };
+}
+// 길 위의 두 자리 s·e 사이에 지나는 갈림길들(다익스트라). 길이 끊겨 있으면 null
+function roadNodes(s, e) {
+  const gap = (k, r) => { const p = patrolNode(k); return Math.hypot(p.x - r.x, p.y - r.y); };
+  const dist = new Map([[s.a, gap(s.a, s)], [s.b, gap(s.b, s)]]), prev = new Map(), done = new Set();
+  for (;;) {
+    let cur = null;
+    for (const [k, d] of dist) if (!done.has(k) && (cur == null || d < dist.get(cur))) cur = k;
+    if (cur == null) break;
+    done.add(cur);
+    const p = patrolNode(cur);
+    for (const n of PATROL_ADJ[cur] || []) {
+      const d = dist.get(cur) + gap(n, p);
+      if (d < (dist.has(n) ? dist.get(n) : Infinity)) { dist.set(n, d); prev.set(n, cur); }
+    }
+  }
+  const at = (k) => (dist.has(k) ? dist.get(k) + gap(k, e) : Infinity);
+  let k = at(e.a) <= at(e.b) ? e.a : e.b;
+  if (at(k) === Infinity) return null;
+  const out = [];
+  for (; k != null; k = prev.get(k)) out.unshift(k);
+  return out;
+}
+// 길의 p(0~1) 지점과 그때 보는 쪽
+function pathAt(path, p) {
+  const d = path.len * Math.max(0, Math.min(1, p));
+  let i = 1;
+  while (i < path.pts.length - 1 && path.cum[i] < d) i++;
+  const [ax, ay] = path.pts[i - 1], [bx, by] = path.pts[i], seg = path.cum[i] - path.cum[i - 1];
+  const t = seg > 0 ? (d - path.cum[i - 1]) / seg : 1;
+  return { wx: ax + (bx - ax) * t, wy: ay + (by - ay) * t, dir: Math.sign(bx - ax) };
+}
+function walkMs(path, speed) { return Math.max(500, Math.min(WALK_MAX_MS, path.len / speed * 1000)); }
+const WALK_MAX_MS = 20000;      // 먼 마을까지도 이 시간 안에 (그만큼 빨리 걷는다)
+const ERRAND_SPEED = 420;       // 심부름은 뛰어간다
+function patrolSpeed(cpu) { return cpu < 0.5 ? 0 : Math.min(180, 20 + cpu * 2); }
 
 // 우체통의 월드(배경) 좌표.
 function mailboxWorld() {
@@ -661,6 +721,7 @@ function buildResidents(top, appsData) {
       _statusLabel: a.status_label || "", _statusRefresh: a.status_refresh || 6,
       _live: !!a.live,                                    // status.live(재생중 등) → 머리 위 오버레이
       _hasLive: !!a.has_live,                             // status.live 추적이 켜진 앱인지(켜졌으면 오버레이는 live 기준만)
+      _users: a.users > 0 ? Math.min(999, Math.floor(a.users)) : 0,   // 로그인해 접속 중인 사람 수(머리 위 숫자)
       _liveTitle: (typeof a.live_title === "string") ? a.live_title : "",  // 재생 중 제목(뱃지에 덧붙임)
       _goto: (a.goto && a.goto.to)                        // status.goto → 소스에 따라 대상 주민에게 이동/방문
         ? { to: String(a.goto.to), mode: (a.goto.mode === "visit" ? "visit" : "beside") } : null,
@@ -897,11 +958,10 @@ function courierPos(v, now) {
   const tx = toV.wx + side * 64, ty = toV.wy; // 대상 바로 옆
   const e = now - c.start;
   if (e < 0) return { wx: hx, wy: hy, moving: false, talking: false, dir: 0 };   // 출발 대기(걸어오는 중 등)
-  if (e < COURIER_GO) {
-    const p = smooth(e / COURIER_GO);
-    return { wx: hx + (tx - hx) * p, wy: hy + (ty - hy) * p, moving: true, talking: false, dir: Math.sign(tx - hx) };
-  }
-  if (e < COURIER_GO + COURIER_TALK) {
+  if (!c.go) { c.go = roadPath(hx, hy, tx, ty); c.goMs = Math.max(COURIER_GO, walkMs(c.go, ERRAND_SPEED)); }
+  if (e < c.goMs) return { ...pathAt(c.go, smooth(e / c.goMs)), moving: true, talking: false };
+  const [ax, ay] = c.go.pts[c.go.pts.length - 1];      // 도착해 선 자리
+  if (e < c.goMs + COURIER_TALK) {
     const seed = Math.floor(c.start);
     if (!c.delivered) {   // 도착 순간: 대상에게 '받았어요' 배지 + 내 머리 위 대사
       c.delivered = true;
@@ -909,16 +969,15 @@ function courierPos(v, now) {
       setBubble(v.unit._vk, { emoji: c.icon, text: c.say || pick(SAY_LINES, seed), dur: COURIER_TALK + 500 });
       toV.recv = now;
     }
-    if (!c.replied && e > COURIER_GO + 520) {   // 받는 쪽이 살짝 뒤에 대답
+    if (!c.replied && e > c.goMs + 520) {   // 받는 쪽이 살짝 뒤에 대답
       c.replied = true;
       setBubble(c.toVk, { emoji: "", text: c.reply || pick(REPLY_LINES, seed + 3), dur: COURIER_TALK - 200 });
     }
-    return { wx: tx, wy: ty, moving: false, talking: true, dir: Math.sign(toV.wx - tx) };
+    return { wx: ax, wy: ay, moving: false, talking: true, dir: Math.sign(toV.wx - ax) };
   }
-  if (e < COURIER_GO + COURIER_TALK + COURIER_BACK) {
-    const p = smooth((e - COURIER_GO - COURIER_TALK) / COURIER_BACK);
-    return { wx: tx + (hx - tx) * p, wy: ty + (hy - ty) * p, moving: true, talking: false, dir: Math.sign(hx - tx) };
-  }
+  if (!c.back) { c.back = roadPath(ax, ay, hx, hy); c.backMs = Math.max(COURIER_BACK, walkMs(c.back, ERRAND_SPEED)); }
+  const b = e - c.goMs - COURIER_TALK;
+  if (b < c.backMs) return { ...pathAt(c.back, smooth(b / c.backMs)), moving: true, talking: false };
   v.courier = null;
   cronLabel(v);
   if (c.then === "outside" && v.unit._cron && v.unit._cron.working > 0) return { wx: hx, wy: hy, moving: false, talking: false, dir: 0 };   // 겹쳐 도는 일이 남음
@@ -1091,10 +1150,10 @@ function outsideTarget(v) {
   return { wx: tx, wy: ty };
 }
 // 걸어서 이동하는 애니메이션 시작: 렌더는 moveAnim 으로 보간하고, 논리 위치는 즉시 목표로.
+// 지금 화면에 서 있는 자리(v.at)에서 출발한다(자리 계산이 논리 위치를 먼저 바꿔 두어도 순간 이동하지 않게).
 function startMove(v, to, speed) {
-  const dist = Math.hypot(to.wx - v.wx, to.wy - v.wy);
-  v.moveAnim = { fx: v.wx, fy: v.wy, tx: to.wx, ty: to.wy,
-                 start: performance.now(), dur: Math.max(500, dist / speed * 1000) };
+  const from = v.at || v, path = roadPath(from.wx, from.wy, to.wx, to.wy);
+  v.moveAnim = { path, start: performance.now(), dur: walkMs(path, speed) };
   v.wx = to.wx; v.wy = to.wy;
 }
 // 주민이 평소 서 있을 '집' 좌표(사용자 지정 위치가 있으면 그것을 마을 안으로 가둔 값, 없으면 슬롯).
@@ -1121,9 +1180,7 @@ function residentPos(v, now) {
   if (m) {
     const p = (now - m.start) / m.dur;
     if (p < 1) {
-      const e = smooth(p);
-      return { wx: m.fx + (m.tx - m.fx) * e, wy: m.fy + (m.ty - m.fy) * e,
-               moving: true, talking: false, dir: Math.sign(m.tx - m.fx) };
+      return { ...pathAt(m.path, smooth(p)), moving: true, talking: false };
     }
     v.moveAnim = null;
   }
@@ -1140,11 +1197,9 @@ function courierToMailbox(v, now) {
   const side = (MAILBOX.x >= hx) ? -1 : 1;
   const tx = MAILBOX.x + side * 58 * u, ty = MAILBOX.y + 22 * u;   // 우체통 바로 옆
   const e = now - c.start;
-  if (e < MAILRUN.go) {
-    const p = smooth(e / MAILRUN.go);
-    return { wx: hx + (tx - hx) * p, wy: hy + (ty - hy) * p, moving: true, talking: false, dir: Math.sign(tx - hx) };
-  }
-  if (e < MAILRUN.go + MAILRUN.check) {
+  if (!c.go) { c.go = roadPath(hx, hy, tx, ty); c.goMs = Math.max(MAILRUN.go, walkMs(c.go, ERRAND_SPEED)); }
+  if (e < c.goMs) return { ...pathAt(c.go, smooth(e / c.goMs)), moving: true, talking: false };
+  if (e < c.goMs + MAILRUN.check) {
     if (!c.checked) {                 // 도착: 편지 확인 → 대화창에 올린다
       c.checked = true;
       setBubble(v.unit._vk, { emoji: "📬", text: "편지 왔네, 확인할게요", dur: MAILRUN.check });
@@ -1152,10 +1207,9 @@ function courierToMailbox(v, now) {
     }
     return { wx: tx, wy: ty, moving: false, talking: true, dir: Math.sign(MAILBOX.x - tx) };
   }
-  if (e < MAILRUN.go + MAILRUN.check + MAILRUN.back) {
-    const p = smooth((e - MAILRUN.go - MAILRUN.check) / MAILRUN.back);
-    return { wx: tx + (hx - tx) * p, wy: ty + (hy - ty) * p, moving: true, talking: false, dir: Math.sign(hx - tx) };
-  }
+  if (!c.back) { c.back = roadPath(tx, ty, hx, hy); c.backMs = Math.max(MAILRUN.back, walkMs(c.back, ERRAND_SPEED)); }
+  const b = e - c.goMs - MAILRUN.check;
+  if (b < c.backMs) return { ...pathAt(c.back, smooth(b / c.backMs)), moving: true, talking: false };
   v.mailrun = null;
   return { wx: hx, wy: hy, moving: false, talking: false, dir: 0 };
 }
@@ -1926,7 +1980,7 @@ function draw(now) {
   const dark = skyOff ? 0 : Sky.darkness(Date.now(), WEATHER && WEATHER.sunrise, WEATHER && WEATHER.sunset);
   if (!skyOff) Sky.draw(ctx, Wc, Hc, now, dark, Sky.kind(WEATHER), CALM.matches);
   const list = Array.from(residents.values());
-  for (const v of list) v._ep = residentPos(v, now);  // 외곽 이동·복귀·심부름 중이면 이동한 위치
+  for (const v of list) { v._ep = residentPos(v, now); v.at = { wx: v._ep.wx, wy: v._ep.wy }; }  // 외곽 이동·복귀·심부름 중이면 이동한 위치
   list.sort((a, b) => a._ep.wy - b._ep.wy);
   const boardY = weatherWorld().y;
   let i = 0;
@@ -2142,7 +2196,8 @@ function drawResident(v, now) {
   // 머리 위 오버레이: status.live 추적이 켜진 앱(_hasLive)은 '실제 재생/활성'(_live)일 때만
   // 띄운다 — CPU 가 바빠도(인덱싱·웹서버 등) 재생이 아니면 안 뜸. live 추적이 없는 앱은
   // 예전처럼 활동(바쁨) 중일 때 담당 화면/아이콘을 띄운다(예: 📺, ☁️).
-  let topY = y - 2 * SCALE;
+  const lift = u._users && st !== "down" ? drawUsers(cx, y, u._users) : 0;   // 접속자 수는 머리 바로 위, 나머지는 그 위로
+  let topY = y - 2 * SCALE - lift;
   const working = st === "busy" || st === "hot";
   if (u._overlay && (u._hasLive ? u._live : working)) {
     // 실제 재생 중이고 제목이 있으면 '재생중 · <제목>'으로 보여 준다(길면 줄임).
@@ -2151,11 +2206,11 @@ function drawResident(v, now) {
       const t = u._liveTitle.length > 30 ? u._liveTitle.slice(0, 29) + "…" : u._liveTitle;
       ov = { icon: u._overlay.icon, label: (u._overlay.label ? u._overlay.label + " · " : "") + t };
     }
-    drawOverlay(cx, y, ov, now, v.phase);
-    topY = y - 30 * SCALE;
+    drawOverlay(cx, y - lift, ov, now, v.phase);
+    topY = y - 30 * SCALE - lift;
   } else if ((working || u._busyNote) && !v.courier && st !== "down") {   // 정해 둔 문구가 없어도 일하는 중이면 무엇을 하는지 알린다
-    drawOverlay(cx, y, busyBadge(v, st), now, v.phase);
-    topY = y - 30 * SCALE;
+    drawOverlay(cx, y - lift, busyBadge(v, st), now, v.phase);
+    topY = y - 30 * SCALE - lift;
   }
 
   // 받았어요! 배지: 전달이 도착한 직후 잠깐 아이콘이 통통 뜬다.
@@ -2201,6 +2256,21 @@ function drawOverlay(cx, spriteTopY, ov, now, phase) {
   ctx.fillStyle = "#eaf2ff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
   ctx.fillText(text, cx, by + bh / 2 + 0.5);
   ctx.restore();
+}
+
+// 접속 중인 로그인 사용자 수. 차지한 높이를 돌려준다
+function drawUsers(cx, spriteTopY, n) {
+  const fs = Math.max(11, Math.round(14 * textScale())), text = `👤 ${n}`;
+  ctx.save();
+  ctx.font = `700 ${fs}px -apple-system, "Apple Color Emoji", "Apple SD Gothic Neo", sans-serif`;
+  const w = ctx.measureText(text).width + 12, h = fs + 6, by = spriteTopY - h - 2 * SCALE;
+  ctx.fillStyle = "rgba(30,110,70,0.94)";
+  roundRect(cx - w / 2, by, w, h, h / 2); ctx.fill();
+  ctx.strokeStyle = "rgba(190,255,215,0.6)"; ctx.lineWidth = 1.2; ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(text, cx, by + h / 2 + 0.5);
+  ctx.restore();
+  return h + 4 * SCALE;
 }
 
 // 받았어요! 배지(도착 직후)

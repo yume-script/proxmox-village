@@ -183,6 +183,17 @@ CPU를 거의 안 쓰면 재생 중이어도 안 뜨죠. `status.live` 를 넣�
   대신합니다. 브라우저엔 **완성된 한 문장만** 내려갑니다(경로·토큰 등 세부는 LLM 프롬프트에만 쓰고,
   프롬프트가 민감값을 말하지 않도록 지시합니다). 머리 위 말풍선으로도 잠깐 떠오릅니다.
 
+#### 도구 여러 개 묶기 — `status.mcp.tools`
+
+`tool` 대신 `tools` 를 적으면 여러 도구를 함께 불러 읽기 쉬운 글로 정리합니다. 형식은 `mcpview.py` 맨 위에 있습니다.
+
+```json
+"status": { "mcp": { "url": "http://127.0.0.1:9999/ff_mcp/mcp", "headers": { "Authorization": "Bearer …" },
+  "tools": [ { "tool": "get_status", "title": "상태", "lines": ["버전 {version}", "예약 작업 {jobs.total|0}개"] },
+             { "tool": "recent_errors", "title": "최근 오류", "each": "errors", "line": "{plugin}: {message}", "max": 5, "empty": "없어요" } ] },
+  "label": "FlaskFarm", "refresh": 60 }
+```
+
 #### stdio MCP 서버 연결 — `status.mcp.command`
 
 HTTP 가 아닌 stdio MCP 서버(npx·uvx·`docker exec -i` 등)는 `url` 대신 `command`/`args` 로 적습니다.

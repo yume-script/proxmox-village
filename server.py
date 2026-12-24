@@ -51,6 +51,7 @@ import appsource
 import auth
 import cronrun
 import layout
+import mcpview
 import scanview
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -657,6 +658,7 @@ def _gas_autorun(g):
 #   공개 저장소에 커밋되지 않는다). 상태의 엔드포인트·헤더는 서버만 들고 있고,
 #   브라우저에는 "상태/대화가 있다"는 사실과 라벨만 내려 준다(엔드포인트·키 미노출).
 #     "status": {"mcp": {"url","tool","args","headers"}, "label", "refresh"}   또는
+#               mcp 에 tool 대신 "tools": [...] 를 적으면 여러 도구를 묶어 글로 보여 준다(mcpview.py)
 #     "status": {"http": {"url","headers"}, "label", "refresh"}
 #     "chat":   {"model","system","context_status": true}   # 있으면 대화창 표시
 # ---------------------------------------------------------------------------
@@ -1424,7 +1426,8 @@ def _fetch_status(e):
         return False, "상태 조회가 늦어지고 있습니다(시간 초과)", 0
     try:
         if isinstance(st.get("mcp"), dict):
-            ok, text = mcp_tool_call(st["mcp"], timeout)
+            ok, text = (mcpview.collect(st["mcp"], mcp_tool_call, timeout) if st["mcp"].get("tools")
+                        else mcp_tool_call(st["mcp"], timeout))
         elif isinstance(st.get("http"), dict):
             ok, text = http_status_fetch(st["http"], timeout)
         else:

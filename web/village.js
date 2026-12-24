@@ -1160,6 +1160,7 @@ const lifeOf = (v) => (LIFE && LIFE.on && v && v.unit && LIFE.residents && LIFE.
 async function pollLife() {
   if (document.hidden) return;
   try { const r = await fetch("/api/life", { cache: "no-store" }); if (r.ok) LIFE = await r.json(); } catch (e) { return; }
+  addLifeTalks(LIFE.talks || []);          // 화면을 닫은 사이 나눈 대화도 대화 창에 채운다
   const b = document.getElementById("life-toggle");
   if (!b) return;
   b.hidden = !(LIFE && LIFE.enabled);
@@ -1445,9 +1446,7 @@ async function pollEvents() {
       const a = fromVk && residents.get(fromVk), t = toVk && residents.get(toVk), lines = Array.isArray(e.lines) ? e.lines : [];
       if (!LIFE || !LIFE.on || !lines.length) continue;
       if (a && t && lifeFree(a) && !isOutside(t)) lifeVisit(a, t, lines);
-      cfeed.push({ t: Date.now(), from: e.from, to: e.to, q: lines.map((l) => `💭 ${l.who}: ${l.say}`).join("\n") + (e.news ? `\n📰 ${e.news}${e.source ? ` (${e.source})` : ""}${e.link ? "\n" + e.link : ""}` : ""), a: "" });
-      if (cfeed.length > CFEED_MAX) cfeed = cfeed.slice(-CFEED_MAX);
-      saveCFeed(); appendCFRow(cfeed[cfeed.length - 1], true); updateCFCount();
+      addLifeTalks([{ ts: Date.now() / 1000, a: e.from, b: e.to, lines, news: e.news, source: e.source, link: e.link }]);
       continue;
     }
     // 편지(mail)는 비서가 우체통까지 '걸어가' 확인하는 연출을 쓰므로, 날아가는 토큰은 생략한다.
@@ -1512,6 +1511,25 @@ function reportText(e) {
   const vk = vkByName(e.from);
   const desc = (vk && residents.get(vk) && residents.get(vk).unit._desc) || "";
   return (e.icon ? e.icon + " " : "") + (desc ? `[${desc}] ` : "") + (e.say || "작업 끝났어요");
+}
+// 주민끼리의 잡담을 대화 창에 💭 로 조용히(배지 없이) 남긴다. 이미 있는 것은 건너뛴다.
+function addLifeTalks(talks) {
+  let n = 0;
+  for (const k of talks) {
+    const lines = Array.isArray(k.lines) ? k.lines : []; if (!lines.length) continue;
+    const id = `life:${k.a}:${lines[0].say}`;
+    if (reportSeen.has(id)) continue;
+    markReportSeen(id);
+    const q = lines.map((l) => `💭 ${l.who}: ${l.say}`).join("\n");
+    if (cfeed.some((c) => (c.q || "").startsWith(q))) continue;
+    cfeed.push({ t: Math.round(k.ts * 1000), from: k.a, to: k.b, a: "",
+                 q: q + (k.news ? `\n📰 ${k.news}${k.source ? ` (${k.source})` : ""}${k.link ? "\n" + k.link : ""}` : "") });
+    n++;
+  }
+  if (!n) return;
+  cfeed.sort((a, b) => a.t - b.t);
+  if (cfeed.length > CFEED_MAX) cfeed = cfeed.slice(-CFEED_MAX);
+  saveCFeed(); renderCFeedAll(); updateCFCount();
 }
 async function pollReports() {
   let j = null;

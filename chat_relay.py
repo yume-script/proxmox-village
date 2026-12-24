@@ -15,7 +15,7 @@ G.A.S통신(gas_report) — 를 디스코드 웹훅으로 보낸다. 디스코�
   PROXMOX_VILLAGE_CHAT_RELAY          1이면 켬 (기본 0). 이 마을에서 생긴 이벤트만 보낸다 — 이웃(peer) 마을 것은 그 마을이 보낸다.
   PROXMOX_VILLAGE_CHAT_WEBHOOK        보낼 웹훅 (비면 PROXMOX_VILLAGE_DISCORD_WEBHOOK)
   PROXMOX_VILLAGE_CHAT_RELAY_SEC      모아 보내는 간격 초 (기본 10)
-  PROXMOX_VILLAGE_CHAT_RELAY_KINDS    보낼 종류 (기본 "ask,narrate,cron_done,gas_report")
+  PROXMOX_VILLAGE_CHAT_RELAY_KINDS    보낼 종류 (기본 "ask,narrate,cron_done,gas_report,life" — life 는 주민끼리의 잡담)
   PROXMOX_VILLAGE_CHAT_USER           직접 대화에서 말한 사람의 표시 이름 (기본 "나", 집 밖 접속은 "외부 방문자")
   PROXMOX_VILLAGE_CHAT_NAME           말한 주민 이름을 못 쓸 때의 웹훅 표시 이름 (기본 "🏡 마을 대화창")
 
@@ -43,7 +43,7 @@ try:
     FLUSH_SEC = max(3, int(os.getenv("PROXMOX_VILLAGE_CHAT_RELAY_SEC", "10")))
 except ValueError:
     FLUSH_SEC = 10
-KINDS = {k.strip() for k in os.getenv("PROXMOX_VILLAGE_CHAT_RELAY_KINDS", "ask,narrate,cron_done,gas_report").split(",") if k.strip()}
+KINDS = {k.strip() for k in os.getenv("PROXMOX_VILLAGE_CHAT_RELAY_KINDS", "ask,narrate,cron_done,gas_report,life").split(",") if k.strip()}
 NAME = os.getenv("PROXMOX_VILLAGE_CHAT_NAME", "🏡 마을 대화창").strip() or "🏡 마을 대화창"
 SKIP_SOURCES = {"ask_relay"}
 USER_NAME = os.getenv("PROXMOX_VILLAGE_CHAT_USER", "나").strip() or "나"      # 마을 화면에서 직접 말한 사람의 표시 이름
@@ -108,6 +108,15 @@ def format_event(ev: dict) -> str:
 def offer(ev: dict) -> None:
     """server.add_event 가 이벤트마다 부른다 (빠르게 돌아온다 — 보내기는 스레드가)."""
     if not (ENABLED and WEBHOOK):
+        return
+    if ev.get("kind") == "life" and "life" in KINDS:      # 잡담: 한 줄씩 말한 주민 이름으로, 진짜 보고와 헷갈리지 않게 💭
+        rows = [(speaker({"from": x.get("who")}), f"💭 {_clean(x.get('say'))}"[:LIMIT]) for x in ev.get("lines") or [] if _clean(x.get("say"))]
+        if rows and ev.get("news"):
+            src = f" ({_clean(ev['source'])})" if ev.get("source") else ""
+            rows.append((rows[-1][0], f"-# 📰 {_clean(ev['news'])}{src}" + (f" <{_clean(ev['link'])}>" if ev.get("link") else "")))
+        with _lock:
+            _queue.extend(rows)
+            del _queue[:-200]
         return
     line = format_event(ev)
     if line:

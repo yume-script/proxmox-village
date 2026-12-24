@@ -178,6 +178,13 @@ body {
 
 /* 캐릭터 실시간 상태(MCP/HTTP) */
 .pstatus { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.scan-block + .scan-block { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.scan-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 14px; font-weight: 700; }
+.scan-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
+.scan-dot.run { background: var(--busy); }
+.scan-dot.warn { background: #e65a52; }
+#pane-scan .kv .k { flex: none; }
+#pane-scan .kv .v { word-break: keep-all; overflow-wrap: anywhere; }
 .ps-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .ps-label { font-size: 13px; font-weight: 600; color: #cdd6e4; }
 .ps-dot { width: 8px; height: 8px; border-radius: 50%; background: #6b7686; flex: none; }

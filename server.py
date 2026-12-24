@@ -51,6 +51,7 @@ import appsource
 import auth
 import cronrun
 import layout
+import scanview
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(BASE_DIR, "web")
@@ -324,6 +325,9 @@ def get_apps_snapshot():
                     a["guest"] = c["guest"].strip()[:40]         # 서버(게스트·호스트) 자체를 나타내는 주민
                 if c and isinstance(c.get("schedule"), str):
                     a["schedule"] = c["schedule"][:60]
+                if scanview.enabled(c):
+                    a["has_scan"] = True                         # 창에 [스캔] 탭
+                    a["cid"] = cid
                 if c and c.get("type") == "cron" and (isinstance(c.get("run"), dict) or a.get("name") in cronrun.jobs()):
                     a["can_run"] = True                          # 프로필에 [수동 실행] 버튼
                     a["cid"] = cid                               # 상태·대화가 없는 주민도 지목할 수 있게
@@ -1136,6 +1140,16 @@ HOST_RUN_VERBS = ("run-logclean", "run-albumzip")      # 호스트 village-ctl.s
 def _run_cron_here(name):
     ok, err = cronrun.start(name)
     return {"host": socket.gethostname(), "ok": ok, "error": err}
+
+
+def get_scan_for(cid):
+    """주민 창의 '스캔' 탭. 설정(scan)은 그 주민이 사는 마을이 들고 있다."""
+    kind, data = _resolve_cid(cid)
+    if kind == "peer":
+        return _peer_get_json(data[0], "/api/scan?id=" + urllib.parse.quote(data[1]), 12)
+    if kind != "local" or not scanview.enabled(data):
+        return {"ok": False, "error": "스캔 설정 없음"}
+    return scanview.get(data)
 
 
 def get_status_for(cid):
@@ -2259,6 +2273,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/chat/private":
             from urllib.parse import parse_qs, urlparse
             self._private_chat((parse_qs(urlparse(self.path).query).get("id") or [""])[0])
+            return
+        if path == "/api/scan":
+            from urllib.parse import parse_qs, urlparse
+            cid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
+            self._send(200, json.dumps(get_scan_for(cid), ensure_ascii=False), "application/json; charset=utf-8")
             return
         if path == "/api/status":
             from urllib.parse import parse_qs, urlparse

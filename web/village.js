@@ -87,7 +87,7 @@ const POSES = ["idle", "work", "walkA", "walkB", "raise", "sleep", "portrait"];
 const H_SPRITE = 128;
 // 동물 캐릭터는 사람보다 작게 그린다(사람 키 대비 비율). 없는 캐릭터는 1.
 const CHAR_SCALE = { ad_animal_cat: 0.42, ad_animal_dog: 0.5, ad_slime: 0.5, ad_ramiris: 0.75 };
-function charScale(c) { return CHAR_SCALE[c] || 1; }
+function charScale(c) { return (CHAR_SCALE[c] || 1) * ((SCENE && SCENE.char) || 1); }   // 배경이 정한 주민 크기도 곱한다
 let BGW = 3344, BGH = 1882;
 // 배경 가운데의 '마을' 영역(화면을 꽉 채우는 부분) = 배경 가로·세로의 VILLAGE_FRAC 배.
 // 배경을 갈아 끼워도(크기가 달라도) 항상 가운데 이 비율만큼을 확대해 보여 준다.
@@ -122,6 +122,7 @@ linkPatrol();
  * 구도가 다른 배경은 여기에 자리표를 둔다(없으면 위의 공통 배치). 좌표는 모두 마을 영역 가로·세로 %.
  *   key     끌어 둔 자리를 배경마다 따로 기억하는 이름
  *   width   마을 영역의 논리 폭, frac 배경에서 마을 영역이 차지하는 비율
+ *   char    주민 크기(기본 1). 건물과 비율을 맞춘 배경에서 줄인다
  *   by      주민을 나누는 기준(기본 _place), villages 마을 단추로 확대할 영역(마을 영역 비율)
  *   places  일터 앞마당 자리. apps.json 의 "place" 가 같은 주민이 차례로 선다
  *   free    일터가 없거나 앞마당이 찬 주민의 자리
@@ -138,17 +139,24 @@ function fiveVillages() {
     { key: "library", name: "책", icon: "📚", x: 0, y: 1100, l: 90, r: 1402, t: 44, b: 931, cx: 750, cy: 464 },
     { key: "works", name: "일터", icon: "📦", x: 3150, y: 1100, l: 48, r: 1452, t: 36, b: 955, cx: 750, cy: 492 },
   ];
-  const spots = [[600, 705], [900, 705], [330, 450], [1170, 450], [610, 220], [890, 220], [620, 875], [880, 875], [175, 450], [1325, 450]];
+  // 건물에 가리지 않는 자리(마을 안 좌표)
+  const spots = {
+    castle: [[625, 700], [880, 700], [595, 235], [910, 235], [400, 445], [1090, 445], [655, 850], [850, 850], [265, 490], [1345, 535]],
+    office: [[625, 700], [880, 700], [625, 235], [865, 235], [415, 490], [1060, 490], [625, 850], [880, 850], [205, 490], [1315, 505]],
+    theater: [[625, 700], [835, 700], [610, 190], [910, 205], [460, 475], [1090, 460], [625, 850], [880, 850], [205, 475], [1345, 505]],
+    library: [[625, 640], [835, 640], [625, 175], [910, 175], [400, 445], [1105, 475], [655, 865], [835, 865], [220, 475], [1285, 460]],
+    works: [[625, 700], [865, 670], [550, 310], [850, 235], [400, 475], [1075, 460], [625, 850], [1000, 610], [220, 475], [1285, 490]],
+  };
   const nodes = {}, loops = [], places = {};
   for (const v of list) {
     const k = v.key, at = (n, x, y) => { nodes[k + n] = pct(v.x + x, v.y + y); return k + n; };
-    places[k] = spots.map(([x, y]) => pct(v.x + (k === "works" && x === 900 ? 835 : x), v.y + y));   // 일터는 오른쪽 창고를 피해 선다
+    places[k] = spots[k].map(([x, y]) => pct(v.x + x, v.y + y));
     const c = 140, d = 42, { l, r, t, b, cx, cy } = v;
     const T = at("T", cx, t), B = at("B", cx, b), L = at("L", l, cy), E = at("R", r, cy);
     loops.push([T, at("a", r - c, t), at("b", r - d, t + d), at("c", r, t + c), E, at("d", r, b - c), at("e", r - d, b - d), at("f", r - c, b), B,
       at("g", l + c, b), at("h", l + d, b - d), at("i", l, b - c), L, at("j", l, t + c), at("k", l + d, t + d), at("m", l + c, t), T]);
-    const ring = [0, 45, 90, 135, 180, 225, 270, 315].map((g) => at("o" + g, cx + 225 * Math.cos(g * Math.PI / 180), cy + 127 * Math.sin(g * Math.PI / 180)));
-    loops.push([...ring, ring[0]], [E, ring[0]], [B, ring[2]], [L, ring[4]], [T, ring[6]]);
+    const ring = [0, 45, 90, 135, 180].map((g) => at("o" + g, cx + 225 * Math.cos(g * Math.PI / 180), cy + 127 * Math.sin(g * Math.PI / 180)));
+    loops.push(ring, [E, ring[0]], [B, ring[2]], [L, ring[4]]);      // 광장은 건물 앞쪽 반만 돈다(뒤쪽은 지붕에 가린다)
   }
   const top = (x) => 250 + 48 * Math.sin((x - 1760) / 1130 * 4 * Math.PI), bottom = (x) => 1838 - 42 * Math.sin((x - 1760) / 1130 * 4 * Math.PI);
   const node = (n, x, y) => { nodes[n] = pct(x, y); return n; };
@@ -162,7 +170,7 @@ function fiveVillages() {
   loops.push(["officeR", nt[0], n1, nt[nt.length - 1], "theaterL"], ["libraryR", st[0], s1, st[st.length - 1], "worksL"], nt, st,
     ["castleT", n1], ["castleB", s1], ["officeB", w1, "libraryT"], ["theaterB", e1, "worksT"], ["castleL", w1], ["castleR", e1]);
   return {
-    test: /background-villages\./, key: "villages", label: "다섯 마을", width: 4200, frac: 0.88, side: 0.006, by: "_village",
+    test: /background-villages\./, key: "villages", label: "다섯 마을", width: 4200, frac: 0.88, side: 0.006, char: 0.75, by: "_village",
     villages: list.map((v) => ({ key: v.key, name: v.name, icon: v.icon, x: v.x / W, y: v.y / H, w: 1500 / W, h: 1000 / H })),
     places, free: [],
     rest: [[1800, 1], [1800, 0], [2850, 1], [2850, 0], [2325, 0], [2060, 0], [2590, 0], [2050, 1], [2600, 1]]
@@ -172,13 +180,13 @@ function fiveVillages() {
   };
 }
 const SCENES = [{
-  test: /background-workshop\./, key: "workshop2", label: "일터 마을", width: 2184, frac: 0.8,
+  test: /background-workshop\./, key: "workshop2", label: "일터 마을", width: 2184, frac: 0.8, char: 0.87,
   places: {
-    theater: [[22.2, 42.5], [29.6, 42.5], [15.3, 42.5], [8.5, 42]],
-    library: [[73.5, 42.5], [81, 42.5], [66, 42.5], [88.4, 42.5], [55, 33], [93.5, 33]],
-    depot: [[30, 62], [22, 62], [37, 80], [14.5, 61], [43, 74]],
-    yard: [[74.5, 63.5], [81.5, 63], [88.5, 61], [67.5, 61.5], [58.5, 78]],
-    plaza: [[45.5, 67], [54.5, 67], [39.3, 60.5], [60.7, 60.5], [41.5, 46], [58.5, 46], [50, 28]],
+    theater: [[21.2, 47.5], [27.6, 44.5], [14, 47.5], [34, 41.5]],
+    library: [[74, 46], [81.2, 49], [67.6, 44.5], [89, 47.5], [59.8, 38.5]],
+    depot: [[24.8, 59.5], [34, 83.5], [34, 70], [40.5, 80.5], [31.2, 58]],
+    yard: [[63.3, 56.5], [71.2, 58], [78.3, 61], [56.9, 65.5], [54, 88]],
+    plaza: [[44, 68.5], [40.5, 56.5], [40.5, 44.5], [41.2, 32.5], [42.6, 20.5], [66.2, 32.5], [18.3, 59.5]],
   },
   free: [[50, 82], [50, 14], [4, 50], [96, 50]],
   side: 0.075,      // 외곽 = 순환로와 숲 사이 풀밭. 양옆에 이만큼(마을 폭 대비) 항상 보이게 한다
@@ -189,10 +197,10 @@ const SCENES = [{
     nodes: {
       tl1: [2.3, 15], tl2: [4.5, 7], tl3: [9.5, 3.3], t: [50, 3], tr3: [90.5, 3.3], tr2: [95.5, 7], tr1: [97.7, 15], r: [97.7, 49],
       br1: [97.7, 83], br2: [95.5, 91.5], br3: [90.5, 95.3], b: [50, 95.5], bl3: [9.5, 95.3], bl2: [4.5, 91.5], bl1: [2.3, 83], l: [2.3, 49],
-      n: [50, 35.5], ne: [57.3, 39], e: [60.6, 49], se: [57.3, 58.5], s: [50, 62.3], sw: [42.7, 58.5], w: [39.4, 49], nw: [42.7, 39],
+      e: [60.6, 49], se: [57.3, 58.5], s: [50, 62.3], sw: [42.7, 58.5], w: [39.4, 49],
     },
     loops: [["tl1", "tl2", "tl3", "t", "tr3", "tr2", "tr1", "r", "br1", "br2", "br3", "b", "bl3", "bl2", "bl1", "l", "tl1"],
-      ["n", "ne", "e", "se", "s", "sw", "w", "nw", "n"], ["t", "n"], ["r", "e"], ["b", "s"], ["l", "w"]],
+      ["e", "se", "s", "sw", "w"], ["r", "e"], ["b", "s"], ["l", "w"]],
   },
 }, fiveVillages()];
 const PATROL_DEFAULT = { nodes: PATROL_NODES, edges: PATROL_EDGES };

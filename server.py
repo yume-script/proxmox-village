@@ -378,6 +378,9 @@ def get_apps_snapshot():
             if peer_apps:
                 payload["apps"].extend(peer_apps)
             peers.append(info)
+        for a in payload["apps"]:
+            if a.get("schedule"):
+                a["cron"] = cron_state(a.get("name"))     # 보고는 메인 마을로만 오므로 이웃 것도 여기서 채운다
         payload["display"] = DISPLAY
         _apps_cache["ts"] = now
         _apps_cache["payload"] = payload
@@ -455,6 +458,59 @@ MAIL_BODY_MAX = 16384   # 편지 본문 상한(바이트)
 MAIL_MAX_ITEMS = 10     # 한 번에 받을 편지 최대 개수
 
 
+# 예약 작업 주민이 지금 일하는지: 시작(cron_start) 보고에서 완료(cron_done) 보고까지. 이벤트는 2분이면 사라져
+# 화면을 늦게 열면 알 수 없으므로 서버가 기억한다(재시작해도 이어지게 파일로). 겹쳐 돌면 개수만큼 센다.
+CRON_RUN_TTL = 6 * 3600      # 완료 보고가 끝내 안 오면(서버가 꺼짐 등) 이 뒤엔 쉬는 것으로 본다
+CRON_RUNS_PATH = os.path.join(os.path.dirname(REPORTS_PATH), "cron_runs.json")
+_cron_lock = threading.Lock()
+
+
+def _load_cron_runs():
+    try:
+        with open(CRON_RUNS_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+        return {str(k): [float(t) for t in v] for k, v in data.items() if isinstance(v, list)}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+_cron_runs = _load_cron_runs()
+
+
+def _note_cron(ev):
+    with _cron_lock:
+        runs = [t for t in _cron_runs.get(ev["from"], []) if ev["ts"] - t < CRON_RUN_TTL]
+        if ev["kind"] == "cron_start":
+            runs.append(ev["ts"])
+        elif runs:
+            runs.pop(0)
+        elif ev["from"] not in _cron_runs:
+            return                                        # 시작 보고 없이 말만 전한 주민(village-tell 등)
+        if runs:
+            _cron_runs[ev["from"]] = runs
+        else:
+            _cron_runs.pop(ev["from"], None)
+        try:
+            with open(CRON_RUNS_PATH + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(_cron_runs, f, ensure_ascii=False)
+            os.replace(CRON_RUNS_PATH + ".tmp", CRON_RUNS_PATH)
+        except OSError:
+            pass
+
+
+def cron_state(name):
+    """{working: 지금 도는 개수, since, last: 마지막 완료 보고 {ts, icon, say}}"""
+    now = time.time()
+    with _cron_lock:
+        runs = [t for t in _cron_runs.get(str(name), []) if now - t < CRON_RUN_TTL]
+    out = {"working": len(runs), "since": min(runs, default=0)}
+    with _reports_lock:
+        last = next((r for r in reversed(_reports) if r.get("kind") == "cron_done" and r.get("from") == name), None)
+    if last:
+        out["last"] = {"ts": last.get("ts", 0), "icon": last.get("icon", ""), "say": last.get("say", "")}
+    return out
+
+
 def _clip(s, n=40):
     return str(s or "")[:n]
 
@@ -479,6 +535,9 @@ def add_event(d):
             _events.pop(0)
     if ev["kind"] in REPORT_KINDS:
         _add_report(ev)
+    if ev["kind"] in ("cron_start", "cron_done"):
+        _note_cron(ev)
+        _apps_cache["ts"] = 0.0                           # 다음 조회에 바로 반영
     try:
         import chat_relay      # 대화 창 → 디스코드 (켜져 있을 때만, 바로 돌아온다)
         chat_relay.offer(ev)

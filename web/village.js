@@ -92,8 +92,8 @@ let BGW = 3344, BGH = 1882;
 // 배경 가운데의 '마을' 영역(화면을 꽉 채우는 부분) = 배경 가로·세로의 VILLAGE_FRAC 배.
 // 배경을 갈아 끼워도(크기가 달라도) 항상 가운데 이 비율만큼을 확대해 보여 준다.
 // 바깥 지역은 평소 화면 밖에 있다가 '일 없는 주민을 밖으로' 보낼 때 쓰인다.
-const VILLAGE_FRAC = 0.5;
-const BG_LOGICAL_W = 1672 / VILLAGE_FRAC;   // 배경 전체의 논리 폭(마을 영역 폭 1672 기준)
+let VILLAGE_FRAC = 0.5;             // 배경별 배치(SCENES)가 다른 값을 쓸 수 있다
+let VILLAGE_W = 1672;               // 마을 영역의 논리 폭. 배경 전체의 논리 폭 = VILLAGE_W / VILLAGE_FRAC
 let VX = 0, VY = 0;                 // 전체 배경 안에서 마을 영역의 좌상단(resize에서 계산)
 // 편지 확인 위치(마을 좌표 기준) — 편지가 오면 여기에 이펙트를 그린다(배경의 우체통 그림은 2026-12-23에 지움).
 const MAILBOX_R = { fx: 0.65, fy: 0.4835 };   // 마을 영역 가로·세로 비율
@@ -121,29 +121,30 @@ linkPatrol();
 /* ---------- 배경별 배치 ----------
  * 구도가 다른 배경은 여기에 자리표를 둔다(없으면 위의 공통 배치). 좌표는 모두 마을 영역 가로·세로 %.
  *   key     끌어 둔 자리를 배경마다 따로 기억하는 이름
+ *   width   마을 영역의 논리 폭, frac 배경에서 마을 영역이 차지하는 비율
  *   places  일터 앞마당 자리. apps.json 의 "place" 가 같은 주민이 차례로 선다
  *   free    일터가 없거나 앞마당이 찬 주민의 자리
- *   rest    외곽에서 쉬는 주민의 자리(마을 밖이라 0~100 을 벗어난다)
+ *   rest    외곽에서 쉬는 주민의 자리(0~100 을 벗어나면 마을 밖)
  *   patrol  순찰 길(점과 선), board 날씨판 발 위치, mail 편지 이펙트 위치
  */
 const SCENES = [{
-  test: /background-workshop\./, key: "workshop", label: "일터 마을",
+  test: /background-workshop\./, key: "workshop2", label: "일터 마을", width: 2184, frac: 0.8,
   places: {
-    theater: [[19.3, 43], [29, 44], [30.5, 30], [10, 42], [37.5, 32.5], [43, 19]],
-    library: [[72, 44], [81, 43], [63.5, 32], [90, 42], [71, 30.5]],
-    depot: [[29, 64], [37.5, 73], [19.5, 62], [43, 88], [10, 61], [35.5, 89]],
-    yard: [[71, 62], [80, 63], [89, 61], [55.5, 93], [64, 92]],
-    plaza: [[45.3, 65], [54.7, 65], [38, 60], [62, 60], [38, 47], [62, 47], [50, 29]],
+    theater: [[22.2, 42.5], [29.6, 42.5], [15.3, 42.5], [8.5, 42]],
+    library: [[73.5, 42.5], [81, 42.5], [66, 42.5], [88.4, 42.5], [55, 33], [93.5, 33]],
+    depot: [[30, 62], [22, 62], [37, 80], [14.5, 61], [43, 74]],
+    yard: [[74.5, 63.5], [81.5, 63], [88.5, 61], [67.5, 61.5], [58.5, 78]],
+    plaza: [[45.5, 67], [54.5, 67], [39.3, 60.5], [60.7, 60.5], [41.5, 46], [58.5, 46], [50, 28]],
   },
-  free: [[50, 80], [50, 14], [50, 93], [4, 50], [96, 50]],
-  rest: [[-7, 22], [107, 22], [-7, 41], [107, 41], [-7, 60], [107, 60], [-7, 79], [107, 79], [-7, 97], [107, 97],   // 쉬는 주민: 양옆 풀밭
-    [-15, 31], [115, 31], [-15, 50], [115, 50], [-15, 69], [115, 69], [-15, 88], [115, 88]],
-  board: { fx: 0.583, fy: 0.21 }, mail: { fx: 0.25, fy: 0.8 },
+  free: [[50, 82], [50, 14], [4, 50], [96, 50]],
+  rest: [[7.5, 20], [93.5, 19], [45.5, 17], [35.5, 94], [42.5, 94], [55.5, 94], [6.5, 60], [94.5, 59], [43.5, 31], [61.5, 95.5],   // 쉬는 주민: 구석 잔디
+    [-5, 30], [105, 30], [-5, 48], [105, 48], [-5, 66], [105, 66], [-5, 84], [105, 84]],
+  board: { fx: 0.587, fy: 0.21 }, mail: { fx: 0.2, fy: 0.7 },
   patrol: {
     nodes: {
-      tl1: [3.2, 17], tl2: [5.5, 7.5], tl3: [11, 3.6], t: [50, 3.6], tr3: [89, 3.6], tr2: [94.5, 7.5], tr1: [96.8, 17], r: [96.8, 49],
-      br1: [96.8, 82], br2: [94.5, 91], br3: [89, 95], b: [50, 95], bl3: [11, 95], bl2: [5.5, 91], bl1: [3.2, 82], l: [3.2, 49],
-      n: [50, 35.5], ne: [60.7, 39.5], e: [65, 49], se: [60.7, 58.5], s: [50, 62.5], sw: [39.3, 58.5], w: [35, 49], nw: [39.3, 39.5],
+      tl1: [2.3, 15], tl2: [4.5, 7], tl3: [9.5, 3.3], t: [50, 3], tr3: [90.5, 3.3], tr2: [95.5, 7], tr1: [97.7, 15], r: [97.7, 49],
+      br1: [97.7, 83], br2: [95.5, 91.5], br3: [90.5, 95.3], b: [50, 95.5], bl3: [9.5, 95.3], bl2: [4.5, 91.5], bl1: [2.3, 83], l: [2.3, 49],
+      n: [50, 35.5], ne: [57.3, 39], e: [60.6, 49], se: [57.3, 58.5], s: [50, 62.3], sw: [42.7, 58.5], w: [39.4, 49], nw: [42.7, 39],
     },
     loops: [["tl1", "tl2", "tl3", "t", "tr3", "tr2", "tr1", "r", "br1", "br2", "br3", "b", "bl3", "bl2", "bl1", "l", "tl1"],
       ["n", "ne", "e", "se", "s", "sw", "w", "nw", "n"], ["t", "n"], ["r", "e"], ["b", "s"], ["l", "w"]],
@@ -155,6 +156,7 @@ function applyScene(src) {
   const next = SCENES.find((s) => s.test.test(src)) || null;
   if (next === SCENE) return;
   SCENE = next;
+  VILLAGE_W = (SCENE && SCENE.width) || 1672; VILLAGE_FRAC = (SCENE && SCENE.frac) || 0.5;
   PATROL_NODES = PATROL_DEFAULT.nodes; PATROL_EDGES = PATROL_DEFAULT.edges;
   if (SCENE) {
     const m = (1 - VILLAGE_FRAC) / 2;      // 마을 영역 % → 배경 전체 비율
@@ -241,12 +243,12 @@ let imgReady = false;
 const BG_KEY = "pv_bg_v1";
 const BG_DEFAULT = "art/background.png";
 let BG_SRC = (() => { try { return localStorage.getItem(BG_KEY) || BG_DEFAULT; } catch (e) { return BG_DEFAULT; } })();
-// 배경은 해상도와 무관하게 논리 폭 BG_LOGICAL_W로 늘려 쓴다(그리기는 BGW*SCALE로 늘림).
+// 배경은 해상도와 무관하게 논리 폭(VILLAGE_W / VILLAGE_FRAC)으로 늘려 쓴다(그리기는 BGW*SCALE로 늘림).
 // → 어떤 크기의 배경으로 갈아도 가운데 VILLAGE_FRAC 영역이 화면을 채우고,
 //   주민 좌표·캐릭터/이펙트 크기는 예전 그대로 유지된다.
 function applyBgSize(im) {
   applyScene(BG_SRC);
-  BGW = BG_LOGICAL_W; BGH = Math.round(im.naturalHeight * BG_LOGICAL_W / im.naturalWidth);
+  BGW = VILLAGE_W / VILLAGE_FRAC; BGH = Math.round(im.naturalHeight * BGW / im.naturalWidth);
 }
 // 배경을 바꾼다. 다 읽힌 뒤에 교체하므로 깜빡임이 없고, 못 읽으면 그대로 둔다.
 function setBackground(src, persist) {
@@ -434,6 +436,7 @@ function sceneSpots() {
 }
 // 일터가 정해진 주민을 그 앞마당 자리로 보낸다. 나머지는 빈 자리 → 남는 앞마당 순서로 선다.
 // 서버가 준 번호 순서로 나눠 주므로 어느 화면에서 열어도 같은 자리다.
+const restRank = (v) => (!v.unit._app ? 2 : v.unit._home === "outside" ? 0 : 1);   // 예약 주민 → 내보낸 주민 → 프로세스
 function assignPlaces() {
   const { spots, range, free } = sceneSpots(), used = new Set(), rest = [];
   const take = (v, i) => { v.slot = i; used.add(i); };
@@ -448,7 +451,7 @@ function assignPlaces() {
   const left = spots.map((_, i) => (i + free) % spots.length).filter((i) => !used.has(i));
   // 외곽에서 쉬는 주민은 이름 순서로 한 자리씩(예약 주민은 일하러 와 있어도 번호를 지킨다)
   Array.from(residents.values()).filter((v) => v.unit && !v.unit._patrol && (v.unit._home === "outside" || !v.unit._app || outside.has(v.unit._vk)))
-    .sort((a, b) => (b.unit._app ? 1 : 0) - (a.unit._app ? 1 : 0) || (a.unit._vk < b.unit._vk ? -1 : 1))
+    .sort((a, b) => restRank(a) - restRank(b) || (a.unit._vk < b.unit._vk ? -1 : 1))
     .forEach((v, n) => { v.restN = n; });
   rest.forEach((v, n) => { v.slot = n < left.length ? left[n] : spots.length + n - left.length; });
 }
@@ -1775,6 +1778,8 @@ function resize() {
   // 가로로 넓은 화면에서도 위아래가 잘리지 않게: 세로는 마을 영역 전체(+여백 4%)가 항상 보이도록 상한을 둔다.
   // (그만큼 양옆은 외곽 풀밭이 보인다. 세로로 긴 화면은 예전처럼 좌우를 잘라 채운다.)
   BASE_SCALE = Math.min(Math.max(Wc / vw, Hc / vh), Hc / (vh * 1.08));
+  // 자리표가 있는 배경은 가로 화면에서 마을 전체가 꼭 맞게 보인다(배경 밖 빈 곳은 생기지 않게).
+  if (SCENE && Wc > Hc) BASE_SCALE = Math.max(Math.min(Wc / vw, Hc / vh), Wc / BGW, Hc / BGH);
   BASE_OFFX = Wc / 2 - (VX + vw / 2) * BASE_SCALE;   // 마을 중심을 화면 중심에
   BASE_OFFY = Hc / 2 - (VY + vh / 2) * BASE_SCALE;
   applyView();  // 현재 확대 단계·이동 위치를 새 화면 크기에 맞춰 다시 적용

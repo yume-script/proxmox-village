@@ -13,9 +13,11 @@
 설정: /etc/village/album-zip.conf (KEY=값). REMOTE(예: "myremote,team_drive=ID:"), SRC, DEST 는 필수,
       RCLONE_CONFIG, WORK, QUIET_MIN(60), BWLIMIT(올리기 속도), TRANSFERS(4), LANGUAGE(ko), STATUS(2), AGE_RATING, PUBLISHER, WRITERS
 쓰기: village-album-zip [--dry-run] [--limit N]     (빌리지: 호스트 village-ctl.sh run-albumzip)
+      village-album-zip --count 장수 --album=base64url(분류/앨범)   그 앨범만 바로. 원본이 알려 준 장수보다 적으면 보류
 출력에는 앨범 이름을 넣지 않는다(마을 일지·디스코드로 나감). 이름은 LOG 파일에만 남긴다.
 """
 import argparse
+import base64
 import collections
 import fcntl
 import hashlib
@@ -25,6 +27,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -33,6 +36,7 @@ CONF = os.environ.get("ALBUM_ZIP_CONF", "/etc/village/album-zip.conf")
 IMAGES = (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tiff", ".heic")
 STAGE_FILE = "/run/village/stage"
 FREE_MIN = 5 * 1024 ** 3
+ONE_TRIES, ONE_WAIT, ONE_STAGE_TRIES = 4, 60, 60      # --album: 장수 확인 횟수, 간격(초), 5단계가 풀리길 기다리는 횟수
 
 
 class Fail(Exception):
@@ -233,16 +237,36 @@ class Job:
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    def run(self, dry=False, limit=0):
+    def one(self, album, count):
+        """다 받았다고 알려 온 앨범 하나. 드라이브 목록이 늦게 맞춰질 수 있어 장수가 모자라면 조금 기다려 본다"""
+        for i in range(ONE_TRIES):
+            if i:
+                time.sleep(ONE_WAIT)
+            files = [{**x, "Rel": x["Path"]} for x in self.ls(f"{self.src}/{album}", "-R", missing_ok=True)]
+            if len(pick([x for x in files if x["Rel"].lower().endswith(IMAGES)])[0]) >= count:
+                break
+        there = {x["Name"] for x in self.ls(f"{self.dest}/{album}", missing_ok=True)}
+        if not files and f'{album.split("/")[1]}.zip' in there:
+            return collections.Counter(already=1)      # 기다리는 사이 앞 작업이 이미 묶었다
+        if not files or len(pick([x for x in files if x["Rel"].lower().endswith(IMAGES)])[0]) < count:
+            self.log(f"[보류] 사진이 모자람: {album} ({len(files)}/{count}장)")
+            return collections.Counter(short=1)
+        for _ in range(ONE_STAGE_TRIES):
+            if stage() < 5:
+                break
+            time.sleep(ONE_WAIT)
+        return self.run(only={album: files}, exists={album: there})
+
+    def run(self, dry=False, limit=0, only=None, exists=None):
         n = collections.Counter()
         quiet = datetime.now(timezone.utc) - timedelta(minutes=float(self.c["QUIET_MIN"]))
-        albums = self.albums()
-        exists = self.existing({a.split("/")[0] for a in albums})
+        albums = only or self.albums()
+        exists = exists or self.existing({a.split("/")[0] for a in albums})
         for album, all_files in albums.items():
             files = [x for x in all_files if x["Rel"].lower().endswith(IMAGES)]
             if not files:
                 continue
-            if max(datetime.fromisoformat(x["ModTime"].replace("Z", "+00:00")) for x in files) > quiet:
+            if not only and max(datetime.fromisoformat(x["ModTime"].replace("Z", "+00:00")) for x in files) > quiet:
                 n["wait"] += 1
                 continue
             if limit and n["done"] >= limit:
@@ -287,6 +311,17 @@ class Job:
         return n
 
 
+def album_arg(b64):
+    try:
+        album = base64.urlsafe_b64decode(b64 + "=" * (-len(b64) % 4)).decode("utf-8")
+    except ValueError:
+        raise Fail("앨범 이름을 읽을 수 없음") from None
+    parts = album.split("/")
+    if len(parts) != 2 or any(p.strip() in ("", ".", "..") or not p.isprintable() for p in parts):
+        raise Fail("앨범 이름이 올바르지 않음")
+    return album
+
+
 def stage():
     try:
         with open(STAGE_FILE) as f:
@@ -298,6 +333,10 @@ def stage():
 def summary(n, dry=False):
     if dry:
         s = [f"미리 보기: 압축할 앨범 {n['done']}개, 사진 {n['pics']:,}장."]
+    elif n["already"]:
+        return "이 앨범은 앞에서 이미 압축해 뒀어요."
+    elif n["short"]:
+        return "앨범 1개는 사진 수가 알림과 달라 그대로 뒀어요. 로그를 봐 주세요."
     elif n["done"]:
         s = [f"앨범 {n['done']}개, 사진 {n['pics']:,}장을 압축해서 올렸어요."]
     else:
@@ -319,17 +358,20 @@ def main():
     ap = argparse.ArgumentParser(description="낱장 앨범을 zip 으로 묶어 드라이브에 올리기")
     ap.add_argument("--dry-run", action="store_true", help="세어 보기만")
     ap.add_argument("--limit", type=int, default=0, help="이번에 할 앨범 수")
+    ap.add_argument("--album", default="", help="이 앨범만: base64url(분류/앨범)")
+    ap.add_argument("--count", type=int, default=1, help="--album 의 사진 수")
     a = ap.parse_args()
     try:
+        album = album_arg(a.album) if a.album else ""
         conf = read_conf(CONF)
         os.makedirs(conf["WORK"], mode=0o700, exist_ok=True)
         lock = open(os.path.join(conf["WORK"], "lock"), "w")
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock, fcntl.LOCK_EX | (0 if album else fcntl.LOCK_NB))    # 앨범 하나는 차례를 기다린다
         except OSError:
             print("보고: 이미 압축하고 있어요.")
             return 0
-        n = Job(conf).run(a.dry_run, a.limit)
+        n = Job(conf).one(album, max(1, a.count)) if album else Job(conf).run(a.dry_run, a.limit)
     except (Fail, OSError, subprocess.SubprocessError) as e:
         print(f"멈춤: {e}"[:200])
         return 1

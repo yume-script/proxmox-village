@@ -9,7 +9,8 @@
 #   stage N    : 결계 경보 단계(0~5) 기록 + 방역관(ClamAV) 조절, 바뀐 것만 한 줄씩 출력
 #   status     : 지금 단계와 방역관 상태, 배경 작업 cgroup 값
 #   run-logclean : 크론 주민 "로그 청소부"의 [수동 실행] - 호스트 crontab 과 같은 작업을 임시 유닛으로 한 번 (인자 없음)
-#   run-albumzip : 주민 "앨범 포장꾼"의 [수동 실행] - 낱장 앨범을 zip 으로 묶어 드라이브에 (인자 없음)
+#   run-albumzip : 주민 "앨범 포장꾼"의 [수동 실행] - 낱장 앨범을 zip 으로 묶어 드라이브에
+#   run-albumzip N B64 : 그중 앨범 하나만 (G.A.S통신의 "다운로드 완료" 보고가 오면 마을이 부름)
 #   expire     : 타이머(village-expire.timer, 5분마다)가 부름 - 단계 파일이 15분 넘게 그대로면(마을이 멈춤) 배경 작업 제한을 푼다
 # 배경 작업(BG_UNITS·BG_DOCKER, CT BG_CT 안) — 호스트가 cgroup v2 파일을 직접 쓴다:
 #   2단계 이상 : cpu.weight 20 (재생·웹 응답에 CPU 양보)   3단계 : cpu.max 1코어   4단계 이상 : cpu.max 반 코어
@@ -197,6 +198,13 @@ case "$CMD" in
     systemd-run --quiet --collect --unit=village-manual-albumzip --nice=10 -p CPUWeight=20 -p IOWeight=20 -p MemoryMax=1500M \
       --setenv=HOME=/root --setenv=PATH=/usr/bin:/bin --setenv=LANG=C.UTF-8 --setenv=VILLAGE_SAY=/usr/local/bin/village-album-zip-say \
       /usr/local/bin/village-cron "앨범 포장꾼" /usr/local/bin/village-album-zip ;;
+  "run-albumzip "*)   # 앨범 하나만: "<장수> <base64url(분류/앨범)>". 앞 작업이 있으면 스크립트가 차례를 기다린다
+    [[ "$CMD" =~ ^run-albumzip\ ([0-9]{1,5})\ ([A-Za-z0-9_-]{4,1200})$ ]] || { echo "bad album"; exit 2; }
+    n=${BASH_REMATCH[1]}; b=${BASH_REMATCH[2]}
+    systemd-run --quiet --collect --unit="village-albumzip-$(printf %s "$b" | md5sum | cut -c1-12)" --nice=10 \
+      -p CPUWeight=20 -p IOWeight=20 -p MemoryMax=1500M \
+      --setenv=HOME=/root --setenv=PATH=/usr/bin:/bin --setenv=LANG=C.UTF-8 --setenv=VILLAGE_SAY=/usr/local/bin/village-album-zip-say \
+      /usr/local/bin/village-cron "앨범 포장꾼" "/usr/local/bin/village-album-zip --count $n --album=$b" ;;
   "stage "[0-5]) stage "${CMD#stage }" ;;
   status)
     echo "stage $(cat "$DIR/stage" 2>/dev/null || echo '?') ($(( $(date +%s) - $(stat -c %Y "$DIR/stage" 2>/dev/null || echo 0) ))s ago)"

@@ -257,6 +257,7 @@ crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민
 - 결과 zip 이 이미 있으면 보류, 60분 안에 사진이 들어온 앨범은 다음에, 경보 5단계면 멈춥니다.
 - 설치(호스트): `/usr/local/bin/village-album-zip`(같은 파일을 `village-album-zip-say` 로도 링크), `village-ctl.sh`, 설정 `/etc/village/album-zip.conf`(권한 600: `REMOTE`·`SRC`·`DEST`·`RCLONE_CONFIG`, 나머지는 스크립트 머리말).
 - 주민: `{ "name": "앨범 포장꾼", "type": "cron", "virtual": true, "home": "outside", "char": "ad_aine", "run": {"host": "run-albumzip"} }`
+- 자동: `run`에 `"gas": "이름"`을 더하면, `/api/gas`로 `source: "이름 / 분류"`, `title: 앨범`, `text: "다운로드 완료 (총 N장)"` 보고가 올 때 그 앨범만 바로 묶습니다. 여러 개가 오면 차례대로 하고, 사진이 N장보다 적거나 zip 이 이미 있으면 그대로 둡니다.
 - 세어 보기만: `village-album-zip --dry-run`, 몇 개만: `--limit 3`
 
 ### 로그인 — `PROXMOX_VILLAGE_LOGIN=1`

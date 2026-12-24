@@ -311,6 +311,8 @@ def get_apps_snapshot():
                     # 역할(예: 비서=메신저). 브라우저가 '누가 심부름꾼인지' 알게 한다.
                     if c.get("role"):
                         a["role"] = str(c["role"])[:24]
+                if c and isinstance(c.get("place"), str) and c["place"].strip():
+                    a["place"] = c["place"].strip()[:20]         # 일터가 있는 배경에서 설 앞마당
                 if c and c.get("home") == "outside":
                     a["home"] = "outside"
                 if c and isinstance(c.get("patrol"), dict):

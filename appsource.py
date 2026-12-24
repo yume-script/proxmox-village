@@ -147,6 +147,8 @@ def load_apps(path):
                      # patrol:{"top_match":[...]} — 호스트 top 부하만큼 외곽 순환 길을 도는 주민
                      # (patrol:{"host_cpu":true} 면 호스트 전체 CPU), guest:"plex01" — 그 게스트/호스트의 CPU 를 보여 주는 주민
                      "patrol": e.get("patrol"), "guest": e.get("guest"),
+                     # place:"library" — 일터가 있는 배경에서 설 앞마당(web/village.js 의 SCENES)
+                     "place": e.get("place"),
                      "show_down": e.get("show_down", True),
                      # 생활 연출(표시 전용, 읽기 전용): 다른 캐릭터로 전달·머리 위 오버레이.
                      "links": pick("links"), "overlay": pick("overlay"),

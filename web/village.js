@@ -98,21 +98,76 @@ let VX = 0, VY = 0;                 // 전체 배경 안에서 마을 영역의 
 // 편지 확인 위치(마을 좌표 기준) — 편지가 오면 여기에 이펙트를 그린다(배경의 우체통 그림은 2026-12-23에 지움).
 const MAILBOX_R = { fx: 0.65, fy: 0.4835 };   // 마을 영역 가로·세로 비율
 // 바깥 고리 + 안쪽 길 그래프, 갈림길마다 무작위로 방향을 고름
-const PATROL_NODES = {
+let PATROL_NODES = {
   // 바깥 고리
   tl:[0.135,0.22], t1:[0.2,0.17], t2:[0.37,0.166], t3:[0.5,0.165], t4:[0.63,0.166], t5:[0.8,0.17], tr:[0.865,0.22],
   r1:[0.87,0.5], br:[0.865,0.78], b5:[0.8,0.845], b4:[0.63,0.848], b3:[0.5,0.85], b2:[0.37,0.848], b1:[0.2,0.845], bl:[0.135,0.78], l1:[0.13,0.5],
   // 안쪽 길: 세로 두 줄(x 0.37, 0.63), 가로 한 줄(y 0.49), 가운데 광장은 남쪽으로 돌아감
   c1:[0.37,0.49], c2:[0.63,0.49], p1:[0.43,0.505], p2:[0.5,0.56], p3:[0.57,0.505],
 };
-const PATROL_EDGES = [
+let PATROL_EDGES = [
   ["tl","t1"],["t1","t2"],["t2","t3"],["t3","t4"],["t4","t5"],["t5","tr"],["tr","r1"],["r1","br"],["br","b5"],["b5","b4"],["b4","b3"],["b3","b2"],["b2","b1"],["b1","bl"],["bl","l1"],["l1","tl"],
   ["t2","c1"],["c1","b2"],["t4","c2"],["c2","b4"],["l1","c1"],["c1","p1"],["p1","p2"],["p2","p3"],["p3","c2"],["c2","r1"],
 ];
 function patrolNode(k) { return { x: PATROL_NODES[k][0] * BGW, y: PATROL_NODES[k][1] * BGH }; }
-const PATROL_ADJ = {};
-for (const k of Object.keys(PATROL_NODES)) PATROL_ADJ[k] = [];
-for (const [u, w] of PATROL_EDGES) { PATROL_ADJ[u].push(w); PATROL_ADJ[w].push(u); }
+let PATROL_ADJ = {};
+function linkPatrol() {
+  PATROL_ADJ = {};
+  for (const k of Object.keys(PATROL_NODES)) PATROL_ADJ[k] = [];
+  for (const [u, w] of PATROL_EDGES) { PATROL_ADJ[u].push(w); PATROL_ADJ[w].push(u); }
+}
+linkPatrol();
+
+/* ---------- 배경별 배치 ----------
+ * 구도가 다른 배경은 여기에 자리표를 둔다(없으면 위의 공통 배치). 좌표는 모두 마을 영역 가로·세로 %.
+ *   key     끌어 둔 자리를 배경마다 따로 기억하는 이름
+ *   places  일터 앞마당 자리. apps.json 의 "place" 가 같은 주민이 차례로 선다
+ *   free    일터가 없거나 앞마당이 찬 주민의 자리
+ *   rest    외곽에서 쉬는 주민의 자리(마을 밖이라 0~100 을 벗어난다)
+ *   patrol  순찰 길(점과 선), board 날씨판 발 위치, mail 편지 이펙트 위치
+ */
+const SCENES = [{
+  test: /background-workshop\./, key: "workshop", label: "일터 마을",
+  places: {
+    theater: [[19.3, 43], [29, 44], [30.5, 30], [10, 42], [37.5, 32.5], [43, 19]],
+    library: [[72, 44], [81, 43], [63.5, 32], [90, 42], [71, 30.5]],
+    depot: [[29, 64], [37.5, 73], [19.5, 62], [43, 88], [10, 61], [35.5, 89]],
+    yard: [[71, 62], [80, 63], [89, 61], [55.5, 93], [64, 92]],
+    plaza: [[45.3, 65], [54.7, 65], [38, 60], [62, 60], [38, 47], [62, 47], [50, 29]],
+  },
+  free: [[50, 80], [50, 14], [50, 93], [4, 50], [96, 50]],
+  rest: [[-7, 22], [107, 22], [-7, 41], [107, 41], [-7, 60], [107, 60], [-7, 79], [107, 79], [-7, 97], [107, 97],   // 쉬는 주민: 양옆 풀밭
+    [-15, 31], [115, 31], [-15, 50], [115, 50], [-15, 69], [115, 69], [-15, 88], [115, 88]],
+  board: { fx: 0.583, fy: 0.21 }, mail: { fx: 0.25, fy: 0.8 },
+  patrol: {
+    nodes: {
+      tl1: [3.2, 17], tl2: [5.5, 7.5], tl3: [11, 3.6], t: [50, 3.6], tr3: [89, 3.6], tr2: [94.5, 7.5], tr1: [96.8, 17], r: [96.8, 49],
+      br1: [96.8, 82], br2: [94.5, 91], br3: [89, 95], b: [50, 95], bl3: [11, 95], bl2: [5.5, 91], bl1: [3.2, 82], l: [3.2, 49],
+      n: [50, 35.5], ne: [60.7, 39.5], e: [65, 49], se: [60.7, 58.5], s: [50, 62.5], sw: [39.3, 58.5], w: [35, 49], nw: [39.3, 39.5],
+    },
+    loops: [["tl1", "tl2", "tl3", "t", "tr3", "tr2", "tr1", "r", "br1", "br2", "br3", "b", "bl3", "bl2", "bl1", "l", "tl1"],
+      ["n", "ne", "e", "se", "s", "sw", "w", "nw", "n"], ["t", "n"], ["r", "e"], ["b", "s"], ["l", "w"]],
+  },
+}];
+const PATROL_DEFAULT = { nodes: PATROL_NODES, edges: PATROL_EDGES };
+let SCENE = null;
+function applyScene(src) {
+  const next = SCENES.find((s) => s.test.test(src)) || null;
+  if (next === SCENE) return;
+  SCENE = next;
+  PATROL_NODES = PATROL_DEFAULT.nodes; PATROL_EDGES = PATROL_DEFAULT.edges;
+  if (SCENE) {
+    const m = (1 - VILLAGE_FRAC) / 2;      // 마을 영역 % → 배경 전체 비율
+    PATROL_NODES = {};
+    for (const [k, [x, y]] of Object.entries(SCENE.patrol.nodes))
+      PATROL_NODES[k] = [m + VILLAGE_FRAC * x / 100, m + VILLAGE_FRAC * y / 100];
+    PATROL_EDGES = SCENE.patrol.loops.flatMap((l) => l.slice(1).map((k, i) => [l[i], k]));
+  }
+  linkPatrol();
+  for (const v of residents.values()) v.pe = null;   // 순찰 주민은 새 길에서 다시 시작
+}
+// 끌어 둔 자리의 저장 이름 — 배경마다 구도가 달라 따로 기억한다.
+const posKey = (vk) => (SCENE ? vk + "@@" + SCENE.key : vk);
 
 function patrolNext(prev, cur) {
   const neighbors = PATROL_ADJ[cur] || [];
@@ -157,12 +212,14 @@ function patrolSpeed(cpu) { return cpu < 0.5 ? 0 : Math.min(360, 40 + cpu * 4); 
 
 // 우체통의 월드(배경) 좌표.
 function mailboxWorld() {
-  return { x: VX + BGW * VILLAGE_FRAC * MAILBOX_R.fx, y: VY + BGH * VILLAGE_FRAC * MAILBOX_R.fy };
+  const m = (SCENE && SCENE.mail) || MAILBOX_R;
+  return { x: VX + BGW * VILLAGE_FRAC * m.fx, y: VY + BGH * VILLAGE_FRAC * m.fy };
 }
 // 날씨 현황판의 발 위치(마을 영역 비율) — 동상을 사이에 두고 우체통 반대편
 const WEATHER_BOARD_R = { fx: 0.33, fy: 0.57 };
 function weatherWorld() {
-  return { x: VX + BGW * VILLAGE_FRAC * WEATHER_BOARD_R.fx, y: VY + BGH * VILLAGE_FRAC * WEATHER_BOARD_R.fy };
+  const b = (SCENE && SCENE.board) || WEATHER_BOARD_R;
+  return { x: VX + BGW * VILLAGE_FRAC * b.fx, y: VY + BGH * VILLAGE_FRAC * b.fy };
 }
 let WEATHER = null, weatherHit = null;   // /api/weather 응답, 판의 화면 영역(클릭용)
 const SKY_KEY = "pv_sky_off";        // 밤·날씨 연출 끄기(이 브라우저에만)
@@ -188,6 +245,7 @@ let BG_SRC = (() => { try { return localStorage.getItem(BG_KEY) || BG_DEFAULT; }
 // → 어떤 크기의 배경으로 갈아도 가운데 VILLAGE_FRAC 영역이 화면을 채우고,
 //   주민 좌표·캐릭터/이펙트 크기는 예전 그대로 유지된다.
 function applyBgSize(im) {
+  applyScene(BG_SRC);
   BGW = BG_LOGICAL_W; BGH = Math.round(im.naturalHeight * BG_LOGICAL_W / im.naturalWidth);
 }
 // 배경을 바꾼다. 다 읽힌 뒤에 교체하므로 깜빡임이 없고, 못 읽으면 그대로 둔다.
@@ -368,6 +426,32 @@ const SLOT_SPOTS = [
   [18, 22], [12, 36], [32, 24], [33, 38], [66, 24], [68, 38], [81, 36],               // 위쪽 잔디
   [10, 62], [18, 64], [38, 70], [32, 76], [68, 72], [69, 84], [82, 62],               // 아래쪽 잔디
 ];
+// 배경의 자리표를 한 줄로 편 것과, 일터마다 몇 번째부터 몇 번째까지인지
+function sceneSpots() {
+  const spots = [], range = {};
+  for (const [k, list] of Object.entries(SCENE.places)) { range[k] = [spots.length, spots.length + list.length]; spots.push(...list); }
+  return { spots: spots.concat(SCENE.free), range, free: spots.length };
+}
+// 일터가 정해진 주민을 그 앞마당 자리로 보낸다. 나머지는 빈 자리 → 남는 앞마당 순서로 선다.
+// 서버가 준 번호 순서로 나눠 주므로 어느 화면에서 열어도 같은 자리다.
+function assignPlaces() {
+  const { spots, range, free } = sceneSpots(), used = new Set(), rest = [];
+  const take = (v, i) => { v.slot = i; used.add(i); };
+  const list = Array.from(residents.values()).filter((v) => v.unit && v.unit._app && !v.unit._patrol)
+    .sort((a, b) => (a.unit._home === "outside") - (b.unit._home === "outside") || a.slot - b.slot);
+  for (const v of list) {
+    const g = Object.prototype.hasOwnProperty.call(range, v.unit._place) ? range[v.unit._place] : null;
+    let i = g ? g[0] : 0;
+    while (g && i < g[1] && used.has(i)) i++;
+    if (g && i < g[1]) take(v, i); else rest.push(v);
+  }
+  const left = spots.map((_, i) => (i + free) % spots.length).filter((i) => !used.has(i));
+  // 외곽에서 쉬는 주민은 이름 순서로 한 자리씩(예약 주민은 일하러 와 있어도 번호를 지킨다)
+  Array.from(residents.values()).filter((v) => v.unit && !v.unit._patrol && (v.unit._home === "outside" || !v.unit._app || outside.has(v.unit._vk)))
+    .sort((a, b) => (b.unit._app ? 1 : 0) - (a.unit._app ? 1 : 0) || (a.unit._vk < b.unit._vk ? -1 : 1))
+    .forEach((v, n) => { v.restN = n; });
+  rest.forEach((v, n) => { v.slot = n < left.length ? left[n] : spots.length + n - left.length; });
+}
 function buildSlots() {
   if (!SCALE) { SLOTS = []; return; }
   const vr = visibleWorldRect();
@@ -375,7 +459,7 @@ function buildSlots() {
   const left = vr.left + 72, right = vr.right - 72;          // 스프라이트 반폭 - 좌우가 안 잘리게
   const top = vr.top + H_SPRITE + 14, bottom = vr.bottom - 44; // 머리·이름표가 안 잘리게
   // SLOTS[i] 는 언제나 SLOT_SPOTS[i] 의 자리다(순서·개수 고정) — 창 크기가 달라도 같은 번호는 같은 자리.
-  const spots = SLOT_SPOTS.map(([fx, fy]) => ({ x: VX + vw * fx / 100, y: VY + vh * fy / 100 }));
+  const spots = (SCENE ? sceneSpots().spots : SLOT_SPOTS).map(([fx, fy]) => ({ x: VX + vw * fx / 100, y: VY + vh * fy / 100 }));
   const done = spots.filter((p) => p.x >= left && p.x <= right && p.y >= top && p.y <= bottom);
   const seen = new Set(done);
   // 창이 좁아 안 보이는 자리만, 이 화면에서 가장 가까운 빈 곳으로 당겨 보여 준다.
@@ -499,7 +583,7 @@ function buildResidents(top, appsData) {
       _home: a.home === "outside" ? "outside" : "",       // outside: 평소 외곽에서 지내는 주민(크론 등)
       _schedule: (typeof a.schedule === "string") ? a.schedule : "",
       _cron: (a.cron && typeof a.cron === "object") ? a.cron : null,   // 서버가 기억하는 지금 도는 개수·마지막 보고
-      _guest: !!a.guest,
+      _guest: !!a.guest, _place: a.place || "",
       _busyNote: (typeof a.busy_note === "string") ? a.busy_note : "",   // 지금 하는 일(예: 스캔 중 · 약 31%)
       _hasScan: !!a.has_scan,                             // 창에 [스캔] 탭 (Plex·샤이니)
       _canRun: !!a.can_run,                               // 크론 주민: 프로필에 [수동 실행] 버튼
@@ -648,19 +732,20 @@ function buildResidents(top, appsData) {
     const v = residents.get(u._vk);
     if (v.slot == null) { while (taken.has(probe)) probe++; v.slot = probe; taken.add(probe); }
   }
+  if (SCENE) assignPlaces();
   // 슬롯 번호 → 좌표(슬롯 수를 넘으면 바깥 링으로 밀어 배치).
   // 사용자가 마우스로 옮긴 위치(customPos)가 있으면 그걸 우선한다.
   for (const [vk, v] of residents) {
     if (v.unit && v.unit._patrol) { const p = patrolAdvance(v, 0); v.wx = p.wx; v.wy = p.wy; continue; }
     const ex = outside.get(vk);
-    if (ex) { v.wx = ex.wx; v.wy = ex.wy; continue; }   // 외곽에 나가 있으면 그 자리 유지
+    if (ex) { const p = SCENE ? outsideTarget(v) : ex; v.wx = p.wx; v.wy = p.wy; continue; }   // 외곽에 나가 있으면 그 자리 유지
     // host top 프로세스로 자동 생성된 주민(=앱 아님)은 늘 마을 외곽 띠에만 머문다.
     if (!v.unit._app) { const to = outsideTarget(v); v.wx = to.wx; v.wy = to.wy; continue; }
     // 외곽이 집인 주민(크론 등): 일하는 중(cronActive)이 아니면 외곽에 머문다.
     if (v.unit._home === "outside" && !v.cronActive) { const to = outsideTarget(v); v.wx = to.wx; v.wy = to.wy; continue; }
     // 사용자가 끌어 둔 위치는 '보이는 영역' 안으로 가둔다(배경 확장 전 옛 좌표나
     // 초광각 화면에서 잘린 띠 밖으로 나가 안 보이는 데 생기지 않게).
-    const cp = customPos.get(vk);
+    const cp = customPos.get(posKey(vk));
     if (cp && !cp.out) { const c = clampVisible(cp.wx, cp.wy); v.wx = c.wx; v.wy = c.wy; continue; }
     const i = v.slot || 0;
     const slot = SLOTS.length ? SLOTS[i % SLOTS.length] : { x: BGW / 2, y: BGH / 2 };
@@ -924,11 +1009,15 @@ const OUTER_STATUES = [
 // 주민별로 고르게 흩어진 외곽 목적지(마을 중심에서 방사형으로 바깥으로).
 function outsideTarget(v) {
   // 외곽이 집인 주민을 사용자가 끌어다 놓은 자리(out)가 있으면 그곳
-  const cp = v.unit._home === "outside" ? customPos.get(v.unit._vk) : null;
+  const cp = SCENE || v.unit._home === "outside" ? customPos.get(posKey(v.unit._vk)) : null;
   if (cp && cp.out) return { wx: Math.max(40, Math.min(BGW - 40, cp.wx)), wy: Math.max(90, Math.min(BGH - 20, cp.wy)) };
   const vw = BGW * VILLAGE_FRAC, vh = BGH * VILLAGE_FRAC;
   const cx = VX + vw / 2, cy = VY + vh / 2;
   const ang = (hashInt(v.unit._vk) % 360) * Math.PI / 180;
+  if (SCENE) {
+    const [px, py] = SCENE.rest[(v.restN == null ? hashInt(v.unit._vk) : v.restN) % SCENE.rest.length];
+    return { wx: VX + vw * px / 100, wy: VY + vh * py / 100 };
+  }
   const R = Math.max(vw, vh) * 0.74;
   const tx = Math.max(90, Math.min(BGW - 90, cx + Math.cos(ang) * R));
   const ty = Math.max(90, Math.min(BGH - 90, cy + Math.sin(ang) * R));
@@ -946,7 +1035,7 @@ function startMove(v, to, speed) {
 }
 // 주민이 평소 서 있을 '집' 좌표(사용자 지정 위치가 있으면 그것을 마을 안으로 가둔 값, 없으면 슬롯).
 function homePos(v) {
-  const cp = customPos.get(v.unit._vk);
+  const cp = customPos.get(posKey(v.unit._vk));
   if (cp && !cp.out) return clampVisible(cp.wx, cp.wy);
   const i = v.slot || 0;
   const slot = SLOTS.length ? SLOTS[i % SLOTS.length] : { x: BGW / 2, y: BGH / 2 };
@@ -2067,9 +2156,9 @@ function startPinch() {
 // 끌어다 놓은 자리를 기억한다. 외곽에 있는 주민은 외곽 자리로(그래야 다음 갱신 때 제자리로 돌아가지 않는다).
 function rememberPos(v) {
   const vk = v.unit._vk, at = { wx: v.wx, wy: v.wy };
-  if (outside.has(vk)) { outside.set(vk, at); return; }
+  if (outside.has(vk)) { if (!SCENE) { outside.set(vk, at); return; } at.out = true; }
   if (v.unit._home === "outside" && !v.cronActive) at.out = true;
-  customPos.set(vk, at);
+  customPos.set(posKey(vk), at);
 }
 function endDrag() {
   if (drag && drag.moved) { saveCustomPos(); saveOutside(); justDragged = true; }   // 옮긴 경우만 저장
@@ -2138,7 +2227,7 @@ canvas.addEventListener("dblclick", (e) => {
   const r = canvas.getBoundingClientRect();
   const v = hitTest(e.clientX - r.left, e.clientY - r.top);
   if (!v) return;
-  if (customPos.delete(v.unit._vk)) { saveCustomPos(); if (LAST_TOP) buildResidents(LAST_TOP, LAST_APPS); }
+  if (customPos.delete(posKey(v.unit._vk))) { saveCustomPos(); if (LAST_TOP) buildResidents(LAST_TOP, LAST_APPS); }
 });
 // 마우스 휠: 커서 위치를 중심으로 한 단계씩 확대/축소(연속 휠은 잠깐 간격을 둔다).
 let _wheelAt = 0;
@@ -2166,6 +2255,8 @@ window.addEventListener("keydown", (e) => {
 /* ---------- 배경 고르기 ---------- */
 let BG_LIST = [];
 function bgLabel(src) {
+  const s = SCENES.find((x) => x.test.test(src));
+  if (s) return s.label;
   const n = src.replace(/^art\//, "").replace(/\.[a-z]+$/i, "");
   return n === "background" ? "기본" : n.replace(/^background[-_]?/, "배경 ");
 }

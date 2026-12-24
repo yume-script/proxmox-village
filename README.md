@@ -242,6 +242,7 @@ crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민
 - `scripts/village-log-clean` — "로그 청소부"가 쓰는 스크립트. 시스템 로그(journal)를 3일치만 남기고 비운 용량을
   한 줄로 보고합니다. root crontab 용(sudo 불필요), 서버마다 `/usr/local/bin/` 에 설치합니다:
   `0 7 * * * /usr/local/bin/village-cron "로그 청소부" '/usr/local/bin/village-log-clean'`
+  로그 파일도 같이 관리하려면 `--rotate /경로/파일.log`를 붙입니다(1MB가 넘으면 압축하고 비움, 압축본은 7일 보관).
 
 - **[수동 실행] 버튼** — 이 서버의 root crontab 에 같은 이름의 `village-cron` 줄이 있으면 주민 프로필 아래에 버튼이 생깁니다.
   그 crontab 줄을 그대로 지금 한 번 돌립니다(`cronrun.py`, `POST /api/cron/run`). 집 밖 접속은 쓸 수 없고, 화면에서 명령을

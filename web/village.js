@@ -1445,7 +1445,7 @@ async function pollEvents() {
       const a = fromVk && residents.get(fromVk), t = toVk && residents.get(toVk), lines = Array.isArray(e.lines) ? e.lines : [];
       if (!LIFE || !LIFE.on || !lines.length) continue;
       if (a && t && lifeFree(a) && !isOutside(t)) lifeVisit(a, t, lines);
-      cfeed.push({ t: Date.now(), from: e.from, to: e.to, q: lines.map((l) => `💭 ${l.who}: ${l.say}`).join("\n"), a: "" });
+      cfeed.push({ t: Date.now(), from: e.from, to: e.to, q: lines.map((l) => `💭 ${l.who}: ${l.say}`).join("\n") + (e.news ? `\n📰 ${e.news}${e.source ? ` (${e.source})` : ""}${e.link ? "\n" + e.link : ""}` : ""), a: "" });
       if (cfeed.length > CFEED_MAX) cfeed = cfeed.slice(-CFEED_MAX);
       saveCFeed(); appendCFRow(cfeed[cfeed.length - 1], true); updateCFCount();
       continue;

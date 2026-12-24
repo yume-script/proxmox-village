@@ -553,6 +553,7 @@ def add_event(d):
             _events.pop(0)
         if ev["kind"] == "life" and isinstance(d.get("lines"), list):      # 주민 잡담(life.py 가 만든 것만)
             ev["lines"] = [{"who": _clip(x.get("who")), "say": _clip(x.get("say"), 80)} for x in d["lines"][:4] if isinstance(x, dict)]
+            ev["news"] = _clip(d.get("news"), 100)
     if ev["kind"] in REPORT_KINDS:
         _add_report(ev)
     if ev["kind"] in ("cron_start", "cron_done"):

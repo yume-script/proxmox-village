@@ -183,6 +183,22 @@ body {
 .scan-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
 .scan-dot.run { background: var(--busy); }
 .scan-dot.warn { background: #e65a52; }
+/* 추이 탭(기록관) */
+.trend-ctl { display: flex; gap: 6px; margin-bottom: 10px; }
+.trend-ctl button { flex: 1; padding: 6px 8px; font: inherit; font-size: 12px; cursor: pointer; color: var(--dim); background: var(--pill); border: 1px solid var(--line); border-radius: 7px; }
+.trend-ctl button[aria-pressed="true"] { color: var(--ink); border-color: var(--accent); }
+.trend-msg { font-size: 13px; color: var(--dim); }
+.trend-plots { touch-action: pan-y; }
+.trend-row { margin-bottom: 10px; }
+.trend-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; margin-bottom: 3px; }
+.trend-val { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.trend-plot { position: relative; height: 46px; margin-right: 26px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.trend-plot svg { display: block; width: 100%; height: 100%; }
+.trend-line { fill: none; stroke: var(--accent); stroke-width: 2px; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.trend-x { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ink); pointer-events: none; }
+.trend-hi, .trend-lo { position: absolute; left: calc(100% + 5px); font-size: 10px; line-height: 1; color: var(--dim); }
+.trend-hi { top: 0; } .trend-lo { bottom: 0; }
+.trend-foot { display: flex; justify-content: space-between; margin-right: 26px; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
 #pane-scan .kv .k { flex: none; }
 #pane-scan .kv .v { word-break: keep-all; overflow-wrap: anywhere; }
 .ps-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }

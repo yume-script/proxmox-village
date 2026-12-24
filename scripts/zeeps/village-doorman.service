@@ -1,0 +1,9 @@
+# /etc/systemd/system/village-doorman.service
+[Unit]
+Description=빌리지 문지기
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/village-doorman
+Nice=10
+TimeoutStartSec=300

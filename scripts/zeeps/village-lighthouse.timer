@@ -1,0 +1,7 @@
+# /etc/systemd/system/village-lighthouse.timer
+[Unit]
+Description=빌리지 등대지기(10분마다)
+[Timer]
+OnCalendar=*:08/10
+[Install]
+WantedBy=timers.target

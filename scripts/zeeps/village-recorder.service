@@ -1,0 +1,9 @@
+# /etc/systemd/system/village-recorder.service
+[Unit]
+Description=빌리지 기록관
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/village-recorder
+Nice=10
+TimeoutStartSec=300

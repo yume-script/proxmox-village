@@ -1,0 +1,10 @@
+# /etc/systemd/system/village-lighthouse.service
+[Unit]
+Description=빌리지 등대지기
+After=network-online.target
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/village-lighthouse.env
+ExecStart=/usr/local/sbin/village-lighthouse
+Nice=10
+TimeoutStartSec=300

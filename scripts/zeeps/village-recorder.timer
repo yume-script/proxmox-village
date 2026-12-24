@@ -1,0 +1,7 @@
+# /etc/systemd/system/village-recorder.timer
+[Unit]
+Description=빌리지 기록관(10분마다)
+[Timer]
+OnCalendar=*:04/10
+[Install]
+WantedBy=timers.target

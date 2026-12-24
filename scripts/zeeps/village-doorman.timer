@@ -1,0 +1,7 @@
+# /etc/systemd/system/village-doorman.timer
+[Unit]
+Description=빌리지 문지기(10분마다)
+[Timer]
+OnCalendar=*:06/10
+[Install]
+WantedBy=timers.target

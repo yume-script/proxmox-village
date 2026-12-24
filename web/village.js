@@ -1846,7 +1846,7 @@ function focusVillage(key) {
   };
   requestAnimationFrame(step);
 }
-// 단추에 그 마을의 바쁜 주민 수와 멈춘 주민 수를 붙인다.
+// 단추의 숫자 = 소속이 아니라 지금 그 마을 안에 서 있는 주민 수. 일하는 주민이 있으면 주황, 멈춘 주민이 있으면 빨강.
 let villageNavHtml = "";
 function updateVillageNav() {
   const nav = document.getElementById("village-nav");
@@ -1854,19 +1854,23 @@ function updateVillageNav() {
   const list = (SCENE && SCENE.villages) || [];
   nav.hidden = !list.length;
   if (!list.length) return;
-  const n = {};
+  if (nav.matches(":active")) return;      // 누르는 중에 단추를 갈아 끼우면 클릭이 사라진다
+  const n = {}, count = () => ({ all: 0, busy: 0, down: 0 }), away = count();
   for (const v of residents.values()) {
-    const u = v.unit, c = u && (n[u._village] = n[u._village] || { busy: 0, down: 0 });
-    if (!c) continue;
+    const u = v.unit, at = v._ep || v;
+    if (!u || !Number.isFinite(at.wx)) continue;
+    const a = villageAt(at.wx, at.wy), c = a ? (n[a.key] = n[a.key] || count()) : away;
+    c.all++;
     if (u._state === "down") c.down++;
     else if (u._state === "busy" || u._state === "hot" || u._busyNote) c.busy++;
   }
   const here = ZOOM > 1.3 || Wc < Hc ? villageAt((Wc / 2 - OFFX) / SCALE, (Hc / 2 - OFFY) / SCALE) : null;
   const html = [{ key: "", name: "전체", icon: "🗺️" }, ...list].map((a) => {
-    const c = n[a.key] || { busy: 0, down: 0 }, on = (here ? here.key : "") === a.key;
-    const say = `${a.name}${c.busy ? `, 일하는 주민 ${c.busy}명` : ""}${c.down ? `, 멈춘 주민 ${c.down}명` : ""}`;
+    const c = n[a.key] || count(), on = (here ? here.key : "") === a.key;
+    const say = a.key ? `${a.name}, 지금 있는 주민 ${c.all}명${c.busy ? `, 일하는 주민 ${c.busy}명` : ""}${c.down ? `, 멈춘 주민 ${c.down}명` : ""}`
+      : `전체 보기, 마을 밖 길에 있는 주민 ${away.all}명`;
     return `<button data-key="${a.key}" class="${on ? "on" : ""}" aria-pressed="${on}" aria-label="${say}" title="${say}">${a.icon} ${a.name}`
-      + (a.key && c.busy ? `<b class="busy">${c.busy}</b>` : "") + (a.key && c.down ? `<b class="down">${c.down}</b>` : "") + "</button>";
+      + (a.key ? `<b class="${c.down ? "down" : c.busy ? "busy" : ""}">${c.all}</b>` : "") + "</button>";
   }).join("");
   if (html !== villageNavHtml) { villageNavHtml = html; nav.innerHTML = html; }
 }
@@ -3072,6 +3076,7 @@ wireOps();
 // 실제 이벤트 훅 폴링(읽기 전용). 첫 호출은 기준만 잡고 이후 새 이벤트만 연출.
 pollEvents();
 setInterval(pollEvents, 3000);
+setInterval(() => { if (!document.hidden) updateVillageNav(); }, 1000);      // 걸어서 오가는 주민도 바로 센다
 // 지난 보고 채우기: 주민 목록이 뜬 뒤(설명 붙이기 위해) 곧바로 한 번, 이후 30초마다.
 (function reportLoop() {
   if (residents.size) { pollReports(); setTimeout(reportLoop, 30000); }

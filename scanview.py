@@ -22,6 +22,7 @@ import cronrun
 import shyni
 
 TTL = 15                 # 이보다 새 값이면 다시 조회하지 않는다(초)
+NOTE_TTL = 60            # 머리 위 표시용으로 뒤에서 다시 읽는 간격(초)
 FIRST_WAIT = 8           # 처음 열 때 기다리는 최대 초
 WORKS_TTL = 6 * 3600     # 라이브러리의 작품 폴더 목록을 다시 읽는 간격
 _lock = threading.Lock()
@@ -240,11 +241,23 @@ def enabled(entry):
     return isinstance(s, dict) and s.get("kind") in KINDS
 
 
-def get(entry):
+def note(entry):
+    """머리 위에 띄울 짧은 말. 뒤에서 1분마다 새로 읽은 값을 쓰고, 오래된 값이면 비운다"""
+    c = _refresh(entry, NOTE_TTL)
+    d = c["data"]
+    if not d or not d.get("ok") or time.time() - c["ts"] > 5 * NOTE_TTL:
+        return ""
+    for b in d["blocks"]:
+        if b["state"] == "run" and b["title"] in ("지금", "전체 스캔", "매일 새벽 스캔"):
+            return "스캔 중" + (f" · 약 {round(b['progress'])}%" if b["progress"] is not None else "")
+    return ""
+
+
+def _refresh(entry, ttl):
     key = str(entry.get("name"))
     with _lock:
         c = _cache.setdefault(key, {"ts": 0, "data": None, "busy": None})
-        if c["busy"] is None and time.time() - c["ts"] > TTL:
+        if c["busy"] is None and time.time() - c["ts"] > ttl:
             c["busy"] = ev = threading.Event()
 
             def go():
@@ -253,7 +266,12 @@ def get(entry):
                     c.update(ts=time.time(), data=data, busy=None)
                 ev.set()
             threading.Thread(target=go, daemon=True).start()
-        ev = c["busy"]
+    return c
+
+
+def get(entry):
+    c = _refresh(entry, TTL)
+    ev = c["busy"]
     if ev is not None:
         ev.wait(FIRST_WAIT if c["data"] is None else 2)
     return c["data"] or {"ok": False, "error": "조회하는 중이에요. 잠시 뒤 다시 보여 드릴게요"}

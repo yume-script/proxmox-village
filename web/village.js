@@ -499,6 +499,8 @@ function buildResidents(top, appsData) {
       _home: a.home === "outside" ? "outside" : "",       // outside: 평소 외곽에서 지내는 주민(크론 등)
       _schedule: (typeof a.schedule === "string") ? a.schedule : "",
       _cron: (a.cron && typeof a.cron === "object") ? a.cron : null,   // 서버가 기억하는 지금 도는 개수·마지막 보고
+      _guest: !!a.guest,
+      _busyNote: (typeof a.busy_note === "string") ? a.busy_note : "",   // 지금 하는 일(예: 스캔 중 · 약 31%)
       _hasScan: !!a.has_scan,                             // 창에 [스캔] 탭 (Plex·샤이니)
       _canRun: !!a.can_run,                               // 크론 주민: 프로필에 [수동 실행] 버튼
       _hue: (a.hue != null) ? a.hue : hashHue(a.name),
@@ -516,7 +518,7 @@ function buildResidents(top, appsData) {
       _liveTitle: (typeof a.live_title === "string") ? a.live_title : "",  // 재생 중 제목(뱃지에 덧붙임)
       _goto: (a.goto && a.goto.to)                        // status.goto → 소스에 따라 대상 주민에게 이동/방문
         ? { to: String(a.goto.to), mode: (a.goto.mode === "visit" ? "visit" : "beside") } : null,
-      _state: effState(a.running, a.cpu_percent, a.live),
+      _state: effState(a.running, a.cpu_percent, a.live || !!a.busy_note),
       _prio: 0,
     };
     // guest: 서버 자체(컨테이너·호스트)를 나타내는 주민 — top 의 구역별 CPU(서버 전체 대비 %)로 상태를 정한다.
@@ -1919,14 +1921,18 @@ function drawResident(v, now) {
   // 띄운다 — CPU 가 바빠도(인덱싱·웹서버 등) 재생이 아니면 안 뜸. live 추적이 없는 앱은
   // 예전처럼 활동(바쁨) 중일 때 담당 화면/아이콘을 띄운다(예: 📺, ☁️).
   let topY = y - 2 * SCALE;
-  if (u._overlay && (u._hasLive ? u._live : (st === "busy" || st === "hot"))) {
+  const working = st === "busy" || st === "hot";
+  if (u._overlay && (u._hasLive ? u._live : working)) {
     // 실제 재생 중이고 제목이 있으면 '재생중 · <제목>'으로 보여 준다(길면 줄임).
-    let ov = u._overlay;
+    let ov = u._overlay.label ? u._overlay : { icon: u._overlay.icon, label: "일하는 중" };
     if (u._live && u._liveTitle) {
       const t = u._liveTitle.length > 30 ? u._liveTitle.slice(0, 29) + "…" : u._liveTitle;
       ov = { icon: u._overlay.icon, label: (u._overlay.label ? u._overlay.label + " · " : "") + t };
     }
     drawOverlay(cx, y, ov, now, v.phase);
+    topY = y - 30 * SCALE;
+  } else if ((working || u._busyNote) && !v.courier && st !== "down") {   // 정해 둔 문구가 없어도 일하는 중이면 무엇을 하는지 알린다
+    drawOverlay(cx, y, busyBadge(v, st), now, v.phase);
     topY = y - 30 * SCALE;
   }
 
@@ -1944,6 +1950,15 @@ function drawResident(v, now) {
   }
 
   drawNameplate(cx, footY + 4, u);
+}
+
+function busyBadge(v, st) {
+  const u = v.unit;
+  if (u._busyNote) return { icon: "🔎", label: u._busyNote };                 // 서버가 아는 일(스캔 등)
+  if (u._schedule || v.cronActive) return { icon: "⏰", label: "일하는 중" };
+  if (u._patrol) return { icon: "👣", label: "순찰 중" };
+  if (u._guest) return { icon: "💻", label: "CPU " + Math.round(u.cpu_percent) + "%" };
+  return st === "hot" ? { icon: "🔥", label: "매우 바쁨" } : { icon: "⚙️", label: "일하는 중" };
 }
 
 // 머리 위 작은 화면/아이콘(오버레이)

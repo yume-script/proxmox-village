@@ -327,6 +327,9 @@ def get_apps_snapshot():
                     a["schedule"] = c["schedule"][:60]
                 if scanview.enabled(c):
                     a["has_scan"] = True                         # 창에 [스캔] 탭
+                    note = scanview.note(c)                      # 머리 위 표시. 기다리지 않는다
+                    if note:
+                        a["busy_note"] = note
                     a["cid"] = cid
                 if c and c.get("type") == "cron" and (isinstance(c.get("run"), dict) or a.get("name") in cronrun.jobs()):
                     a["can_run"] = True                          # 프로필에 [수동 실행] 버튼

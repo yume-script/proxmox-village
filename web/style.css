@@ -357,3 +357,14 @@ body {
 .bg-opt img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 5px; background: #0b1220; }
 .bg-opt:hover { border-color: var(--line); }
 .bg-opt.on { border-color: var(--accent); }
+
+/* 여러 마을 배경: 마을 이동 단추 */
+.village-nav { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; max-width: calc(100% - 16px); overflow-x: auto; padding: 4px; border-radius: 12px; background: rgba(20, 28, 44, 0.82); z-index: 5; }
+.village-nav[hidden] { display: none; }
+.village-nav button { flex: none; min-height: 34px; padding: 4px 10px; border: 0; border-radius: 9px; background: transparent; color: #eaf2ff; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.village-nav button:hover { background: rgba(255, 255, 255, 0.12); }
+.village-nav button.on { background: #6b4a2b; }
+.village-nav button:focus-visible { outline: 2px solid #ffd27a; outline-offset: -2px; }
+.village-nav b { display: inline-block; min-width: 17px; margin-left: 5px; padding: 0 4px; border-radius: 9px; font-size: 11px; line-height: 17px; text-align: center; color: #1b1405; background: #f2b134; }
+.village-nav b.down { color: #fff; background: #c2410c; }
+@media (pointer: coarse) { .village-nav button { min-height: 44px; } }

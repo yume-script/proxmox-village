@@ -122,11 +122,55 @@ linkPatrol();
  * 구도가 다른 배경은 여기에 자리표를 둔다(없으면 위의 공통 배치). 좌표는 모두 마을 영역 가로·세로 %.
  *   key     끌어 둔 자리를 배경마다 따로 기억하는 이름
  *   width   마을 영역의 논리 폭, frac 배경에서 마을 영역이 차지하는 비율
+ *   by      주민을 나누는 기준(기본 _place), villages 마을 단추로 확대할 영역(마을 영역 비율)
  *   places  일터 앞마당 자리. apps.json 의 "place" 가 같은 주민이 차례로 선다
  *   free    일터가 없거나 앞마당이 찬 주민의 자리
  *   rest    외곽에서 쉬는 주민의 자리(순환로 바깥이라 0~100 을 벗어난다)
  *   patrol  순찰 길(점과 선), board 날씨판 발 위치, mail 편지 이펙트 위치
  */
+// 다섯 마을(성 + 네 귀퉁이). 마을 하나가 1500×1000, 전체가 4650×2100 인 좌표로 적고 %로 바꾼다.
+function fiveVillages() {
+  const W = 4650, H = 2100, pct = (x, y) => [x / W * 100, y / H * 100];
+  const list = [   // 왼쪽 위 자리(x, y)와 그 안의 순환로 위치(l, r, t, b), 가운데 교차점(cx, cy)
+    { key: "castle", name: "성", icon: "🏰", x: 1575, y: 550, l: 67, r: 1435, t: 52, b: 937, cx: 752, cy: 487 },
+    { key: "office", name: "관청", icon: "🏛️", x: 0, y: 0, l: 63, r: 1440, t: 102, b: 937, cx: 749, cy: 505 },
+    { key: "theater", name: "극장", icon: "🎬", x: 3150, y: 0, l: 52, r: 1440, t: 44, b: 928, cx: 748, cy: 471 },
+    { key: "library", name: "책", icon: "📚", x: 0, y: 1100, l: 90, r: 1402, t: 44, b: 931, cx: 750, cy: 464 },
+    { key: "works", name: "일터", icon: "📦", x: 3150, y: 1100, l: 48, r: 1452, t: 36, b: 955, cx: 750, cy: 492 },
+  ];
+  const spots = [[600, 705], [900, 705], [330, 450], [1170, 450], [610, 220], [890, 220], [620, 875], [880, 875], [175, 450], [1325, 450]];
+  const nodes = {}, loops = [], places = {};
+  for (const v of list) {
+    const k = v.key, at = (n, x, y) => { nodes[k + n] = pct(v.x + x, v.y + y); return k + n; };
+    places[k] = spots.map(([x, y]) => pct(v.x + (k === "works" && x === 900 ? 835 : x), v.y + y));   // 일터는 오른쪽 창고를 피해 선다
+    const c = 140, d = 42, { l, r, t, b, cx, cy } = v;
+    const T = at("T", cx, t), B = at("B", cx, b), L = at("L", l, cy), E = at("R", r, cy);
+    loops.push([T, at("a", r - c, t), at("b", r - d, t + d), at("c", r, t + c), E, at("d", r, b - c), at("e", r - d, b - d), at("f", r - c, b), B,
+      at("g", l + c, b), at("h", l + d, b - d), at("i", l, b - c), L, at("j", l, t + c), at("k", l + d, t + d), at("m", l + c, t), T]);
+    const ring = [0, 45, 90, 135, 180, 225, 270, 315].map((g) => at("o" + g, cx + 225 * Math.cos(g * Math.PI / 180), cy + 127 * Math.sin(g * Math.PI / 180)));
+    loops.push([...ring, ring[0]], [E, ring[0]], [B, ring[2]], [L, ring[4]], [T, ring[6]]);
+  }
+  const top = (x) => 250 + 48 * Math.sin((x - 1760) / 1130 * 4 * Math.PI), bottom = (x) => 1838 - 42 * Math.sin((x - 1760) / 1130 * 4 * Math.PI);
+  const node = (n, x, y) => { nodes[n] = pct(x, y); return n; };
+  const trail = (n, f, y0) => {     // 숲 앞 오솔길
+    const ids = [node(n + "in", 1690, y0)];
+    for (let x = 1760; x <= 2890; x += 113) ids.push(node(n + x, x, f(x)));
+    return [...ids, node(n + "out", 2962, y0)];
+  };
+  const n1 = node("north", 2327, 488), s1 = node("south", 2327, 1580), w1 = node("west", 749, 1045), e1 = node("east", 3898, 1040);
+  const nt = trail("nt", top, 494), st = trail("st", bottom, 1572);
+  loops.push(["officeR", nt[0], n1, nt[nt.length - 1], "theaterL"], ["libraryR", st[0], s1, st[st.length - 1], "worksL"], nt, st,
+    ["castleT", n1], ["castleB", s1], ["officeB", w1, "libraryT"], ["theaterB", e1, "worksT"], ["castleL", w1], ["castleR", e1]);
+  return {
+    test: /background-villages\./, key: "villages", label: "다섯 마을", width: 4200, frac: 0.88, side: 0.006, by: "_village",
+    villages: list.map((v) => ({ key: v.key, name: v.name, icon: v.icon, x: v.x / W, y: v.y / H, w: 1500 / W, h: 1000 / H })),
+    places, free: [],
+    rest: [[1800, 1], [1800, 0], [2850, 1], [2850, 0], [2325, 0], [2060, 0], [2590, 0], [2050, 1], [2600, 1]]
+      .map(([x, up]) => pct(x, up ? top(x) + 110 : bottom(x) - 60)).concat([1925, 2725, 2170, 2480].map((x) => pct(x, top(x) - 10)), [1930, 2190, 2460, 2720].map((x) => pct(x, bottom(x) + 85))),
+    board: { fx: 2325 / W, fy: 448 / H, k: 1.4 }, mail: { fx: 1250 / W, fy: 390 / H },
+    patrol: { nodes, loops },
+  };
+}
 const SCENES = [{
   test: /background-workshop\./, key: "workshop2", label: "일터 마을", width: 2184, frac: 0.8,
   places: {
@@ -150,7 +194,7 @@ const SCENES = [{
     loops: [["tl1", "tl2", "tl3", "t", "tr3", "tr2", "tr1", "r", "br1", "br2", "br3", "b", "bl3", "bl2", "bl1", "l", "tl1"],
       ["n", "ne", "e", "se", "s", "sw", "w", "nw", "n"], ["t", "n"], ["r", "e"], ["b", "s"], ["l", "w"]],
   },
-}];
+}, fiveVillages()];
 const PATROL_DEFAULT = { nodes: PATROL_NODES, edges: PATROL_EDGES };
 let SCENE = null;
 function applyScene(src) {
@@ -412,6 +456,7 @@ function visibleWorldRect() {
   // 현재 화면에 보이는 월드(배경) 좌표 영역 — 배경 밖은 잘라낸다.
   // 주민은 '마을 영역'과 '화면에 보이는 영역'의 교집합 안에만 배치(외곽은 비워 둔다).
   const vw = BGW * VILLAGE_FRAC, vh = BGH * VILLAGE_FRAC;
+  if (SCENE && SCENE.villages) return { left: VX, top: VY, right: VX + vw, bottom: VY + vh };   // 여러 마을: 안 보이는 마을의 주민도 제자리에
   return {
     // 확대/축소·이동과 무관하게 '기본 화면(ZOOM 1)' 기준 — 확대해도 주민 자리가 바뀌지 않는다.
     left: Math.max(VX, (-BASE_OFFX) / BASE_SCALE),
@@ -451,7 +496,7 @@ function assignPlaces() {
   const list = Array.from(residents.values()).filter((v) => v.unit && v.unit._app && !v.unit._patrol)
     .sort((a, b) => (a.unit._home === "outside") - (b.unit._home === "outside") || a.slot - b.slot);
   for (const v of list) {
-    const g = Object.prototype.hasOwnProperty.call(range, v.unit._place) ? range[v.unit._place] : null;
+    const g = Object.prototype.hasOwnProperty.call(range, v.unit[SCENE.by || "_place"]) ? range[v.unit[SCENE.by || "_place"]] : null;
     let i = g ? g[0] : 0;
     while (g && i < g[1] && used.has(i)) i++;
     if (g && i < g[1]) take(v, i); else rest.push(v);
@@ -591,7 +636,7 @@ function buildResidents(top, appsData) {
       _home: a.home === "outside" ? "outside" : "",       // outside: 평소 외곽에서 지내는 주민(크론 등)
       _schedule: (typeof a.schedule === "string") ? a.schedule : "",
       _cron: (a.cron && typeof a.cron === "object") ? a.cron : null,   // 서버가 기억하는 지금 도는 개수·마지막 보고
-      _guest: !!a.guest, _place: a.place || "",
+      _guest: !!a.guest, _place: a.place || "", _village: a.village || "",
       _busyNote: (typeof a.busy_note === "string") ? a.busy_note : "",   // 지금 하는 일(예: 스캔 중 · 약 31%)
       _hasScan: !!a.has_scan,                             // 창에 [스캔] 탭 (Plex·샤이니)
       _canRun: !!a.can_run,                               // 크론 주민: 프로필에 [수동 실행] 버튼
@@ -768,6 +813,8 @@ function buildResidents(top, appsData) {
     const b = (v.unit._base || v.unit._name || "").toLowerCase();
     if (b && !nameIndex.has(b)) nameIndex.set(b, v.unit._vk);
   }
+
+  updateVillageNav();
 
   // status.goto(mode:"beside"): 소스에 따라 대상 주민 '옆'에 서도록 자리를 잡는다.
   // (대상 위치가 모두 정해진 뒤 + 이름 색인이 만들어진 뒤에 적용)
@@ -1765,7 +1812,62 @@ function zoomStep(dir, ax, ay) {
   zoomTo(z, ax, ay);
 }
 function zoomReset() { ZOOM = 1; CAMX = CAMY = null; applyView(); }
+/* ---------- 여러 마을: 단추로 오가기 ---------- */
+function villageRect(a) {
+  const vw = BGW * VILLAGE_FRAC, vh = BGH * VILLAGE_FRAC;
+  return { x: VX + a.x * vw, y: VY + a.y * vh, w: a.w * vw, h: a.h * vh };
+}
+function villageAt(wx, wy) {
+  return ((SCENE && SCENE.villages) || []).find((a) => { const r = villageRect(a); return wx >= r.x && wx <= r.x + r.w && wy >= r.y && wy <= r.y + r.h; }) || null;
+}
+let viewTween = 0;
+function focusVillage(key) {
+  const a = ((SCENE && SCENE.villages) || []).find((x) => x.key === key);
+  const vw = BGW * VILLAGE_FRAC, vh = BGH * VILLAGE_FRAC, run = ++viewTween;
+  const r = a ? villageRect(a) : { x: VX, y: VY, w: vw, h: vh };
+  const to = { x: r.x + r.w / 2, y: r.y + r.h / 2, z: a ? Math.min(Wc / r.w, Hc / r.h) / BASE_SCALE : 1 };
+  const from = { x: (Wc / 2 - OFFX) / SCALE, y: (Hc / 2 - OFFY) / SCALE, z: ZOOM }, t0 = performance.now(), ms = CALM.matches ? 1 : 420;
+  const step = (now) => {
+    if (run !== viewTween || pan || pinch) return;      // 도중에 사람이 움직이면 멈춘다
+    const p = Math.min(1, Math.max(0, (now - t0) / ms)), e = p * p * (3 - 2 * p);
+    if (p >= 1 && !a) { zoomReset(); return; }
+    ZOOM = from.z * Math.pow(to.z / from.z, e);
+    CAMX = from.x + (to.x - from.x) * e; CAMY = from.y + (to.y - from.y) * e;
+    applyView();
+    if (p < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+// 단추에 그 마을의 바쁜 주민 수와 멈춘 주민 수를 붙인다.
+let villageNavHtml = "";
+function updateVillageNav() {
+  const nav = document.getElementById("village-nav");
+  if (!nav) return;
+  const list = (SCENE && SCENE.villages) || [];
+  nav.hidden = !list.length;
+  if (!list.length) return;
+  const n = {};
+  for (const v of residents.values()) {
+    const u = v.unit, c = u && (n[u._village] = n[u._village] || { busy: 0, down: 0 });
+    if (!c) continue;
+    if (u._state === "down") c.down++;
+    else if (u._state === "busy" || u._state === "hot" || u._busyNote) c.busy++;
+  }
+  const here = ZOOM > 1.3 || Wc < Hc ? villageAt((Wc / 2 - OFFX) / SCALE, (Hc / 2 - OFFY) / SCALE) : null;
+  const html = [{ key: "", name: "전체", icon: "🗺️" }, ...list].map((a) => {
+    const c = n[a.key] || { busy: 0, down: 0 }, on = (here ? here.key : "") === a.key;
+    const say = `${a.name}${c.busy ? `, 일하는 주민 ${c.busy}명` : ""}${c.down ? `, 멈춘 주민 ${c.down}명` : ""}`;
+    return `<button data-key="${a.key}" class="${on ? "on" : ""}" aria-pressed="${on}" aria-label="${say}" title="${say}">${a.icon} ${a.name}`
+      + (a.key && c.busy ? `<b class="busy">${c.busy}</b>` : "") + (a.key && c.down ? `<b class="down">${c.down}</b>` : "") + "</button>";
+  }).join("");
+  if (html !== villageNavHtml) { villageNavHtml = html; nav.innerHTML = html; }
+}
+document.getElementById("village-nav").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (b) { closePanel(); focusVillage(b.dataset.key); }
+});
 function updateZoomUi() {
+  updateVillageNav();
   const lab = document.getElementById("zoom-level");
   if (!lab) return;
   lab.textContent = Math.round(ZOOM * 100) + "%";
@@ -1798,6 +1900,9 @@ function resize() {
 const sx = (x) => OFFX + x * SCALE;
 const sy = (y) => OFFY + y * SCALE;
 
+// 글자 배율. 여러 마을을 한눈에 볼 때는 주민이 작아져도 글자는 읽을 만한 크기를 지킨다.
+function textScale() { return Math.max(SCENE && SCENE.villages ? 0.66 : 0, Math.min(SCALE, 1.6)); }
+
 /* ---------- 그리기 ---------- */
 function draw(now) {
   ctx.clearRect(0, 0, Wc, Hc);
@@ -1826,8 +1931,9 @@ function drawWeatherBoard(dark) {
   const W = 200, H = 84, LEG = 24, at = weatherWorld(), w = WEATHER;
   // 좁은 화면(휴대폰)에서 왼쪽이 잘리면, 오른쪽 끝은 그대로 두고 보이는 폭에 맞춰 줄인다.
   const right = at.x + W / 2;
-  const k = Math.max(0.6, Math.min(1, (right - visibleWorldRect().left - 8) / W));
+  let k = Math.max(0.6, Math.min(1, (right - visibleWorldRect().left - 8) / W));
   at.x = right - W * k / 2;
+  if (SCENE && SCENE.board.k) { k = SCENE.board.k; at.x = weatherWorld().x; }
   const font = (px, bold) => `${bold ? "bold " : ""}${px}px -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Apple Color Emoji", sans-serif`;
   ctx.save();
   ctx.translate(sx(at.x), sy(at.y));
@@ -1893,7 +1999,7 @@ function drawMailFx(now) {
   const bob = Math.sin(now / 210) * 3 * SCALE;
   const ey = by - 20 * SCALE - 34 * SCALE * rise + bob;
   const pop = 0.7 + 0.3 * Math.min(1, p / 0.16);
-  const fs = Math.round(22 * Math.min(SCALE, 1.6) * pop);
+  const fs = Math.round(22 * textScale() * pop);
   ctx.globalAlpha = alpha;
   ctx.font = `${fs}px -apple-system, "Apple Color Emoji", "Segoe UI Emoji", sans-serif`;
   ctx.fillText("✉️", bx, ey);
@@ -1909,7 +2015,7 @@ function drawMailFx(now) {
       const s = 13 * SCALE * (0.6 + 0.4 * tw);
       ctx.drawImage(spark, px2 - s / 2, py2 - s / 2, s, s);
     } else {
-      ctx.font = `${Math.round(12 * Math.min(SCALE, 1.6))}px sans-serif`;
+      ctx.font = `${Math.round(12 * textScale())}px sans-serif`;
       ctx.fillText("✨", px2, py2);
     }
   }
@@ -1937,7 +2043,7 @@ function drawTransfers(now) {
     const x = from.x + (to.x - from.x) * ease;
     const lift = Math.sin(Math.PI * p) * 46 * SCALE;                      // 포물선
     const y = from.y + (to.y - from.y) * ease - lift;
-    const fs = Math.round(21 * Math.min(SCALE, 1.6));
+    const fs = Math.round(21 * textScale());
     ctx.save();
     ctx.globalAlpha = p < 0.12 ? p / 0.12 : (p > 0.88 ? (1 - p) / 0.12 : 1);
     ctx.font = `${fs}px -apple-system, "Apple Color Emoji", sans-serif`;
@@ -2009,7 +2115,7 @@ function drawResident(v, now) {
 
   // 심부름 중 '자료를 들고 가는' 아이콘: 진행 방향 손 높이에서 살짝 흔들린다.
   if (v.courier && ep.moving) {
-    const fs = Math.round(17 * Math.min(SCALE, 1.6));
+    const fs = Math.round(17 * textScale());
     const carry = Math.sin(now * 0.02 + v.phase) * 2 * SCALE;
     ctx.save();
     ctx.globalAlpha = fade;
@@ -2066,7 +2172,7 @@ function busyBadge(v, st) {
 
 // 머리 위 작은 화면/아이콘(오버레이)
 function drawOverlay(cx, spriteTopY, ov, now, phase) {
-  const fs = Math.round(17 * Math.min(SCALE, 1.6));
+  const fs = Math.round(17 * textScale());
   const padX = 7, padY = 4;
   ctx.save();
   ctx.font = `${fs}px -apple-system, "Apple Color Emoji", "Apple SD Gothic Neo", sans-serif`;
@@ -2089,7 +2195,7 @@ function drawArrival(cx, baseY, arr, now) {
   const life = arr.until - now, elapsed = ARRIVE_MS - life;
   const pop = elapsed < 260 ? 0.6 + 0.4 * (elapsed / 260) : 1;
   const a = life < 500 ? Math.max(0, life / 500) : 1;
-  const fs = Math.round(20 * Math.min(SCALE, 1.6) * pop);
+  const fs = Math.round(20 * textScale() * pop);
   const rise = Math.min(1, elapsed / 300) * 6 * SCALE;
   ctx.save();
   ctx.globalAlpha = a;
@@ -2100,11 +2206,12 @@ function drawArrival(cx, baseY, arr, now) {
 }
 
 function drawNameplate(cx, topY, u) {
-  const label = `${typeIcon(u._type)} ${u._name}`;
-  ctx.font = `${Math.max(11, Math.round(13 * Math.min(SCALE, 1.6)))}px -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
-  const padX = 9, dotR = 4, gap = 7;
+  const far = !!(SCENE && SCENE.villages) && SCALE < 0.6;      // 멀리서 볼 때는 이름만 작게
+  const label = far ? u._name : `${typeIcon(u._type)} ${u._name}`;
+  ctx.font = `${Math.max(11, Math.round(13 * textScale()))}px -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
+  const padX = far ? 5 : 9, dotR = far ? 3 : 4, gap = far ? 4 : 7;
   const tw = ctx.measureText(label).width;
-  const w = padX * 2 + dotR * 2 + gap + tw, h = 22;
+  const w = padX * 2 + dotR * 2 + gap + tw, h = far ? 17 : 22;
   const x = cx - w / 2, y = topY;
   const g = ctx.createLinearGradient(0, y, 0, y + h);
   g.addColorStop(0, "#6b4a2b"); g.addColorStop(1, "#4a3220");
@@ -2233,7 +2340,13 @@ canvas.addEventListener("click", (e) => {
   const r = canvas.getBoundingClientRect();
   const mx = e.clientX - r.left, my = e.clientY - r.top;
   const v = hitTest(mx, my);
-  if (!v) { if (onWeatherBoard(mx, my)) openWeather(); else closePanel(); return; }
+  if (!v) {
+    if (onWeatherBoard(mx, my)) { openWeather(); return; }
+    const at = panel.hidden && ZOOM < 1.3 ? villageAt(toWorldX(mx), toWorldY(my)) : null;
+    closePanel();
+    if (at) focusVillage(at.key);          // 전체 보기에서 마을을 누르면 그 마을로
+    return;
+  }
   openResident(v);
 });
 // 더블클릭: 그 캐릭터를 자동 배치로 되돌린다(저장된 위치 삭제).

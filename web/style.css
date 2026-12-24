@@ -386,3 +386,11 @@ body {
 .village-nav b.busy { color: #1b1405; background: #f2b134; }
 .village-nav b.down { color: #fff; background: #c2410c; }
 @media (pointer: coarse) { .village-nav button { min-height: 44px; } }
+
+/* 프로필의 친밀도 */
+.bonds { margin: 10px 0; font-size: 13px; }
+.bond { margin-top: 5px; }
+.bond .hearts { color: #e0567a; letter-spacing: 1px; }
+.bond .hearts i { font-style: normal; opacity: .25; }
+.bond small { opacity: .7; }
+.bond .memo { opacity: .75; padding-left: 12px; font-size: 12px; }

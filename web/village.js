@@ -124,7 +124,7 @@ linkPatrol();
  *   width   마을 영역의 논리 폭, frac 배경에서 마을 영역이 차지하는 비율
  *   places  일터 앞마당 자리. apps.json 의 "place" 가 같은 주민이 차례로 선다
  *   free    일터가 없거나 앞마당이 찬 주민의 자리
- *   rest    외곽에서 쉬는 주민의 자리(0~100 을 벗어나면 마을 밖)
+ *   rest    외곽에서 쉬는 주민의 자리(순환로 바깥이라 0~100 을 벗어난다)
  *   patrol  순찰 길(점과 선), board 날씨판 발 위치, mail 편지 이펙트 위치
  */
 const SCENES = [{
@@ -137,8 +137,9 @@ const SCENES = [{
     plaza: [[45.5, 67], [54.5, 67], [39.3, 60.5], [60.7, 60.5], [41.5, 46], [58.5, 46], [50, 28]],
   },
   free: [[50, 82], [50, 14], [4, 50], [96, 50]],
-  rest: [[7.5, 20], [93.5, 19], [45.5, 17], [35.5, 94], [42.5, 94], [55.5, 94], [6.5, 60], [94.5, 59], [43.5, 31], [61.5, 95.5],   // 쉬는 주민: 구석 잔디
-    [-5, 30], [105, 30], [-5, 48], [105, 48], [-5, 66], [105, 66], [-5, 84], [105, 84]],
+  side: 0.075,      // 외곽 = 순환로와 숲 사이 풀밭. 양옆에 이만큼(마을 폭 대비) 항상 보이게 한다
+  rest: [[-3.7, 16], [103.7, 16], [-3.7, 30], [103.7, 30], [-3.7, 44], [103.7, 44], [-3.7, 58], [103.7, 58], [-3.7, 72], [103.7, 72],
+    [103.7, 86], [103.7, 99], [-3.7, 86], [-3.7, 99], [20, 105], [35, 105], [65, 105], [80, 105]],
   board: { fx: 0.587, fy: 0.21 }, mail: { fx: 0.2, fy: 0.7 },
   patrol: {
     nodes: {
@@ -436,7 +437,14 @@ function sceneSpots() {
 }
 // 일터가 정해진 주민을 그 앞마당 자리로 보낸다. 나머지는 빈 자리 → 남는 앞마당 순서로 선다.
 // 서버가 준 번호 순서로 나눠 주므로 어느 화면에서 열어도 같은 자리다.
-const restRank = (v) => (!v.unit._app ? 2 : v.unit._home === "outside" ? 0 : 1);   // 예약 주민 → 내보낸 주민 → 프로세스
+// 외곽에서 쉬는 주민에게 한 자리씩: 예약 주민(일하러 와 있어도 번호를 지킨다) → 내보낸 순서 → 프로세스
+function assignRest() {
+  const sent = Array.from(outside.keys());
+  const rank = (v) => (v.unit._app && v.unit._home === "outside" ? -1 : outside.has(v.unit._vk) ? sent.indexOf(v.unit._vk) : 1e6);
+  Array.from(residents.values()).filter((v) => v.unit && !v.unit._patrol && (v.unit._home === "outside" || !v.unit._app || outside.has(v.unit._vk)))
+    .sort((a, b) => rank(a) - rank(b) || (a.unit._vk < b.unit._vk ? -1 : 1))
+    .forEach((v, n) => { v.restN = n; });
+}
 function assignPlaces() {
   const { spots, range, free } = sceneSpots(), used = new Set(), rest = [];
   const take = (v, i) => { v.slot = i; used.add(i); };
@@ -449,10 +457,7 @@ function assignPlaces() {
     if (g && i < g[1]) take(v, i); else rest.push(v);
   }
   const left = spots.map((_, i) => (i + free) % spots.length).filter((i) => !used.has(i));
-  // 외곽에서 쉬는 주민은 이름 순서로 한 자리씩(예약 주민은 일하러 와 있어도 번호를 지킨다)
-  Array.from(residents.values()).filter((v) => v.unit && !v.unit._patrol && (v.unit._home === "outside" || !v.unit._app || outside.has(v.unit._vk)))
-    .sort((a, b) => restRank(a) - restRank(b) || (a.unit._vk < b.unit._vk ? -1 : 1))
-    .forEach((v, n) => { v.restN = n; });
+  assignRest();
   rest.forEach((v, n) => { v.slot = n < left.length ? left[n] : spots.length + n - left.length; });
 }
 function buildSlots() {
@@ -741,7 +746,7 @@ function buildResidents(top, appsData) {
   for (const [vk, v] of residents) {
     if (v.unit && v.unit._patrol) { const p = patrolAdvance(v, 0); v.wx = p.wx; v.wy = p.wy; continue; }
     const ex = outside.get(vk);
-    if (ex) { const p = SCENE ? outsideTarget(v) : ex; v.wx = p.wx; v.wy = p.wy; continue; }   // 외곽에 나가 있으면 그 자리 유지
+    if (ex) { const p = SCENE || (!ex.wx && !ex.wy) ? outsideTarget(v) : ex; v.wx = p.wx; v.wy = p.wy; continue; }   // 외곽에 나가 있으면 그 자리 유지
     // host top 프로세스로 자동 생성된 주민(=앱 아님)은 늘 마을 외곽 띠에만 머문다.
     if (!v.unit._app) { const to = outsideTarget(v); v.wx = to.wx; v.wy = to.wy; continue; }
     // 외곽이 집인 주민(크론 등): 일하는 중(cronActive)이 아니면 외곽에 머문다.
@@ -1101,8 +1106,12 @@ function courierToMailbox(v, now) {
 function sendOutside(v) {
   if (!v || !v.unit) return;
   v.courier = null;                       // 심부름 중이면 취소하고 밖으로
+  outside.set(v.unit._vk, { wx: 0, wy: 0 });
+  if (SCENE) assignRest();
   const to = outsideTarget(v);
-  outside.set(v.unit._vk, { wx: to.wx, wy: to.wy }); saveOutside();
+  // 자리표가 있는 배경의 좌표는 다른 배경에 맞지 않으므로 0,0(자리는 배경이 정함)으로 남긴다
+  if (!SCENE) outside.set(v.unit._vk, { wx: to.wx, wy: to.wy });
+  saveOutside();
   startMove(v, to, 210);                  // 천천히 걸어 나감
   updateOutsidePill();
 }
@@ -1779,7 +1788,7 @@ function resize() {
   // (그만큼 양옆은 외곽 풀밭이 보인다. 세로로 긴 화면은 예전처럼 좌우를 잘라 채운다.)
   BASE_SCALE = Math.min(Math.max(Wc / vw, Hc / vh), Hc / (vh * 1.08));
   // 자리표가 있는 배경은 가로 화면에서 마을 전체가 꼭 맞게 보인다(배경 밖 빈 곳은 생기지 않게).
-  if (SCENE && Wc > Hc) BASE_SCALE = Math.max(Math.min(Wc / vw, Hc / vh), Wc / BGW, Hc / BGH);
+  if (SCENE && Wc > Hc) BASE_SCALE = Math.max(Math.min(Wc / (vw * (1 + 2 * SCENE.side)), Hc / vh), Wc / BGW, Hc / BGH);
   BASE_OFFX = Wc / 2 - (VX + vw / 2) * BASE_SCALE;   // 마을 중심을 화면 중심에
   BASE_OFFY = Hc / 2 - (VY + vh / 2) * BASE_SCALE;
   applyView();  // 현재 확대 단계·이동 위치를 새 화면 크기에 맞춰 다시 적용

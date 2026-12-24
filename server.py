@@ -1034,7 +1034,8 @@ def run_cron(cid):
         return {"ok": False, "error": "예약 작업 주민이 아니에요"}
     name, run = str(data.get("name") or ""), data.get("run")
     run = run if isinstance(run, dict) else {}
-    res = [_run_cron_here(name)]
+    # 호스트에서만 도는 일이면 이 서버의 crontab 은 보지 않는다
+    res = [] if run.get("host") in HOST_RUN_VERBS and name not in cronrun.jobs() else [_run_cron_here(name)]
     if run.get("peers") is True:
         for url in APP_PEERS:
             r = _peer_post_json(url, "/api/cron/run", {"name": name}, 40)
@@ -1047,7 +1048,7 @@ def run_cron(cid):
     return {"ok": any(r["ok"] for r in res), "results": res}
 
 
-HOST_RUN_VERBS = ("run-logclean",)      # 호스트 village-ctl.sh 가 받는 수동 실행 명령
+HOST_RUN_VERBS = ("run-logclean", "run-albumzip")      # 호스트 village-ctl.sh 가 받는 수동 실행 명령
 
 
 def _run_cron_here(name):

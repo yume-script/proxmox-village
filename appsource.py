@@ -155,7 +155,9 @@ def load_apps(path):
                      # 자동 업데이트(updater.py) 설정 — 서버 전용, 브라우저로 내보내지 않는다.
                      "update": pick("update"),
                      # 크론 주민 수동 실행 범위(cronrun.py) — 서버 전용
-                     "run": e.get("run")})
+                     "run": e.get("run"),
+                     # scan — 창의 [스캔] 탭 (scanview.py)
+                     "scan": e.get("scan")})
     return apps
 
 

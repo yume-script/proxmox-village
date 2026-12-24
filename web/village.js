@@ -499,6 +499,7 @@ function buildResidents(top, appsData) {
       _home: a.home === "outside" ? "outside" : "",       // outside: 평소 외곽에서 지내는 주민(크론 등)
       _schedule: (typeof a.schedule === "string") ? a.schedule : "",
       _cron: (a.cron && typeof a.cron === "object") ? a.cron : null,   // 서버가 기억하는 지금 도는 개수·마지막 보고
+      _hasScan: !!a.has_scan,                             // 창에 [스캔] 탭 (Plex·샤이니)
       _canRun: !!a.can_run,                               // 크론 주민: 프로필에 [수동 실행] 버튼
       _hue: (a.hue != null) ? a.hue : hashHue(a.name),
       _app: true, running: !!a.running, instances: a.instances || 0, _host: a.host || "",
@@ -2328,19 +2329,23 @@ function openResident(v) {
   selectedVk = u._vk;
   const hasChat = u._hasChat && u._cid != null;
   const hasStatus = u._hasStatus && u._cid != null;
-  if (hasChat || hasStatus) {
+  const hasScan = u._hasScan && u._cid != null;
+  if (hasChat || hasStatus || hasScan) {
     const statusTab = u._statusKind === "mcp" ? "🔌 MCP" : "📡 상태";
     panelBody.innerHTML =
       `<div class="ptabs">
          <button class="ptab active" type="button" data-pane="profile">프로필</button>
          ${hasStatus ? `<button class="ptab" type="button" data-pane="status">${statusTab}</button>` : ""}
+         ${hasScan ? `<button class="ptab" type="button" data-pane="scan">🔎 스캔</button>` : ""}
          ${hasChat ? `<button class="ptab" type="button" data-pane="chat">💬 대화</button>` : ""}
        </div>
        <div class="ppane" id="pane-profile"><div id="pinfo">${panelInfoHtml(u)}</div></div>
        ${hasStatus ? `<div class="ppane" id="pane-status" hidden></div>` : ""}
+       ${hasScan ? `<div class="ppane" id="pane-scan" hidden></div>` : ""}
        ${hasChat ? `<div class="ppane" id="pane-chat" hidden></div>` : ""}`;
     appendResidentActions(v, document.getElementById("pane-profile"));
     if (hasStatus) appendResidentStatus(v, document.getElementById("pane-status"));
+    if (hasScan) appendResidentScan(v, document.getElementById("pane-scan"));
     if (hasChat) appendResidentChat(v, document.getElementById("pane-chat"));
     wirePanelTabs();
   } else {
@@ -2373,7 +2378,7 @@ function wirePanelTabs() {
   for (const t of tabs) t.addEventListener("click", () => {
     const pane = t.getAttribute("data-pane");
     for (const x of tabs) x.classList.toggle("active", x === t);
-    for (const name of ["profile", "status", "chat"]) {
+    for (const name of ["profile", "status", "scan", "chat"]) {
       const el = document.getElementById("pane-" + name);
       if (el) el.hidden = pane !== name;
     }
@@ -2477,6 +2482,37 @@ function appendResidentStatus(v, container) {
   load();
   stopStatusPoll();
   statusTimer = setInterval(load, Math.max(2, u._statusRefresh || 6) * 1000);
+}
+
+// 스캔 현황 탭(Plex·샤이니). 탭이 보이는 동안만 10초마다 다시 묻고, 창이 바뀌면 저절로 멈춘다.
+function appendResidentScan(v, pane) {
+  const cid = v.unit._cid;
+  pane.innerHTML = `<div class="scan-body" role="status">불러오는 중…</div>`;
+  const body = pane.firstChild;
+  let busy = false;
+  const draw = (b) => {
+    const state = ["run", "warn"].includes(b.state) ? b.state : "idle";
+    const pct = b.progress == null ? null : Math.max(0, Math.min(100, Number(b.progress) || 0));
+    return `<section class="scan-block"><div class="scan-head"><span class="scan-dot ${state}"></span>${esc(b.title)}</div>`
+      + (pct == null ? "" : `<div class="meter"><span style="width:${pct}%"></span></div>`)
+      + (b.rows || []).map((r) => `<div class="kv"><span class="k">${esc(r[0])}</span><span class="v">${esc(r[1])}</span></div>`).join("")
+      + `</section>`;
+  };
+  const load = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const j = await (await fetch("/api/scan?id=" + encodeURIComponent(cid), { cache: "no-store" })).json();
+      if (j.ok) body.innerHTML = (j.blocks || []).map(draw).join("");
+      else body.textContent = "⚠ " + (j.error || "스캔 현황을 가져오지 못했습니다");
+    } catch (e) { body.textContent = "⚠ 연결 실패"; }
+    busy = false;
+  };
+  load();
+  const timer = setInterval(() => {
+    if (!pane.isConnected || panel.hidden) { clearInterval(timer); return; }
+    if (!pane.hidden) load();
+  }, 10000);
 }
 
 // litellm 대화창. chat 설정이 있는 주민만. 대화 내역은 cid 별로 세션 동안 유지.

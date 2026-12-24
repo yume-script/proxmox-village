@@ -365,6 +365,7 @@ body {
 .village-nav button:hover { background: rgba(255, 255, 255, 0.12); }
 .village-nav button.on { background: #6b4a2b; }
 .village-nav button:focus-visible { outline: 2px solid #ffd27a; outline-offset: -2px; }
-.village-nav b { display: inline-block; min-width: 17px; margin-left: 5px; padding: 0 4px; border-radius: 9px; font-size: 11px; line-height: 17px; text-align: center; color: #1b1405; background: #f2b134; }
+.village-nav b { display: inline-block; min-width: 17px; margin-left: 5px; padding: 0 4px; border-radius: 9px; font-size: 11px; line-height: 17px; text-align: center; color: #1b2333; background: #c9d4e8; }
+.village-nav b.busy { color: #1b1405; background: #f2b134; }
 .village-nav b.down { color: #fff; background: #c2410c; }
 @media (pointer: coarse) { .village-nav button { min-height: 44px; } }

@@ -34,6 +34,7 @@ Proxmox 호스트에서 지금 돌고 있는 "프로세스"를 마을 주민으�
   PROXMOX_VILLAGE_STATUS_TIMEOUT 상태(MCP/HTTP) 조회 제한 초 (기본 6)
   PROXMOX_VILLAGE_CHAT_TIMEOUT   litellm 응답 제한 초 (기본 60)
 """
+import base64
 import hmac
 import ipaddress
 import json
@@ -549,13 +550,35 @@ def _ingest_gas(items):
             say = f"{title} — {text}"
         elif text:
             say = text
-        good.append({"say": say, "link": link, "source": source})
+        good.append({"say": say, "link": link, "source": source, "title": title, "text": text})
         if len(good) >= MAIL_MAX_ITEMS:
             break
     for g in good:
         add_event({"from": GAS_NAME, "to": MAIL_CHAIR, "kind": "gas_report", "icon": "📡",
                    "say": g["say"], "reply": "", "link": g["link"], "source": g["source"]})
+        _gas_autorun(g)
     return len(good)
+
+
+def _gas_autorun(g):
+    """"다운로드 완료 (총 N장)" 보고면 그 앨범만 압축하도록 호스트에 맡긴다.
+    apps.json 주민의 run: {"host": "run-albumzip", "gas": "<보고의 source 앞부분>"} 이 있을 때만. source 는 "<이름> / <분류>"."""
+    m = re.match(r"다운로드 완료 \(총 (\d{1,5})장", g["text"])
+    name, sep, category = (x.strip() for x in g["source"].partition(" / "))
+    if not (m and sep and category and g["title"]) or "/" in category + g["title"]:
+        return
+    who = next((e.get("name") for e in _load_apps_cfg()
+                if isinstance(e.get("run"), dict) and e["run"].get("host") == "run-albumzip" and e["run"].get("gas") == name), None)
+    if not who or not _ssh_target():
+        return
+    b64 = base64.urlsafe_b64encode(f"{category}/{g['title']}".encode()).decode().rstrip("=")
+
+    def go():
+        ok, out = _ops_ssh_run(_ssh_target(), f"run-albumzip {m.group(1)} {b64}")
+        if not ok and "already" not in out:
+            add_event({"from": who, "to": MAIL_CHAIR, "kind": "cron_done", "icon": "⚠️",
+                       "say": "받은 앨범의 압축을 시작하지 못했어요. [수동 실행]으로 다시 할 수 있어요.", "reply": ""})
+    threading.Thread(target=go, daemon=True).start()
 
 
 # ---------------------------------------------------------------------------

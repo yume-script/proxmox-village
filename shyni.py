@@ -6,11 +6,13 @@ Shyni(설정 > 웹훅) → POST /api/shyni?token=… → 여기 메모리에만 
   PROXMOX_VILLAGE_SHYNI_TOKEN    웹훅 토큰 (비우면 기능 꺼짐)
   PROXMOX_VILLAGE_SHYNI_URL      Shyni 주소 (기본 http://127.0.0.1:8000)
   PROXMOX_VILLAGE_SHYNI_SKIP     제목을 숨길 보관함 이름의 일부, 쉼표로 (기본 "🔞,성인")
+  PROXMOX_VILLAGE_SHYNI_CONTAINER  접속자 수를 물을 도커 컨테이너 (기본 shyni, "off" 면 세지 않음)
   PROXMOX_VILLAGE_SHYNI_SCANLOG  스캔 기록 파일 (기본 /var/log/shyni-scan.log)
 """
 import json
 import os
 import re
+import subprocess
 import threading
 import time
 import urllib.request
@@ -20,16 +22,20 @@ TOKEN = os.getenv("PROXMOX_VILLAGE_SHYNI_TOKEN", "").strip()
 URL = (os.getenv("PROXMOX_VILLAGE_SHYNI_URL", "").strip() or "http://127.0.0.1:8000").rstrip("/")
 SKIP = [s.strip().lower() for s in os.getenv("PROXMOX_VILLAGE_SHYNI_SKIP", "🔞,성인").split(",") if s.strip()]
 SCANLOG = os.getenv("PROXMOX_VILLAGE_SHYNI_SCANLOG", "").strip() or "/var/log/shyni-scan.log"
+CONTAINER = os.getenv("PROXMOX_VILLAGE_SHYNI_CONTAINER", "").strip() or "shyni"
 BODY_MAX = 1_000_000
 MAX_SESSIONS = 50
 GRACE = 3600             # 남은 재생 시간이 지나고도 '끝' 소식이 없을 때 더 기다리는 초
 UNKNOWN_TTL = 6 * 3600   # 길이를 모르거나 멈춰 둔 재생을 지우는 시간
 HEALTH_SEC = 20
+USERS_SEC = 60           # 접속자 수를 다시 묻는 간격
+ONLINE_MIN = 10          # 로그인한 화면을 이 시간(분) 안에 열었으면 접속 중으로 본다
 
 _lock = threading.Lock()
 _sessions = {}           # 기기 -> {"title", "state", "until"}
 _last = {"title": "", "ts": 0}
 _health = {"ts": 0, "ok": False, "version": ""}
+_users = {"ts": 0, "n": 0}
 
 
 def parse_multipart(content_type, raw):
@@ -100,6 +106,25 @@ def _server(now):
     return _health["ok"], _health["version"]
 
 
+# 로그인 세션 표에서 사람 수만 센다(YMP 가 쓰는 계정 연결은 뺀다). 비밀번호는 컨테이너 안에서만 읽어 쓴다.
+_USERS_SH = """export PGPASSWORD="$(tr '\\0' '\\n' < /proc/1/environ | sed -n 's/^POSTGRES_PASSWORD=//p')"
+exec psql -h 127.0.0.1 -U shyni -d shyni -tAc "select count(distinct user_id) from sessions
+where last_active_at > now() - interval '%d min' and expires_at > now() and coalesce(app_name,'') <> 'YMPlayer'"
+""" % ONLINE_MIN
+
+
+def _online(now):
+    if CONTAINER != "off" and now - _users["ts"] > USERS_SEC:
+        n = 0
+        try:
+            r = subprocess.run(["docker", "exec", "-i", CONTAINER, "sh", "-s"], input=_USERS_SH, capture_output=True, text=True, timeout=5)
+            n = int(r.stdout.strip() or 0) if r.returncode == 0 else 0
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        _users.update(ts=now, n=n)
+    return _users["n"]
+
+
 def _when(ts):
     return time.strftime("%m-%d %H:%M", time.localtime(ts))
 
@@ -123,7 +148,7 @@ def status(now=None):
         # 재생 중인 것을 앞에, 그 안에서는 최근 것부터
         rows = sorted(reversed(list(_sessions.values())), key=lambda s: s["state"] != "재생 중")
         last = dict(_last)
-    return {"playing": sum(s["state"] == "재생 중" for s in rows),
+    return {"users": _online(now), "playing": sum(s["state"] == "재생 중" for s in rows),
             "sessions": [{"title": s["title"], "state": s["state"]} for s in rows],
             "서버": "정상" if ok else "응답 없음", "버전": ver or "모름",
             "마지막 재생": "%s (%s)" % (last["title"], _when(last["ts"])) if last["ts"] else "없음",

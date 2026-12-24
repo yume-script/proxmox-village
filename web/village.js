@@ -498,6 +498,7 @@ function buildResidents(top, appsData) {
       _charReq: a.char || "", _char: null,
       _home: a.home === "outside" ? "outside" : "",       // outside: 평소 외곽에서 지내는 주민(크론 등)
       _schedule: (typeof a.schedule === "string") ? a.schedule : "",
+      _cron: (a.cron && typeof a.cron === "object") ? a.cron : null,   // 서버가 기억하는 지금 도는 개수·마지막 보고
       _canRun: !!a.can_run,                               // 크론 주민: 프로필에 [수동 실행] 버튼
       _hue: (a.hue != null) ? a.hue : hashHue(a.name),
       _app: true, running: !!a.running, instances: a.instances || 0, _host: a.host || "",
@@ -609,8 +610,7 @@ function buildResidents(top, appsData) {
     let v = residents.get(u._vk);
     if (!v) { v = { phase: Math.random() * Math.PI * 2, appear: performance.now(), slot: null }; residents.set(u._vk, v); }
     v.unit = u;
-    if (v.cronLast) u._lastRun = `${fmtClock(v.cronLast.at)} ${v.cronLast.icon} ${v.cronLast.say}`;
-    if (u._schedule) u._cronWorking = !!v.cronActive;
+    if (u._schedule) syncCron(v);
     v.goneAt = 0;   // 다시 보이면 '사라짐 대기' 해제
   }
   // 사라진 주민 정리. 앱 수집기 주민은 멈춰도 목록에 남으므로, 빠졌다면 바로 제거.
@@ -768,8 +768,11 @@ function courierPos(v, now) {
     return { wx: tx + (hx - tx) * p, wy: ty + (hy - ty) * p, moving: true, talking: false, dir: Math.sign(hx - tx) };
   }
   v.courier = null;
+  cronLabel(v);
+  if (c.then === "outside" && v.unit._cron && v.unit._cron.working > 0) return { wx: hx, wy: hy, moving: false, talking: false, dir: 0 };   // 겹쳐 도는 일이 남음
   if (c.then === "outside") {             // 보고를 마친 크론 주민: 외곽으로 걸어 나간다
     v.cronActive = false;
+    cronLabel(v);
     v.wx = hx; v.wy = hy;                 // 실제로 서 있는 자리에서 출발
     startMove(v, outsideTarget(v), 210);
     return residentPos(v, now);
@@ -783,12 +786,38 @@ function courierPos(v, now) {
  *   kind "cron_done"  {from, say, reply, icon} → 비서에게 걸어가 결과를 보고하고, 외곽으로 나간다.
  * 시작 알림을 못 받았어도(새로고침 등) 완료 알림만으로 외곽→비서→외곽 보고가 이뤄진다.
  */
+// 서버가 아는 상태(지금 도는 개수·마지막 보고)에 맞춘다. 신호를 놓쳤거나 작업 중에 화면을 열어도 맞게 보인다.
+function syncCron(v) {
+  const u = v.unit, c = u._cron;
+  if (c && c.last) v.cronLast = { at: c.last.ts * 1000, icon: c.last.icon || "✅", say: c.last.say || "" };
+  if (c && !v.courier) {
+    const was = !!v.cronActive;
+    v.cronActive = c.working > 0;
+    if (was !== v.cronActive && u._home === "outside" && v.wx != null) startMove(v, v.cronActive ? homePos(v) : outsideTarget(v), 210);
+  }
+  cronLabel(v);
+}
+// 창의 머리글·'지금'·머리 위 표시가 같은 값을 쓰게 한다(예약 작업은 CPU 로 판단하지 않는다).
+function cronLabel(v) {
+  const u = v.unit;
+  if (!u || !u._schedule) return;
+  u._cronWorking = !!v.cronActive && (!v.courier || !!(u._cron && u._cron.working > 0));
+  u._cronReporting = !!v.courier && !u._cronWorking;
+  if (u._state !== "down") u._state = u._cronWorking || u._cronReporting ? "busy" : "sleep";
+  if (v.cronLast) u._lastRun = `${fmtWhen(v.cronLast.at)} ${v.cronLast.icon} ${v.cronLast.say}`;
+}
+function fmtWhen(ms) {   // 오늘이면 시각만, 아니면 날짜도
+  const d = new Date(ms);
+  return (d.toDateString() === new Date().toDateString() ? "" : `${d.getMonth() + 1}/${d.getDate()} `) + fmtClock(ms);
+}
 function cronStart(vk, e) {
   const v = residents.get(vk);
   if (!v || !v.unit) return;
+  if (v.unit._cron) v.unit._cron.working = Math.max(1, v.unit._cron.working || 0);
   v.cronActive = true;
   v.cronSince = Date.now();
   if (v.unit._home === "outside" || outside.has(vk)) startMove(v, homePos(v), 230);
+  cronLabel(v);
   setBubble(vk, { emoji: e.icon || "⏰", text: e.say || "일하러 왔어요!", dur: 3200 });
 }
 function cronDone(vk, e) {
@@ -796,11 +825,13 @@ function cronDone(vk, e) {
   if (!v || !v.unit) return;
   const now = performance.now();
   v.cronLast = { at: Date.now(), say: e.say || "", icon: e.icon || "✅" };
+  if (v.unit._cron) v.unit._cron.working = Math.max(0, (v.unit._cron.working || 0) - 1);   // 다음 갱신 때 서버 값으로 다시 맞는다
   const secVk = secretaryVk();
   const sec = secVk && residents.get(secVk);
   if (!sec || secVk === vk || isOutside(sec)) {     // 비서가 없으면 말풍선만 남기고 나간다
     setBubble(vk, { emoji: e.icon || "✅", text: e.say || "끝났어요!", dur: 3200 });
     v.cronActive = false;
+    cronLabel(v);
     if (v.unit._home === "outside") startMove(v, outsideTarget(v), 210);
     return;
   }
@@ -811,6 +842,7 @@ function cronDone(vk, e) {
                 reply: reportReply(e),
                 start: startAt, delivered: false, replied: false,
                 then: (v.unit._home === "outside") ? "outside" : "" };
+  cronLabel(v);
 }
 
 // G.A.S통신(앱스 스크립트 입력 접수 주민): 비서에게 걸어가 보고하고 제자리로 돌아온다.
@@ -2249,10 +2281,10 @@ function panelInfoHtml(u) {
   let rows;
   if (u._app && u._schedule) {
     rows = `
-      <div class="kv"><span class="k">일정(crontab)</span><span class="v">${esc(u._schedule)}</span></div>
-      <div class="kv"><span class="k">지금</span><span class="v">${u._cronWorking ? "⏰ 일하는 중" : "🏕 외곽에서 쉬는 중"}</span></div>
-      <div class="kv"><span class="k">최근 보고</span><span class="v">${esc(u._lastRun || "아직 없음(이 화면을 연 뒤 기준)")}</span></div>
-      <p class="sub" style="margin-top:14px">crontab 작업 주민입니다. 작업이 시작되면 마을에 들어와 일하고, 끝나면 비서에게 결과를 보고한 뒤 외곽으로 돌아갑니다.</p>`;
+      <div class="kv"><span class="k">일정</span><span class="v">${esc(u._schedule)}</span></div>
+      <div class="kv"><span class="k">지금</span><span class="v">${u._cronWorking ? "⏰ 일하는 중" : u._cronReporting ? "📨 비서에게 보고하는 중" : "🏕 외곽에서 쉬는 중"}</span></div>
+      <div class="kv"><span class="k">최근 보고</span><span class="v">${esc(u._lastRun || "아직 없음(최근 7일)")}</span></div>
+      <p class="sub" style="margin-top:14px">예약 작업 주민입니다. 작업이 시작되면 마을에 들어와 일하고, 끝나면 비서에게 결과를 보고한 뒤 외곽으로 돌아갑니다.</p>`;
   } else if (u._app) {
     rows = `
       <div class="kv"><span class="k">위치(컨테이너)</span><span class="v">${esc(u._host || "로컬")}</span></div>

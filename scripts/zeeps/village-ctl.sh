@@ -193,7 +193,7 @@ case "$CMD" in
   top) top_cpu ;;
   run-logclean)   # 이미 돌고 있으면 systemd-run 이 "already ..." 로 실패한다
     systemd-run --quiet --collect --unit=village-manual-logclean --setenv=HOME=/root --setenv=PATH=/usr/bin:/bin \
-      /usr/local/bin/village-cron "로그 청소부" /usr/local/bin/village-log-clean ;;
+      /usr/local/bin/village-cron "로그 청소부" '/usr/local/bin/village-log-clean --swap' ;;
   run-albumzip)   # 낱장 앨범을 zip 으로 묶어 드라이브에 (village-album-zip). 재생·웹에 양보하도록 낮은 순위로
     systemd-run --quiet --collect --unit=village-manual-albumzip --nice=10 -p CPUWeight=20 -p IOWeight=20 -p MemoryMax=1500M \
       --setenv=HOME=/root --setenv=PATH=/usr/bin:/bin --setenv=LANG=C.UTF-8 --setenv=VILLAGE_SAY=/usr/local/bin/village-album-zip-say \

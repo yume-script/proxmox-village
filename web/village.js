@@ -1418,9 +1418,31 @@ function headPoint(v) {
   return { x: sx(ep.wx), y: sy(ep.wy) - H_SPRITE * SCALE * charScale(v.unit && v.unit._char) * 0.92 };
 }
 
+/* 새 화면이 배포되면 스스로 새로고침한다. 주민 창을 열어 두었거나 글을 쓰거나 주민을 옮기는 중이면 끝날 때까지 기다리고,
+ * 보던 자리(확대·위치)는 새로고침 뒤에 되살린다. 대화 창·일지와 그 열림 상태는 이미 브라우저에 저장돼 있다. */
+const VIEW_KEY = "pv_reload_view_v1";
+let webVersion = "", webTouched = 0;
+["pointerdown", "wheel", "keydown", "touchmove"].forEach((n) => window.addEventListener(n, () => { webTouched = Date.now(); }, { passive: true }));
+function checkWebVersion(ver) {
+  if (!ver) return;
+  if (!webVersion) { webVersion = ver; return; }
+  if (ver === webVersion || !panel.hidden || drag || Date.now() - webTouched < 10000) return;
+  const el = document.activeElement;
+  if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && el.value) return;
+  try { sessionStorage.setItem(VIEW_KEY, JSON.stringify([ZOOM, CAMX, CAMY])); } catch (e) {}
+  location.reload();
+}
+function restoreView() {
+  try {
+    const s = JSON.parse(sessionStorage.getItem(VIEW_KEY) || "null");
+    sessionStorage.removeItem(VIEW_KEY);
+    if (Array.isArray(s) && s[0] > 0) { [ZOOM, CAMX, CAMY] = s; applyView(); }
+  } catch (e) {}
+}
 async function pollEvents() {
   let j = null;
   try { j = await (await fetch("/api/events", { cache: "no-store" })).json(); } catch (e) { return; }
+  checkWebVersion(j && j.web);
   const evs = (j && j.events) || [];
   if (!eventsPrimed) { for (const e of evs) seenEventIds.add(e.id); eventsPrimed = true; return; }
   for (const e of evs) {
@@ -3378,7 +3400,7 @@ window.addEventListener("resize", resize);
 const outsideBtn = document.getElementById("stat-outside");
 if (outsideBtn) outsideBtn.addEventListener("click", openOutsideList);
 resize();
-loadImages(() => resize());
+loadImages(() => { resize(); restoreView(); });
 requestAnimationFrame(draw);
 wireFeed();
 wireChatFeed();

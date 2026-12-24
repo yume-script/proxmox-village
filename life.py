@@ -3,13 +3,14 @@
 
 성격은 personas.json(git 밖, 예시는 personas.example.json). 산책·인사·밤잠은 브라우저가 알아서 하고, 여기서는
 LLM 을 한 번 불러 짧은 대화 한 토막을 만들어 이벤트(kind "life")로 남긴다. 대화 창과(중계를 켰으면) 디스코드에도 남는다.
-다음일 때만 말한다: 켜져 있음 · 누가 화면을 보는 중 · 영상 재생이 없음 · 경보 단계가 낮음 · 하루 한도와 간격 안.
+다음일 때만 말한다: 켜져 있음 · 낮(또는 누가 화면을 보는 중) · 영상 재생이 없음 · 경보 단계가 낮음 · 하루 한도와 간격 안.
 말에 든 숫자가 실제 상태에 없으면 지어낸 것으로 보고 통째로 버린다. 되풀이되거나 이상한 대화는 lifelog.py 가 거른다.
 
   PROXMOX_VILLAGE_LIFE           1 이면 켜짐
   PROXMOX_VILLAGE_PERSONAS       성격 파일 (기본 이 폴더의 personas.json)
   PROXMOX_VILLAGE_LIFE_DAILY     하루 최대 대화 수 (기본 30)
   PROXMOX_VILLAGE_LIFE_GAP       대화 사이 최소 간격 초 (기본 1500)
+  PROXMOX_VILLAGE_LIFE_HOURS     보는 사람이 없어도 말하는 시간 "시작-끝" (기본 8-23, "off" 면 늘 보는 사람이 있을 때만)
   PROXMOX_VILLAGE_LIFE_STAGE     경보 단계가 이 값 이상이면 말하지 않음 (기본 1)
 """
 import json
@@ -40,6 +41,8 @@ GAP = max(60, _i("PROXMOX_VILLAGE_LIFE_GAP", 1500))
 STAGE = _i("PROXMOX_VILLAGE_LIFE_STAGE", 1)
 VIDEO = ("PLEX", "YM 플레이어", "샤이니")      # 하나라도 재생 중이면 말하지 않는다
 SEEN_SEC = 120
+_m = re.fullmatch(r"(\d{1,2})-(\d{1,2})", os.getenv("PROXMOX_VILLAGE_LIFE_HOURS", "").strip() or "8-23")
+HOURS = (int(_m[1]), int(_m[2])) if _m else (0, 0)
 SKY = 0.25               # 지금 날씨를 소재로 알려 줄 확률(늘 주면 대화마다 "쌀쌀하네"가 된다)
 NEWS, FACTS = 0.45, 0.2  # 오늘 뉴스 / 마을의 실제 소식을 소재로 삼을 확률. 나머지는 이야깃거리(THEMES)
 THEMES = ("좋아하는 간식", "요즘 생긴 버릇", "서로 부러운 점", "어릴 적 꿈", "작은 내기", "사소한 고민 상담", "뜬금없는 칭찬", "썰렁한 농담",
@@ -258,8 +261,8 @@ def _why_quiet(now, apps, st):
     """지금 말하지 않을 까닭. 말해도 되면 ''."""
     if not st["on"]:
         return "꺼짐"
-    if now - _mem["seen"] > SEEN_SEC:
-        return "보는 사람 없음"
+    if now - _mem["seen"] > SEEN_SEC and not HOURS[0] <= time.localtime(now).tm_hour < HOURS[1]:
+        return "밤이고 보는 사람 없음" if HOURS[1] else "보는 사람 없음"
     if any(x.get("live") is True and x.get("name") in VIDEO for x in apps.values()):
         return "영상 재생 중"
     if ((_deps["directive"]() or {}).get("stage_to") or 0) >= STAGE:
@@ -352,7 +355,8 @@ def start(add_event, llm_json, apps, status, directive, weather=None):
 
 def _selftest():
     import tempfile
-    global PERSONAS, STATE, SKY, NEWS, FACTS, _state
+    global PERSONAS, STATE, HOURS, SKY, NEWS, FACTS, _state
+    HOURS = (0, 0)
     SKY, NEWS, FACTS = 1, 0, 1
     with tempfile.TemporaryDirectory() as d:
         PERSONAS, STATE = os.path.join(d, "p.json"), os.path.join(d, "s", "life.json")
@@ -382,6 +386,10 @@ def _selftest():
                      status=lambda c: {"ok": True, "text": json.dumps({"CPU 온도": "95°C", "total": {"today": 35}, "제목": "비밀"})})
         now = time.time()
         assert not tick(now) and _mem["quiet"] == "보는 사람 없음"
+        HOURS = (8, 23)
+        noon, night = (time.mktime(time.localtime(now)[:3] + (h, 0, 0, 0, 0, -1)) + 2 * 86400 for h in (12, 23))
+        assert _why_quiet(noon, {}, {"on": True, "count": 0}) == "" and "밤" in _why_quiet(night, {}, {"on": True, "count": 0})
+        HOURS = (0, 0)
         assert "facts" not in public()["residents"].get("A", {})
         env["live"] = True
         assert not tick(now) and not calls

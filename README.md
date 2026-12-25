@@ -832,6 +832,13 @@ Shyni 비밀번호나 관리자 토큰은 필요 없습니다. 계정 이름·IP
 
 마을을 다시 켜면 그때 재생 중이던 기록은 비워지고, 다음 재생·일시정지 소식부터 다시 보입니다.
 
+**새 영상 소식:** 같은 웹훅의 `library.new`(스캔으로 새로 등록된 영화·회차)를 비서가 있는 마을로 넘겨, PLEX 와 따로 묶어 "샤이니" 주민이 보고합니다.
+Shyni 가 도는 서버의 마을에 아래를 넣고 다시 켭니다. 성인 보관함은 넘기지 않습니다.
+
+- `PROXMOX_VILLAGE_SHYNI_NEWS_URL=http://비서가-있는-마을:8770`
+- `PROXMOX_VILLAGE_SHYNI_NEWS_TOKEN=<그 마을의 PROXMOX_VILLAGE_MAIL_TOKEN 값>`
+- `PROXMOX_VILLAGE_SHYNI_NEWS_ONLY` — 알릴 보관함 이름의 일부(기본 `방송중,영화>최신`). 전체 스캔 때 수만 개가 쏟아지지 않게 좁혀 둡니다.
+
 ## `top` 데이터 형식
 
 호스트의 `village-ctl.sh top` 이 돌려주는 형식을 그대로 읽습니다 (CPU는 코어 1개 = 100 기준):

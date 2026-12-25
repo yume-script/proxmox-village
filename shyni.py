@@ -7,15 +7,23 @@ Shyni(설정 > 웹훅) → POST /api/shyni?token=… → 여기 메모리에만 
   PROXMOX_VILLAGE_SHYNI_URL      Shyni 주소 (기본 http://127.0.0.1:8000)
   PROXMOX_VILLAGE_SHYNI_SKIP     제목을 숨길 보관함 이름의 일부, 쉼표로 (기본 "🔞,성인")
   PROXMOX_VILLAGE_SHYNI_CONTAINER  접속자 수를 물을 도커 컨테이너 (기본 shyni, "off" 면 세지 않음)
+새로 등록된 영상(library.new)은 NEWS_ONLY 보관함 것만 골라 비서가 있는 마을의 POST /api/plex 로 넘긴다(plexnews.py 가 묶어 보고).
+
+  PROXMOX_VILLAGE_SHYNI_NEWS_URL    비서가 있는 마을 주소 (비우면 새 영상 소식 꺼짐)
+  PROXMOX_VILLAGE_SHYNI_NEWS_TOKEN  그 마을의 PROXMOX_VILLAGE_MAIL_TOKEN 값
+  PROXMOX_VILLAGE_SHYNI_NEWS_ONLY   알릴 보관함 이름의 일부, 쉼표로 (기본 "방송중,영화>최신")
   PROXMOX_VILLAGE_SHYNI_SCANLOG  스캔 기록 파일 (기본 /var/log/shyni-scan.log)
 """
 import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
+import urllib.error
 import urllib.request
+from collections import deque
 from email.parser import BytesParser
 
 TOKEN = os.getenv("PROXMOX_VILLAGE_SHYNI_TOKEN", "").strip()
@@ -23,6 +31,10 @@ URL = (os.getenv("PROXMOX_VILLAGE_SHYNI_URL", "").strip() or "http://127.0.0.1:8
 SKIP = [s.strip().lower() for s in os.getenv("PROXMOX_VILLAGE_SHYNI_SKIP", "🔞,성인").split(",") if s.strip()]
 SCANLOG = os.getenv("PROXMOX_VILLAGE_SHYNI_SCANLOG", "").strip() or "/var/log/shyni-scan.log"
 CONTAINER = os.getenv("PROXMOX_VILLAGE_SHYNI_CONTAINER", "").strip() or "shyni"
+NEWS_URL = os.getenv("PROXMOX_VILLAGE_SHYNI_NEWS_URL", "").strip().rstrip("/")
+NEWS_TOKEN = os.getenv("PROXMOX_VILLAGE_SHYNI_NEWS_TOKEN", "").strip()
+NEWS_ONLY = [s.strip().lower() for s in os.getenv("PROXMOX_VILLAGE_SHYNI_NEWS_ONLY", "방송중,영화>최신").split(",") if s.strip()]
+NEWS_RETRY = 30          # 못 넘긴 소식을 다시 보내기까지 초
 BODY_MAX = 1_000_000
 MAX_SESSIONS = 50
 GRACE = 3600             # 남은 재생 시간이 지나고도 '끝' 소식이 없을 때 더 기다리는 초
@@ -91,6 +103,73 @@ def event(d, now=None):
             _sessions.pop(next(iter(_sessions)))
         _last.update(title=s["title"], ts=now)
     return True
+
+
+def news_item(d):
+    """library.new 웹훅에서 알릴 것만 추린다(파일 경로·계정은 넣지 않는다). 알리지 않을 것은 None"""
+    m = d.get("Metadata")
+    if d.get("event") != "library.new" or not isinstance(m, dict):
+        return None
+    lib = _text(m.get("librarySectionTitle"))
+    low = lib.lower()
+    if not any(s in low for s in NEWS_ONLY) or any(s in low for s in SKIP):
+        return None
+    ep = m.get("type") == "episode"
+    return {"source": "shyni", "library": lib, "type": _text(m.get("type"), 20), "title": _text(m.get("title")),
+            "show": _text(m.get("grandparentTitle")) if ep else "", "year": _num(m.get("year")),
+            "season": _num(m.get("parentIndex")) if ep else None, "episode": _num(m.get("index")) if ep else None}
+
+
+_news = deque(maxlen=3000)
+_news_wake = threading.Event()
+_news_thread = None
+
+
+def news(d):
+    """새 영상 소식을 보낼 줄에 세운다. 전송은 뒤에서 하므로 Shyni 를 기다리게 하지 않는다. 반환: 담았는지"""
+    global _news_thread
+    it = news_item(d) if NEWS_URL and NEWS_TOKEN else None
+    if not it:
+        return False
+    with _lock:
+        _news.append(it)
+        if not (_news_thread and _news_thread.is_alive()):
+            _news_thread = threading.Thread(target=_news_loop, name="shyninews", daemon=True)
+            _news_thread.start()
+    _news_wake.set()
+    return True
+
+
+def _send_news(it):
+    """하나를 넘긴다. 반환: 끝났는지(False 면 다시 보낸다). 토큰·제목은 기록하지 않는다."""
+    req = urllib.request.Request(NEWS_URL + "/api/plex", data=json.dumps(it).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "X-Village-Token": NEWS_TOKEN})
+    try:
+        with urllib.request.urlopen(req, timeout=10):
+            return True
+    except urllib.error.HTTPError as e:
+        print("[shyni] 새 영상 소식 전달 실패: HTTP %d" % e.code, file=sys.stderr)
+        return e.code < 500
+    except OSError as e:
+        print("[shyni] 새 영상 소식 전달 실패: %s" % type(e).__name__, file=sys.stderr)
+        return False
+
+
+def _news_loop():
+    while True:
+        _news_wake.wait()
+        _news_wake.clear()
+        while _news:
+            it = _news.popleft()
+            try:
+                ok = _send_news(it)
+            except Exception as e:  # noqa: BLE001
+                print("[shyni] 새 영상 소식 오류: %s" % type(e).__name__, file=sys.stderr)
+                ok = True
+            if not ok:
+                if len(_news) < _news.maxlen:
+                    _news.appendleft(it)
+                time.sleep(NEWS_RETRY)
 
 
 def _server(now):

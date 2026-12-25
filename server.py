@@ -2255,7 +2255,7 @@ class Handler(BaseHTTPRequestHandler):
             if d is None:
                 self._send(400, json.dumps({"ok": False, "reason": "bad payload"}), "application/json")
                 return
-            self._send(200, json.dumps({"ok": True, "used": shyni.event(d)}), "application/json; charset=utf-8")
+            self._send(200, json.dumps({"ok": True, "used": shyni.event(d) or shyni.news(d)}), "application/json; charset=utf-8")
             return
         # 캐릭터 대화(litellm) — body {id, messages:[{role,content}]}. 서버가 대신
         # litellm(OpenAI 호환)에 물어 답을 돌려준다. 엔드포인트·키는 서버만 가진다.

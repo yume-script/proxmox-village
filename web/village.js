@@ -1184,11 +1184,12 @@ function lifeAsleep(v) {
   return s[0] < s[1] ? h >= s[0] && h < s[1] : h >= s[0] || h < s[1];
 }
 // 프로필의 친밀도: 하트 다섯 개와 사이, 마지막 기억 한 줄
-function bondsHtml(list) {
+function bondsHtml(list, max) {
   if (!Array.isArray(list) || !list.length) return "";
-  return `<div class="bonds"><b>💞 친밀도</b>${list.map((b) => {
+  const items = max ? list.slice(0, max) : list;
+  return `<div class="bonds"><b>💞 친밀도</b>${items.map((b) => {
     const n = Math.max(0, Math.min(5, Math.round(b.score / 20)));
-    return `<div class="bond" title="${b.score}점 · 대화 ${b.talks}번"><span class="hearts">${"♥".repeat(n)}<i>${"♥".repeat(5 - n)}</i></span> ${esc(b.name)} <small>${esc(b.stage)}</small>${b.memo ? `<div class="memo">“${esc(b.memo)}”</div>` : ""}</div>`;
+    return `<div class="bond" title="${b.score}점 · 대화 ${b.talks}번"><span class="hearts">${"♥".repeat(n)}<i>${"♥".repeat(5 - n)}</i></span> <span class="bn">${esc(b.name)}</span> <small>${esc(b.stage)}</small>${b.memo ? `<div class="memo">“${esc(b.memo)}”</div>` : ""}</div>`;
   }).join("")}</div>`;
 }
 // 집에서 쉬고 있어 불러내도 되는 주민인가
@@ -2776,8 +2777,7 @@ function panelInfoHtml(u) {
       <div class="kv"><span class="k">위치(컨테이너)</span><span class="v">${esc(u._host || "로컬")}</span></div>
       <div class="kv"><span class="k">상태</span><span class="v">${u.running ? "실행 중" : "멈춤"}${u.running ? ` · ${u.instances}개 프로세스` : ""}</span></div>
       <div class="kv"><span class="k">CPU (코어 1개=100)</span><span class="v">${u.running ? fmtPct(u.cpu_percent) : "—"}</span></div>
-      <div class="meter"><span style="width:${u.running ? Math.min(100, u.cpu_percent) : 0}%;background:${bucketColor(st)}"></span></div>
-      <p class="sub" style="margin-top:14px">앱 수집기(로컬 /proc)로 식별된 주민입니다. 명령줄 인자는 내보내지 않습니다(읽기 전용).</p>`;
+      <div class="meter"><span style="width:${u.running ? Math.min(100, u.cpu_percent) : 0}%;background:${bucketColor(st)}"></span></div>`;
   } else {
     const word = KIND_WORD[u.guest_kind] || (u.guest_kind || "");
     const where = u.guest_kind === "host" ? "호스트 자체" : `${esc(u.guest_name || "?")} (${word} ${esc(u.guest_id || "?")})`;
@@ -2798,50 +2798,50 @@ function panelInfoHtml(u) {
       </div>
     </div>
     ${u._desc ? `<p class="desc">${esc(u._desc)}</p>` : ""}
-    ${LIFE && LIFE.residents && LIFE.residents[u._base] ? `<p class="desc">💭 ${esc(LIFE.residents[u._base].persona)}</p>${bondsHtml(LIFE.residents[u._base].bonds)}` : ""}
+    ${LIFE && LIFE.residents && LIFE.residents[u._base] ? `<p class="desc">💭 ${esc(LIFE.residents[u._base].persona)}</p>${bondsHtml(LIFE.residents[u._base].bonds, 3)}` : ""}
     ${rows}`;
 }
 
-// 클릭으로 열기. 주민이 가진 것에 따라 [프로필 | MCP | 대화] 탭으로 나눠 보여 준다
-// (세로로 길게 쌓여 내려가지 않게). 프로필만 있는 주민은 탭 없이 그대로.
+// 클릭으로 열기. 왼쪽은 내용, 오른쪽은 주민이 가진 것만 담은 세로 탭 막대.
 //  - 프로필 탭: 정보(#pinfo) + 내보내기/불러오기
 //  - MCP 탭: 실시간 상태(MCP). HTTP 로 조회하는 주민은 '상태' 탭으로 표시
 //  - 대화 탭: litellm 대화창
+//  - 친밀도 탭: 사이가 있는 주민 모두(프로필에는 가까운 셋만)
 // 정보 영역만 #pinfo 로 감싸, 데이터 갱신(refresh) 때 그 부분만 다시 그리고
 // 상태창·대화 내역은 유지한다(입력 중이던 글이 날아가지 않게).
 function openResident(v) {
   const u = v.unit;
   stopStatusPoll();
   selectedVk = u._vk;
+  panel.classList.add("tabbed");
+  const life = LIFE && LIFE.residents && LIFE.residents[u._base];
+  const hasBonds = !!(life && Array.isArray(life.bonds) && life.bonds.length);
   const hasChat = u._hasChat && u._cid != null;
   const hasStatus = u._hasStatus && u._cid != null;
   const hasScan = u._hasScan && u._cid != null;
   const hasTrend = u._hasTrend && u._cid != null;
-  if (hasChat || hasStatus || hasScan || hasTrend) {
-    const statusTab = u._statusKind === "mcp" ? "🔌 MCP" : "📡 상태";
-    panelBody.innerHTML =
-      `<div class="ptabs">
-         <button class="ptab active" type="button" data-pane="profile">프로필</button>
-         ${hasStatus ? `<button class="ptab" type="button" data-pane="status">${statusTab}</button>` : ""}
-         ${hasScan ? `<button class="ptab" type="button" data-pane="scan">🔎 스캔</button>` : ""}
-         ${hasTrend ? `<button class="ptab" type="button" data-pane="trend">📈 추이</button>` : ""}
-         ${hasChat ? `<button class="ptab" type="button" data-pane="chat">💬 대화</button>` : ""}
-       </div>
-       <div class="ppane" id="pane-profile"><div id="pinfo">${panelInfoHtml(u)}</div></div>
-       ${hasStatus ? `<div class="ppane" id="pane-status" hidden></div>` : ""}
-       ${hasScan ? `<div class="ppane" id="pane-scan" hidden></div>` : ""}
-       ${hasTrend ? `<div class="ppane" id="pane-trend" hidden></div>` : ""}
-       ${hasChat ? `<div class="ppane" id="pane-chat" hidden></div>` : ""}`;
-    appendResidentActions(v, document.getElementById("pane-profile"));
-    if (hasStatus) appendResidentStatus(v, document.getElementById("pane-status"));
-    if (hasScan) appendResidentScan(v, document.getElementById("pane-scan"));
-    if (hasTrend) appendResidentTrend(v, document.getElementById("pane-trend"));
-    if (hasChat) appendResidentChat(v, document.getElementById("pane-chat"));
-    wirePanelTabs();
-  } else {
-    panelBody.innerHTML = `<div id="pinfo">${panelInfoHtml(u)}</div>`;
-    appendResidentActions(v, panelBody);
-  }
+  const tab = (pane, icon, name) => `<button class="ptab ptab-${pane}${pane === "profile" ? " active" : ""}" type="button" role="tab" id="tab-${pane}" aria-controls="pane-${pane}" data-pane="${pane}" aria-selected="${pane === "profile"}"><span class="pt-ic" aria-hidden="true">${icon}</span><span>${name}</span></button>`;
+  panelBody.innerHTML =
+    `<div class="pmain"><div class="ppane" id="pane-profile" role="tabpanel" aria-labelledby="tab-profile"><div id="pinfo">${panelInfoHtml(u)}</div></div>
+       ${hasStatus ? `<div class="ppane" id="pane-status" role="tabpanel" aria-labelledby="tab-status" hidden></div>` : ""}
+       ${hasScan ? `<div class="ppane" id="pane-scan" role="tabpanel" aria-labelledby="tab-scan" hidden></div>` : ""}
+       ${hasTrend ? `<div class="ppane" id="pane-trend" role="tabpanel" aria-labelledby="tab-trend" hidden></div>` : ""}
+       ${hasChat ? `<div class="ppane" id="pane-chat" role="tabpanel" aria-labelledby="tab-chat" hidden></div>` : ""}
+       ${hasBonds ? `<div class="ppane" id="pane-bonds" role="tabpanel" aria-labelledby="tab-bonds" hidden>${bondsHtml(life.bonds)}</div>` : ""}</div>
+     <div class="ptabs" role="tablist" aria-label="주민 정보">
+       ${tab("profile", "👤", "프로필")}
+       ${hasStatus ? (u._statusKind === "mcp" ? tab("status", "🔌", "MCP") : tab("status", "📡", "상태")) : ""}
+       ${hasScan ? tab("scan", "🔎", "스캔") : ""}
+       ${hasTrend ? tab("trend", "📈", "추이") : ""}
+       ${hasChat ? tab("chat", "💬", "대화") : ""}
+       ${hasBonds ? tab("bonds", "💗", "친밀도") : ""}
+     </div>`;
+  appendResidentActions(v, document.getElementById("pane-profile"));
+  if (hasStatus) appendResidentStatus(v, document.getElementById("pane-status"));
+  if (hasScan) appendResidentScan(v, document.getElementById("pane-scan"));
+  if (hasTrend) appendResidentTrend(v, document.getElementById("pane-trend"));
+  if (hasChat) appendResidentChat(v, document.getElementById("pane-chat"));
+  wirePanelTabs();
   panel.hidden = false;
   positionPanel(v);
 }
@@ -2867,8 +2867,11 @@ function wirePanelTabs() {
   const tabs = Array.from(panelBody.querySelectorAll(".ptab"));
   for (const t of tabs) t.addEventListener("click", () => {
     const pane = t.getAttribute("data-pane");
-    for (const x of tabs) x.classList.toggle("active", x === t);
-    for (const name of ["profile", "status", "scan", "trend", "chat"]) {
+    for (const x of tabs) {
+      x.classList.toggle("active", x === t);
+      x.setAttribute("aria-selected", x === t ? "true" : "false");
+    }
+    for (const name of ["profile", "status", "scan", "trend", "chat", "bonds"]) {
       const el = document.getElementById("pane-" + name);
       if (el) el.hidden = pane !== name;
     }
@@ -3254,6 +3257,7 @@ function weatherPanelOpen() { return !panel.hidden && !!document.getElementById(
 function openWeather() {
   stopStatusPoll();
   selectedVk = null;
+  panel.classList.remove("tabbed");
   const w = WEATHER || {};
   const val = (v, unit) => (v == null ? "—" : esc(v) + unit);
   const rows = !w.ok ? [] : [
@@ -3281,6 +3285,7 @@ function openWeather() {
 function openOutsideList() {
   stopStatusPoll();
   selectedVk = null;
+  panel.classList.remove("tabbed");
   const outs = [];
   for (const v of residents.values()) if (v.unit && outside.has(v.unit._vk)) outs.push(v);
   let html = `<div class="pcard"><div><h2>🏕 외곽에 나간 주민</h2>`
@@ -3375,9 +3380,13 @@ async function refresh() {
   if (selectedVk && !panel.hidden) {
     const v = residents.get(selectedVk);
     const info = document.getElementById("pinfo");
-    // 정보(#pinfo)만 갱신하고 상태창·대화창 DOM 은 그대로 둔다.
-    if (v && info) info.innerHTML = panelInfoHtml(v.unit);
-    else if (!v) closePanel();
+    // 정보(#pinfo)와 친밀도만 갱신하고 상태창·대화창 DOM 은 그대로 둔다.
+    if (v && info) {
+      info.innerHTML = panelInfoHtml(v.unit);
+      const pane = document.getElementById("pane-bonds");
+      const life = LIFE && LIFE.residents && LIFE.residents[v.unit._base];
+      if (pane && life) pane.innerHTML = bondsHtml(life.bonds);
+    } else if (!v) closePanel();
   }
   schedule(Math.max(2000, (top.ttl || 3) * 1000));
 }

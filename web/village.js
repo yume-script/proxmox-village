@@ -1183,11 +1183,10 @@ function lifeAsleep(v) {
   const h = new Date().getHours();
   return s[0] < s[1] ? h >= s[0] && h < s[1] : h >= s[0] || h < s[1];
 }
-// 프로필의 친밀도: 하트 다섯 개와 사이, 마지막 기억 한 줄
-function bondsHtml(list, max) {
+// 친밀도 탭: 하트 다섯 개와 사이, 마지막 기억 한 줄
+function bondsHtml(list) {
   if (!Array.isArray(list) || !list.length) return "";
-  const items = max ? list.slice(0, max) : list;
-  return `<div class="bonds"><b>💞 친밀도</b>${items.map((b) => {
+  return `<div class="bonds"><b>💞 친밀도</b>${list.map((b) => {
     const n = Math.max(0, Math.min(5, Math.round(b.score / 20)));
     return `<div class="bond" title="${b.score}점 · 대화 ${b.talks}번"><span class="hearts">${"♥".repeat(n)}<i>${"♥".repeat(5 - n)}</i></span> <span class="bn">${esc(b.name)}</span> <small>${esc(b.stage)}</small>${b.memo ? `<div class="memo">“${esc(b.memo)}”</div>` : ""}</div>`;
   }).join("")}</div>`;
@@ -2798,7 +2797,7 @@ function panelInfoHtml(u) {
       </div>
     </div>
     ${u._desc ? `<p class="desc">${esc(u._desc)}</p>` : ""}
-    ${LIFE && LIFE.residents && LIFE.residents[u._base] ? `<p class="desc">💭 ${esc(LIFE.residents[u._base].persona)}</p>${bondsHtml(LIFE.residents[u._base].bonds, 3)}` : ""}
+    ${LIFE && LIFE.residents && LIFE.residents[u._base] ? `<p class="desc">💭 ${esc(LIFE.residents[u._base].persona)}</p>` : ""}
     ${rows}`;
 }
 
@@ -2806,7 +2805,7 @@ function panelInfoHtml(u) {
 //  - 프로필 탭: 정보(#pinfo) + 내보내기/불러오기
 //  - MCP 탭: 실시간 상태(MCP). HTTP 로 조회하는 주민은 '상태' 탭으로 표시
 //  - 대화 탭: litellm 대화창
-//  - 친밀도 탭: 사이가 있는 주민 모두(프로필에는 가까운 셋만)
+//  - 친밀도 탭: 사이가 있는 주민 모두
 // 정보 영역만 #pinfo 로 감싸, 데이터 갱신(refresh) 때 그 부분만 다시 그리고
 // 상태창·대화 내역은 유지한다(입력 중이던 글이 날아가지 않게).
 function openResident(v) {

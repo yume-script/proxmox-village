@@ -410,7 +410,7 @@ body {
 .village-nav b.down { color: #fff; background: #c2410c; }
 @media (pointer: coarse) { .village-nav button { min-height: 44px; } }
 
-/* 프로필의 친밀도 */
+/* 친밀도 탭 */
 .bonds { margin: 10px 0; font-size: 13px; }
 .bond { margin-top: 5px; }
 .bond .hearts { color: #e0567a; letter-spacing: 1px; }

@@ -1,7 +1,7 @@
 #!/bin/sh
 # village-cron — crontab 작업을 감싸 마을(Proxmox Village)에 시작·완료를 알린다.
 #
-#   crontab:  20 * * * * /usr/local/bin/village-cron "Plex DB 백업" 'rsync -av --delete /a/ /b/'
+#   crontab:  20 * * * * /usr/local/bin/village-cron "살림꾼" 'rsync -av --delete /a/ /b/'
 #
 # - 두 번째 인자(원래 명령)는 sh -c 로 그대로 실행한다(cd, &&, >>, ; 모두 그대로 동작).
 # - 마을이 꺼져 있거나 느려도 작업에는 영향이 없다(알림은 최대 3초, 실패는 무시).

@@ -258,11 +258,11 @@ stdio 에서는 `args` 가 **명령 인자**이고, 도구 인자는 `arguments`
 crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민으로 적고, crontab 줄을 `village-cron` 으로 감쌉니다.
 
 ```json
-{ "name": "Plex DB 백업", "type": "cron", "char": "ad_smith", "virtual": true,
-  "home": "outside", "schedule": "매시 20분", "desc": "RAM의 Plex DB를 백업본으로 동기화" }
+{ "name": "살림꾼", "type": "cron", "char": "ad_cook", "virtual": true,
+  "home": "outside", "schedule": "매시 20분", "desc": "RAM의 Plex DB를 백업본으로 동기화하고 로그를 정리" }
 ```
 ```
-20 * * * * /usr/local/bin/village-cron "Plex DB 백업" 'rsync -av --delete /mnt/plex_db_ram/ /mnt/plex_db_backup/'
+20 * * * * /usr/local/bin/village-cron "살림꾼" '/usr/local/bin/village-housekeeper plex-db'
 ```
 
 - 평소엔 **외곽**에서 지내다가, 작업이 시작되면(`cron_start`) 마을 자기 자리로 걸어 들어와 일하고,
@@ -274,12 +274,12 @@ crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민
   아직 못 본 보고를 대화 창에 시간순으로 채웁니다. 화면을 안 보고 있을 때 끝난 작업도 나중에 확인할 수 있습니다.
 - 래퍼는 원래 명령을 `sh -c` 로 그대로 실행하고 종료 코드를 그대로 돌려줍니다. 마을이 꺼져 있어도
   작업에는 영향이 없습니다(알림 최대 3초, 실패 무시). 마을 주소는 `VILLAGE_URL`(또는 `/etc/village-cron.env`).
-- `scripts/village-log-clean` — "로그 청소부"가 쓰는 스크립트. 시스템 로그(journal)를 3일치만 남기고 비운 용량을
-  한 줄로 보고합니다. root crontab 용(sudo 불필요), 서버마다 `/usr/local/bin/` 에 설치합니다:
-  `0 7 * * * /usr/local/bin/village-cron "로그 청소부" '/usr/local/bin/village-log-clean'`
-  로그 파일도 같이 관리하려면 `--rotate /경로/파일.log`를 붙입니다(1MB가 넘으면 압축하고 비움, 압축본은 7일 보관).
-  Proxmox 호스트에서는 `--swap`을 붙이면 밀려난 채 남은 스왑도 비웁니다(메모리가 넉넉하고 스왑이 조용할 때만 `swapoff`로
-  RAM에 되돌리고 다시 켬, 1GB 미만이면 그대로). `--dry`는 스왑 상태와 판단만 보여 줍니다.
+- `scripts/village-housekeeper` — "살림꾼"이 쓰는 스크립트. root crontab 용이고 서버마다 `/usr/local/bin/` 에 설치합니다.
+  할 일을 골라 적습니다: `logs`(시스템 로그 3일치만 남김, `--rotate /경로/파일.log` 로 로그 파일도 압축),
+  `swap`(Proxmox 호스트에서 밀려난 스왑 비우기, 메모리가 넉넉하고 조용할 때만), `plex-db`(램디스크 DB 를 디스크 사본으로.
+  램디스크가 비었거나 DB 가 이상하면 사본을 덮지 않고 실패로 알림), `plex-perm`(새 메타데이터 파일 권한),
+  `playlist`(GitHub 폴더의 채널별 m3u8 을 재생목록 하나로).
+  `--dry` 는 바꾸지 않고 상태와 판단만 보여 줍니다. 한 주민이 crontab 여러 줄을 맡아도 됩니다([수동 실행]은 모두 차례로 돌림).
 
 - **[수동 실행] 버튼** — 이 서버의 root crontab 에 같은 이름의 `village-cron` 줄이 있으면 주민 프로필 아래에 버튼이 생깁니다.
   그 crontab 줄을 그대로 지금 한 번 돌립니다(`cronrun.py`, `POST /api/cron/run`). 집 밖 접속은 쓸 수 없고, 화면에서 명령을

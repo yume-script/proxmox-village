@@ -160,20 +160,20 @@ body {
 .outrow span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .outrow em { flex: none; font-style: normal; font-size: 12px; color: #7fd6a2; }
 
-/* 주민 상태창: 왼쪽 내용(.pmain) + 오른쪽 세로 탭(.ptabs). 날씨·외곽 목록은 .tabbed 없이 예전 모양 */
-.panel.tabbed { --rail: 116px; width: min(448px, calc(100vw - 16px)); padding: 0; overflow: hidden; background: #101a2b; }
+/* 주민 상태창: 위에 얼굴·이름(#phead), 아래 왼쪽 세로 탭(.ptabs) + 오른쪽 내용(.pmain). 날씨·외곽 목록은 .tabbed 없이 예전 모양 */
+.panel.tabbed { --rail: 112px; width: min(448px, calc(100vw - 16px)); padding: 0; overflow: hidden; background: #101a2b; }
 .panel.tabbed:not([hidden]) { display: flex; }
-.panel.tabbed #panel-body { flex: 1; min-width: 0; min-height: 0; display: flex; }
-.panel.tabbed #panel-close { right: calc(var(--rail) + 6px); top: 6px; width: 32px; height: 32px; z-index: 1; }
-.pmain { flex: 1; min-width: 0; overflow-y: auto; padding: 16px; }
-.pmain .ppane:not(#pane-profile) { padding-top: 24px; }   /* 닫기 단추 자리 */
-.pmain .pcard { padding-right: 22px; }
-.pmain .pcard .portrait { width: 84px; height: 84px; }
-.pmain .pcard .sub { margin: 4px 0 0; }
+.panel.tabbed #panel-body { flex: 1; min-width: 0; min-height: 0; display: grid; grid-template: auto minmax(0, 1fr) / var(--rail) minmax(0, 1fr); }
+.panel.tabbed #panel-close { right: 8px; top: 8px; width: 36px; height: 36px; z-index: 1; }
+#phead { grid-column: 1 / -1; margin: 0; padding: 14px 48px 14px 14px; gap: 14px; }
+#phead .portrait { width: 84px; height: 84px; }
+#phead h2 { font-size: 18px; }
+#phead .sub { margin: 4px 0 0; }
+.pmain { min-width: 0; overflow-y: auto; padding: 14px; }
 .pmain .desc { background: #0d1626; line-height: 1.55; }
 .ptabs {
-  flex: none; width: var(--rail); display: flex; flex-direction: column; gap: 5px;
-  padding: 6px; overflow-y: auto; background: #142033; border-left: 1px solid #2c4262;
+  display: flex; flex-direction: column; gap: 5px;
+  padding: 6px; overflow-y: auto; background: #142033;
 }
 .ptab {
   flex: none; display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 6px 10px;
@@ -389,8 +389,13 @@ body {
 @media (max-width: 560px) {
   .stats { width: 100%; margin-left: 0; }
   #legend .hint { display: none; }
-  .panel.tabbed { --rail: 66px; }
-  .ptab { flex-direction: column; justify-content: center; gap: 4px; padding: 6px 2px; font-size: 11px; }
+  .panel.tabbed { --rail: 100px; }
+  .ptab { gap: 7px; padding: 6px 8px; font-size: 13px; }
+  .pmain { padding: 12px; }
+}
+@media (max-height: 520px) {   /* 눕힌 휴대폰: 얼굴을 줄여 내용 자리를 남긴다 */
+  #phead { padding: 8px 48px 8px 10px; }
+  #phead .portrait { width: 48px; height: 48px; }
 }
 
 /* ---------- 확대/축소 (지도처럼 + / −) ---------- */

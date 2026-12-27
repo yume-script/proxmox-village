@@ -298,6 +298,21 @@ crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민
 - 자동: `run`에 `"gas": "이름"`을 더하면, `/api/gas`로 `source: "이름 / 분류"`, `title: 앨범`, `text: "다운로드 완료 (총 N장)"` 보고가 올 때 그 앨범만 바로 묶습니다. 여러 개가 오면 차례대로 하고, 사진이 N장보다 적거나 zip 이 이미 있으면 그대로 둡니다.
 - 세어 보기만: `village-album-zip --dry-run`, 몇 개만: `--limit 3`
 
+### 침입 대응 — `scripts/zeeps/village-guard` (담당: 문지기)
+
+Proxmox 호스트에서 상시로 돌며 모든 CT·도커 안의 프로세스를 15초마다 봅니다. 악성이 확실하면(임시 폴더에서 실행 + 실행 파일 삭제,
+채굴기 이름, 악성 주소와 통신 등을 점수로 합쳐 70점 이상이 두 번 연속) **얼리고(SIGSTOP), 통신하던 바깥 주소를 막고, 증거를 복사하고, 알립니다.**
+되돌릴 수 있는 일만 합니다. 끄기·지우기·키 교체는 사람이 합니다. 서버가 바쁠 때 필요한 일이라 경보 단계와 상관없이 돕니다.
+
+```
+village-guard scan            # 지금 점수 보기(바꾸지 않음)
+village-guard list            # 얼려 둔 것
+village-guard kill <번호>     # 악성이 맞음
+village-guard release <번호>  # 잘못 잡음: 다시 움직이고 막은 주소도 풀림
+```
+설치: `/usr/local/sbin/village-guard` 와 `village-guard.service` 를 넣고 `systemctl enable --now village-guard`.
+디스코드 웹훅은 `/etc/malware-watch/config` 의 것을 같이 씁니다. 한계: 이름 있는 정상 프로그램 안에 숨은 코드와 커널 루트킷은 못 잡습니다.
+
 ### 등대지기 · 문지기 · 추이 기록 (`scripts/zeeps/village-lighthouse`, `village-doorman`, `village-recorder`)
 호스트에서 10분마다 도는 읽기 전용 스크립트가 CT102 `data/*.json` 에 결과를 쓰고, 주민은 `status.http` 의 `file://` 로 보여 줍니다.
 

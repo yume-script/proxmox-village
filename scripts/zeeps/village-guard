@@ -1,0 +1,443 @@
+#!/usr/bin/python3 -I
+"""village-guard — 문지기의 침입 대응. 호스트에서 모든 CT·도커 안의 프로세스를 15초마다 살펴, 악성코드가 확실하면 바로 얼린다.
+
+  village-guard run                  상시 감시(systemd). 경보 단계와 상관없이 돈다(채굴기가 서버를 바쁘게 해도 멈추지 않게)
+  village-guard scan                 한 번만 살펴 점수를 보여 준다. 아무것도 바꾸지 않는다
+  village-guard list                 얼려 둔 것과 증거 위치
+  village-guard release <번호>       잘못 잡았을 때: 다시 움직이게 하고, 막은 주소를 풀고, 같은 파일은 앞으로 넘어간다
+  village-guard kill <번호>          악성이 맞을 때: 얼린 프로세스를 끝낸다(증거는 남긴다)
+
+스스로 하는 일은 되돌릴 수 있는 것뿐이다: 얼리기(SIGSTOP), 그 프로세스가 통신하던 바깥 주소 막기, 증거 복사, 알리기.
+끄기·지우기·컨테이너 멈추기·키 교체는 하지 않는다. 사람이 판단한다.
+
+점수: 임시 폴더나 메모리에서 실행 40, 실행 파일이 지워짐 30, 숨긴 폴더 20, 실행 파일이 라이브러리(.so) 이름 10,
+      채굴기 이름 60, 암호로 감싼 코드를 바로 실행 50, 악성 주소(ThreatFox)와 통신 60, CPU 많이 씀 20.
+70점 이상이 두 번 이어지면 얼리고, 60점 이상은 알리기만 한다. 지워진 파일·CPU 만으로는(업데이트 직후의 정상 앱) 알리지 않는다.
+"""
+import glob
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+
+BASE = os.environ.get("VILLAGE_GUARD_STATE", "/var/lib/village-guard")
+EVID = os.environ.get("VILLAGE_GUARD_EVIDENCE", "/root/security-evidence/village-guard")
+FEED = "/var/lib/malware-watch/feeds/threatfox.json"
+WATCH_CFG = "/etc/malware-watch/config"            # 디스코드 웹훅을 같이 쓴다
+VILLAGE = os.environ.get("VILLAGE_URL", "http://192.168.0.26:8770")
+EVERY, FREEZE, NOTICE, REMIND = 15, 70, 60, 21600
+TEMP = ("/tmp/", "/var/tmp/", "/dev/shm/", "/run/shm/")
+MINER = re.compile(r"xmrig|xarm|kinsing|kdevtmpfsi|watchbog|minerd|cpuminer|ccminer|cryptominer|kthreaddk", re.I)
+DECODE = re.compile(r"b64decode|base64\s+-d|fromhex|zlib\.decompress|atob\(")
+TICK, NCPU = os.sysconf("SC_CLK_TCK"), os.cpu_count() or 1
+SAMPLE_MAX = 200 * 1024 * 1024
+
+
+def rd(path, mode="r"):
+    try:
+        with open(path, mode, **({} if "b" in mode else {"errors": "replace"})) as f:
+            return f.read()
+    except OSError:
+        return b"" if "b" in mode else ""
+
+
+def load(name, default):
+    try:
+        with open(os.path.join(BASE, name), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def save(name, obj):
+    os.makedirs(BASE, mode=0o700, exist_ok=True)
+    p = os.path.join(BASE, name)
+    with open(p + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=1)
+    os.chmod(p + ".tmp", 0o600)
+    os.replace(p + ".tmp", p)
+
+
+def stat(pid):
+    """(상태 글자, 부모, 쓴 CPU 초, 시작 시각 눈금)"""
+    s = rd(f"/proc/{pid}/stat")
+    f = s[s.rfind(")") + 2:].split()
+    return (f[0], int(f[1]), (int(f[11]) + int(f[12])) / TICK, int(f[19])) if len(f) > 20 else None
+
+
+def where(pid):
+    """(CT 번호 또는 '', 도커 번호 또는 '')"""
+    c = rd(f"/proc/{pid}/cgroup")
+    ct, dk = re.search(r"/lxc(?:\.payload)?[/.](\d+)", c), re.search(r"docker[-/]([0-9a-f]{64})", c)
+    return ct.group(1) if ct else "", dk.group(1) if dk else ""
+
+
+def judge(exe, args, cpu, ioc):
+    """(점수, 이유들). exe 는 /proc/<pid>/exe 가 가리키는 글, args 는 명령줄 낱말들, cpu 는 코어 수."""
+    path, gone = exe.removesuffix(" (deleted)"), exe.endswith(" (deleted)")
+    mem = path.startswith("/memfd:")
+    if mem and re.match(r"/memfd:(runc_cloned|lxc|systemd|crun)", path):
+        return 0, []                               # 컨테이너를 띄우는 정상 도구
+    pts, why = 0, []
+
+    def add(n, w):
+        nonlocal pts
+        pts += n
+        why.append(w)
+    if mem or path.startswith(TEMP):
+        add(40, "메모리에서 실행" if mem else "임시 폴더에서 실행")
+        if gone and not mem:
+            add(30, "실행 파일이 지워짐")
+        if mem:
+            add(10, "파일 없이 실행")
+        if any(p.startswith(".") for p in path.split("/")[1:]):
+            add(20, "숨긴 폴더나 파일")
+        if re.search(r"\.so(\.\d+)*$", path):
+            add(10, "라이브러리 이름으로 위장")
+    if MINER.search(os.path.basename(path)) or MINER.search(os.path.basename(args[0]) if args else ""):
+        add(60, "채굴기 이름")
+    if re.search(r"(python|perl|ruby|node|php|sh)[\d.]*$", path) and len(args) > 2 and args[1] in ("-c", "-e", "-r"):
+        code = args[2]
+        if DECODE.search(code) and re.search(r"\b(exec|eval)\b|\|\s*(ba|da|z)?sh\b", code):
+            add(50, "암호로 감싼 코드를 바로 실행")
+    if ioc:
+        add(60, "악성 주소와 통신")
+    if pts and cpu >= 0.8:
+        add(20, f"CPU {cpu * 100:.0f}%")
+    return pts, why
+
+
+def addr(h):
+    ip, port = h.split(":")
+    raw = bytes.fromhex(ip)
+    raw = b"".join(raw[i:i + 4][::-1] for i in range(0, len(raw), 4))
+    a = ipaddress.ip_address(raw)
+    return (a.ipv4_mapped or a) if a.version == 6 else a, int(port, 16)
+
+
+def conns(pid):
+    """그 프로세스가 속한 네트워크의 연결 {소켓 번호: (주소, 포트)} — 바깥(공인) 주소만"""
+    out = {}
+    for f in ("tcp", "tcp6"):
+        for line in rd(f"/proc/{pid}/net/{f}").splitlines()[1:]:
+            p = line.split()
+            if len(p) > 9 and p[3] in ("01", "02", "04", "05", "08"):     # 막 끊긴 연결도 어디와 통신했는지 알려 준다
+                a, port = addr(p[2])
+                if a.is_global:
+                    out[p[9]] = (str(a), port)
+    return out
+
+
+def sockets(pid):
+    out = set()
+    try:
+        for fd in os.listdir(f"/proc/{pid}/fd"):
+            try:
+                t = os.readlink(f"/proc/{pid}/fd/{fd}")
+            except OSError:
+                continue
+            if t.startswith("socket:["):
+                out.add(t[8:-1])
+    except OSError:
+        pass
+    return out
+
+
+_feed = {"mt": 0, "bad": set()}
+
+
+def bad_hosts():
+    try:
+        mt = os.path.getmtime(FEED)
+        if mt != _feed["mt"]:
+            with open(FEED, encoding="utf-8") as f:
+                keys = json.load(f).get("iocs", {})
+            _feed.update(mt=mt, bad={k for k in keys if re.match(r"^\d+\.\d+\.\d+\.\d+:\d+$", k)})
+    except (OSError, ValueError):
+        pass
+    return _feed["bad"]
+
+
+def look(prev, dt):
+    """지금 도는 프로세스 {pid: 정보}. prev 는 직전 CPU 시간."""
+    procs, nets, cpu_now = {}, {}, {}
+    for d in os.listdir("/proc"):
+        if not d.isdigit() or int(d) < 3:
+            continue
+        pid = int(d)
+        try:
+            exe = os.readlink(f"/proc/{pid}/exe")
+            nets.setdefault(os.readlink(f"/proc/{pid}/ns/net"), []).append(pid)
+        except OSError:
+            continue                               # 커널 스레드이거나 그 사이 끝남
+        s = stat(pid)
+        if not s:
+            continue
+        key = f"{pid}:{s[3]}"
+        cpu_now[key] = s[2]
+        procs[pid] = {"pid": pid, "key": key, "ppid": s[1], "state": s[0], "exe": exe,
+                      "args": rd(f"/proc/{pid}/cmdline").split("\0")[:-1],
+                      "cpu": max(0.0, s[2] - prev.get(key, s[2])) / dt if dt else 0.0, "ioc": ""}
+    bad = bad_hosts()
+    for pids in nets.values():
+        hit = {i: f"{a}:{p}" for i, (a, p) in conns(pids[0]).items() if f"{a}:{p}" in bad}
+        if hit:
+            for pid in pids:
+                for i in sockets(pid) & set(hit):
+                    if pid in procs:
+                        procs[pid]["ioc"] = hit[i]
+    for p in procs.values():
+        p["score"], p["why"] = judge(p["exe"], p["args"], p["cpu"], p["ioc"])
+    return procs, cpu_now
+
+
+def family(pid, procs):
+    """함께 얼릴 것: 자손 모두, 그리고 같은 부모 밑에서 수상한 점수를 받은 형제·부모"""
+    out, todo = {pid}, [pid]
+    while todo:
+        x = todo.pop()
+        for q in procs.values():
+            if q["ppid"] == x and q["pid"] not in out:
+                out.add(q["pid"])
+                todo.append(q["pid"])
+    par = procs[pid]["ppid"]
+    for q in procs.values():
+        if q["score"] >= 40 and (q["pid"] == par or (par > 2 and q["ppid"] == par)):
+            out.add(q["pid"])
+    return sorted(out)
+
+
+def digest(pid):
+    h, n = hashlib.sha256(), 0
+    try:
+        with open(f"/proc/{pid}/exe", "rb") as f:
+            while b := f.read(1 << 20):
+                h.update(b)
+                n += len(b)
+                if n > SAMPLE_MAX:
+                    return ""
+        return h.hexdigest()
+    except OSError:
+        return ""
+
+
+def allow_key(exe, sha):
+    """풀어 준 것을 기억하는 열쇠. 같은 내용이라도 다른 자리에서 돌면 다시 잡는다."""
+    return f"{sha}|{exe.removesuffix(' (deleted)')}" if sha else ""
+
+
+def run(cmd, timeout=30):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as e:
+        return subprocess.CompletedProcess(cmd, 1, "", str(e))
+
+
+def fw(ct, op, ip):
+    """그 서버에서 바깥 주소 하나를 막거나(-I) 푼다(-D). 다시 켜면 사라진다."""
+    pre = ["pct", "exec", ct, "--"] if ct else []
+    done = False
+    for chain in ("OUTPUT", "DOCKER-USER"):
+        rule = [chain, "-d", ip, "-m", "comment", "--comment", "village-guard", "-j", "DROP"]
+        if op == "-I" and run(pre + ["iptables", "-w", "5", "-C", *rule]).returncode == 0:
+            done = True
+        else:
+            done |= run(pre + ["iptables", "-w", "5", op, *rule]).returncode == 0
+    return done
+
+
+def evidence(case, procs):
+    d = os.path.join(EVID, time.strftime("%Y%m%d-%H%M%S") + f"-{case['id']}")
+    os.makedirs(d, mode=0o700)
+    for p in case["procs"]:
+        pid = p["pid"]
+        for n in ("status", "cgroup", "maps", "cmdline"):
+            with open(f"{d}/{pid}.{n}", "wb") as f:
+                f.write(rd(f"/proc/{pid}/{n}", "rb"))
+        if procs[pid]["score"] >= 40:              # 표본은 수상한 것만. 실행되지 않게 권한을 뺀다
+            try:
+                if os.stat(f"/proc/{pid}/exe").st_size <= SAMPLE_MAX:
+                    shutil.copyfile(f"/proc/{pid}/exe", f"{d}/{pid}.sample")
+                    os.chmod(f"{d}/{pid}.sample", 0o400)
+            except OSError:
+                pass
+    with open(f"{d}/tree.txt", "w", encoding="utf-8") as f:
+        for q in procs.values():
+            if where(q["pid"]) == (case["ct"], case["docker"]):
+                f.write(f"{q['pid']} <- {q['ppid']} [{q['score']}] {q['exe']} | {' '.join(q['args'])[:400]}\n")
+    return d
+
+
+def tell(text, icon="🚨"):
+    """마을(문지기 이름)과 디스코드에 알린다. 둘 다 실패해도 감시는 계속한다."""
+    def post(url, body, **h):
+        req = urllib.request.Request(url, json.dumps(body, ensure_ascii=False).encode(),
+                                     {"Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (village-guard)", **h})
+        try:
+            with urllib.request.urlopen(req, timeout=8):
+                return True
+        except (OSError, ValueError):
+            return False
+    a = post(VILLAGE + "/api/event", {"from": "문지기", "kind": "cron_done", "icon": icon, "say": text.replace("**", "").replace("`", "")[:600]})
+    m = re.search(r"^DISCORD_WEBHOOK=['\"]?([^'\"\n]+)", rd(WATCH_CFG), re.M)
+    b = post(m.group(1), {"content": (icon + " " + text)[:1900], "allowed_mentions": {"parse": []}}) if m else False
+    return a or b
+
+
+def ctname(ct, dk):
+    n = "호스트"
+    if ct:
+        m = re.search(r"^hostname:\s*(\S+)", rd(f"/etc/pve/lxc/{ct}.conf"), re.M)
+        n = f"CT{ct}" + (f"({m.group(1)})" if m else "")
+    if dk:
+        r = run((["pct", "exec", ct, "--"] if ct else []) + ["docker", "inspect", "-f", "{{.Name}}", dk], 15)
+        n += " 도커 " + (r.stdout.strip().lstrip("/") or dk[:12])
+    return n
+
+
+def freeze(pid, procs, cases):
+    pids = [x for x in family(pid, procs) if x not in (os.getpid(), 1, 2)]
+    net = conns(pid)
+    froze = []
+    for x in pids:                                 # 먼저 얼리고, 그다음에 살펴본다
+        s = stat(x)
+        if s and f"{x}:{s[3]}" == procs[x]["key"]:
+            try:
+                os.kill(x, signal.SIGSTOP)
+                froze.append(x)
+            except OSError:
+                pass
+    if not froze:
+        return None
+    ips = sorted({net[i][0] for x in froze for i in sockets(x) & set(net)})
+    ct, dk = where(pid)
+    p = procs[pid]
+    case = {"id": max([c["id"] for c in cases], default=0) + 1, "ts": time.time(), "state": "frozen", "ct": ct, "docker": dk,
+            "place": ctname(ct, dk), "score": p["score"], "why": p["why"], "exe": p["exe"], "sha256": digest(pid),
+            "procs": [{"pid": x, "key": procs[x]["key"]} for x in froze], "blocked": []}
+    case["blocked"] = [ip for ip in ips if fw(ct, "-I", ip)]
+    try:
+        case["evidence"] = evidence(case, procs)
+    except OSError as e:
+        case["evidence"] = f"저장 실패({e.strerror})"
+    return case
+
+
+def alive(case):
+    out = []
+    for p in case["procs"]:
+        s = stat(p["pid"])
+        if s and f"{p['pid']}:{s[3]}" == p["key"] and s[0] != "Z":
+            out.append((p["pid"], s[0]))
+    return out
+
+
+def step(mem, dt):
+    """한 바퀴. mem: {cpu, seen, told}"""
+    procs, cpu = look(mem.get("cpu", {}), dt)
+    mem["cpu"] = cpu
+    cases, ok = load("cases.json", []), set(load("allow.json", []))
+    known, changed = set(), False
+    for c in cases:
+        if c["state"] != "frozen":
+            continue
+        left = alive(c)
+        known |= {x for x, _ in left}
+        for x, s in left:
+            if s not in "Tt":                      # 누가 다시 움직이게 했으면 또 얼린다
+                try:
+                    os.kill(x, signal.SIGSTOP)
+                except OSError:
+                    pass
+        if not left:
+            c["state"], changed = "gone", True
+    seen = {}
+    for pid, p in sorted(procs.items(), key=lambda x: -x[1]["score"]):
+        if p["score"] < NOTICE or pid in known or pid == os.getpid():
+            continue
+        if ok and allow_key(p["exe"], digest(pid)) in ok:
+            continue
+        seen[p["key"]] = mem.get("seen", {}).get(p["key"], 0) + 1
+        if seen[p["key"]] < 2:                     # 순간 스쳐 가는 설치 프로그램은 넘긴다
+            continue
+        if p["score"] >= FREEZE:
+            c = freeze(pid, procs, cases)
+            if c:
+                cases.append(c)
+                known |= {x["pid"] for x in c["procs"]}
+                save("cases.json", cases[-200:])
+                print(f"사건 {c['id']} 얼림 {c['score']}점 {c['place']} {c['exe']} 증거 {c['evidence']}", flush=True)
+                tell(f"**침입 의심 프로세스를 얼렸어요** (사건 {c['id']}, {c['score']}점)\n장소: {c['place']}\n이유: {', '.join(c['why'])}\n"
+                     f"실행 파일: `{c['exe'][:160]}`\n얼린 것 {len(c['procs'])}개, 막은 주소 {len(c['blocked'])}개\n증거: `{c['evidence']}`\n"
+                     f"악성이 맞으면 `village-guard kill {c['id']}`, 잘못 잡았으면 `village-guard release {c['id']}`")
+        elif time.time() - mem.setdefault("told", {}).get(p["key"], 0) > REMIND:
+            mem["told"][p["key"]] = time.time()
+            tell(f"**수상한 프로세스가 있어요** ({p['score']}점, 아직 건드리지 않음)\n장소: {ctname(*where(pid))}, PID {pid}\n"
+                 f"이유: {', '.join(p['why'])}\n실행 파일: `{p['exe'][:160]}`", "⚠️")
+    mem["seen"] = seen
+    mem["told"] = {k: t for k, t in mem.get("told", {}).items() if k in cpu}
+    if changed:
+        save("cases.json", cases)
+    save("beat.json", {"ts": time.time(), "procs": len(procs), "frozen": sum(c["state"] == "frozen" for c in cases),
+                       "total": len(cases)})
+
+
+def find(cases, n):
+    c = next((c for c in cases if str(c["id"]) == n), None)
+    if not c or c["state"] != "frozen":
+        sys.exit("그 번호로 얼려 둔 것이 없습니다. village-guard list 로 확인하세요")
+    return c
+
+
+def main():
+    cmd, arg = (sys.argv[1:] + ["", ""])[:2]
+    cases = load("cases.json", [])
+    if cmd == "run":
+        mem, last = {}, 0.0
+        while True:
+            t = time.monotonic()
+            try:
+                step(mem, t - last if last else 0)
+            except Exception as e:                 # 한 바퀴가 실패해도 감시는 계속
+                print("오류:", type(e).__name__, e, flush=True)
+            last = t
+            time.sleep(EVERY)
+    elif cmd == "scan":
+        _, cpu = look({}, 0)
+        time.sleep(3)
+        procs, _ = look(cpu, 3)
+        rows = [p for p in procs.values() if p["score"]]
+        for p in sorted(rows, key=lambda x: -x["score"]):
+            print(p["score"], p["pid"], ctname(*where(p["pid"])), p["exe"][:120], ", ".join(p["why"]))
+        print(f"프로세스 {len(procs)}개 확인, 점수가 있는 것 {len(rows)}개")
+    elif cmd == "list":
+        for c in cases:
+            print(f"사건 {c['id']} {time.strftime('%m-%d %H:%M', time.localtime(c['ts']))} {c['state']} {c['place']} {c['score']}점 "
+                  f"남은 프로세스 {[x for x, _ in alive(c)]} 막은 주소 {len(c['blocked'])}개\n  {c['exe']}\n  {c.get('evidence')}")
+        print(f"모두 {len(cases)}건")
+    elif cmd in ("release", "kill"):
+        c = find(cases, arg)
+        if cmd == "release":
+            for ip in c["blocked"]:
+                fw(c["ct"], "-D", ip)
+            if c["sha256"]:
+                save("allow.json", sorted(set(load("allow.json", [])) | {allow_key(c["exe"], c["sha256"])}))
+        c["state"] = "released" if cmd == "release" else "killed"
+        save("cases.json", cases)                  # 감시기가 다시 얼리지 않게 먼저 적는다
+        for x, _ in alive(c):
+            os.kill(x, signal.SIGCONT if cmd == "release" else signal.SIGKILL)
+        print("풀었습니다" if cmd == "release" else "끝냈습니다. 증거: " + str(c.get("evidence")))
+        tell(f"사건 {c['id']}: " + ("잘못 잡은 것이라 풀어 줬어요." if cmd == "release" else "악성 프로세스를 끝냈어요. 들어온 길과 노출된 키를 확인하세요."), "✅")
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

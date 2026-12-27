@@ -321,9 +321,9 @@ function pathAt(path, p) {
   return { wx: ax + (bx - ax) * t, wy: ay + (by - ay) * t, dir: Math.sign(bx - ax) };
 }
 function walkMs(path, speed) { return Math.max(500, Math.min(WALK_MAX_MS, path.len / speed * 1000)); }
-const WALK_MAX_MS = 20000;      // 먼 마을까지도 이 시간 안에 (그만큼 빨리 걷는다)
-const ERRAND_SPEED = 420;       // 심부름은 뛰어간다
-function patrolSpeed(cpu) { return cpu < 0.5 ? 0 : Math.min(180, 20 + cpu * 2); }
+const WALK_MAX_MS = 45000;      // 먼 마을까지도 이 시간 안에 (그만큼 빨리 걷는다)
+const ERRAND_SPEED = 200;       // 심부름은 종종걸음(발이 따라갈 수 있는 WALK_STRIDE × WALK_MAX_HZ 를 넘기지 않는다)
+function patrolSpeed(cpu) { return cpu < 0.5 ? 0 : Math.min(120, 20 + cpu * 2); }
 
 // 우체통의 월드(배경) 좌표.
 function mailboxWorld() {
@@ -434,7 +434,7 @@ function workPose(char, now, phase, fast) {
 // 순서: 한 발 앞 → 다리 모음 → 다른 발 앞 → 다리 모음. 빨리 뛸 때도 다리가 떨리지 않게 1초에 WALK_MAX_HZ 바퀴까지만 돈다.
 const WALK_FRAMES = ["walkA", "walkA2", "walkB", "walkB2"];
 const WALK_STRIDE = 58;         // 두 걸음(한 바퀴)에 가는 거리(키 128 기준 월드 단위)
-const WALK_MAX_HZ = 2.6;
+const WALK_MAX_HZ = 3.8;
 function walkStep(v, ep, now) {
   const w = v._walk || (v._walk = { p: v.phase % 1, x: ep.wx, y: ep.wy, t: now });
   const dt = now - w.t, d = Math.hypot(ep.wx - w.x, ep.wy - w.y);
@@ -964,7 +964,12 @@ function fireTransfer(fromVk, toVk, icon, say, reply) {
     if (transfers.length > 60) transfers.splice(0, transfers.length - 60);
   }
 }
-function smooth(p) { return p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2; }
+// 걷는 진행률: 처음과 끝 EASE 만큼만 살짝 가감속하고 가운데는 고른 속도(정한 속도의 1.09배)로 간다.
+const EASE = 0.08;
+function smooth(p) {
+  const v = 1 / (1 - EASE);
+  return p < EASE ? v * p * p / (2 * EASE) : p > 1 - EASE ? 1 - v * (1 - p) * (1 - p) / (2 * EASE) : v * (p - EASE / 2);
+}
 // 심부름 중인 캐릭터의 '현재 위치'(월드 좌표)와 상태를 계산한다.
 function courierPos(v, now) {
   const c = v.courier;
@@ -1174,7 +1179,7 @@ function outsideTarget(v) {
  * 두 주민의 잡담은 서버가 가끔 kind "life" 이벤트로 준다. 진짜 보고와 헷갈리지 않게 늘 💭 를 붙인다.
  * 일하는 중·심부름 중·외곽·순찰·누구 옆에 가 있는 주민은 건드리지 않는다. */
 let LIFE = null, lifeNext = 0;
-const LIFE_WALKERS = 3, LIFE_SPEED = 130, LIFE_LINE_MS = 3200;
+const LIFE_WALKERS = 3, LIFE_SPEED = 90, LIFE_LINE_MS = 3200;
 const lifeOf = (v) => (LIFE && LIFE.on && v && v.unit && LIFE.residents && LIFE.residents[v.unit._base]) || null;
 async function pollLife() {
   if (document.hidden) return;
@@ -1357,13 +1362,13 @@ function sendOutside(v) {
   // 자리표가 있는 배경의 좌표는 다른 배경에 맞지 않으므로 0,0(자리는 배경이 정함)으로 남긴다
   if (!SCENE) outside.set(v.unit._vk, { wx: to.wx, wy: to.wy });
   saveOutside();
-  startMove(v, to, 210);                  // 천천히 걸어 나감
+  startMove(v, to, ERRAND_SPEED);                  // 천천히 걸어 나감
   updateOutsidePill();
 }
 function callBack(v) {
   if (!v || !v.unit) return;
   outside.delete(v.unit._vk); saveOutside();
-  startMove(v, homePos(v), 240);          // 걸어서 마을로 복귀
+  startMove(v, homePos(v), ERRAND_SPEED);          // 걸어서 마을로 복귀
   updateOutsidePill();
 }
 function callBackAll() {
@@ -1412,7 +1417,7 @@ function applyGotoBeside() {
         continue;
       }
     }
-    if (v._besideKey) { v._besideKey = null; startMove(v, homePos(v), 240); }  // 대상 사라짐 → 귀가
+    if (v._besideKey) { v._besideKey = null; startMove(v, homePos(v), ERRAND_SPEED); }  // 대상 사라짐 → 귀가
   }
 }
 // visit 모드 주민을 대상에게 보내 잠깐 대화시키고 돌려보낸다(심부름 연출 재사용, 쉬면 또 간다).

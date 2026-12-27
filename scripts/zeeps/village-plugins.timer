@@ -1,0 +1,9 @@
+# /etc/systemd/system/village-plugins.timer
+[Unit]
+Description=빌리지 플러그인 대장장이: 30분마다 저장소 확인
+[Timer]
+OnBootSec=8min
+OnUnitActiveSec=30min
+AccuracySec=1min
+[Install]
+WantedBy=timers.target

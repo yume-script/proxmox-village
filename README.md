@@ -440,6 +440,12 @@ PROXMOX_VILLAGE_LITELLM_MODEL=gpt-4o-mini            # chat.model 없을 때 기
   - 설치: 스크립트를 `/usr/local/lib/claude-bridge/` 에, `scripts/claude-bridge.service` 를 `/etc/systemd/system/` 에 두고
     `/etc/claude-bridge.env`(권한 600)에 `CLAUDE_BRIDGE_TOKEN`·`CLAUDE_BRIDGE_ALLOW`(마을 서버 IP)를 적습니다. 나머지 설정은 스크립트 머리말에 있습니다.
     마을 쪽에는 같은 토큰을 `PROXMOX_VILLAGE_CLAUDE_TOKEN` 으로 넣습니다.
+- **플러그인 대장장이** — 같은 `claude-bridge.py` 를 설정만 바꿔 하나 더 띄운 주민입니다(`scripts/claude-bridge-plugins.service`, `/etc/claude-bridge-plugins.env`).
+  북오아시스 플러그인의 코드·버전·열린 PR 을 읽고 답하며, 고쳐 달라고 하면 비서 업무(`village-work`)로 넘겨 초안 PR 까지만 만듭니다.
+  - 성격과 일하는 법은 시스템 md `scripts/residents/plugin-smith.md`(`CLAUDE_BRIDGE_PROMPT_FILE`)에 있습니다. 설치한 파일을 고치면 다음 질문부터 반영됩니다.
+  - `scripts/zeeps/village-plugins`(30분 타이머)가 저장소 최상위에 `VERSION` 과 `__init__.py` 가 있는 것을 플러그인으로 보고 `/var/lib/village-plugins` 에 모읍니다. 새 플러그인도 저절로 들어옵니다.
+  - `apps.json` 의 `chat.hint` 로 대화창의 첫 안내 문구를 정합니다.
+  - `village-work` 가 이 저장소들도 열게 하려면 `/etc/village-work.env` 에 `CLAUDE_BRIDGE_CODE_EXTRA` 를, 호스트의 부탁을 받게 하려면 `VILLAGE_WORK_ALLOW` 에 호스트 IP 를 더합니다.
 - **비서에게 업무 지시** — 비서 창 [업무] 탭에 일을 적으면 호스트의 `scripts/village-work.py`(claude-bridge.py 와 같은 폴더에 설치,
   `village-work.service`)가 클로드에게 맡깁니다. 클로드는 코덱스·제미나이에게 나눠 맡기고 검토해 결과를 돌려줍니다.
   - 코드 수정과 시험은 네트워크도 서버 파일도 없는 작업실(권한 없는 사용자 `village-work`)에서만 하고, 깃허브에는 `village-work/번호` 브랜치와 초안 PR 만 올립니다.

@@ -763,6 +763,7 @@ def annotate_status_chat(pub, e, cid):
     if isinstance(e.get("chat"), (dict, bool)) and e.get("chat"):
         pub["has_chat"] = True
         if _private_bot(e):
+            pub["chat_hint"] = str((e.get("chat") or {}).get("hint") or "")[:200]
             pub["chat_private"] = True      # 로그인한 화면에서만, 답은 나중에 받아 보는 대화
         has = True
     if has:

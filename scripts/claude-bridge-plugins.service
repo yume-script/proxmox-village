@@ -1,0 +1,24 @@
+# /etc/systemd/system/claude-bridge-plugins.service
+[Unit]
+Description=마을 주민 '플러그인 대장장이' ↔ Claude Code(플러그인 코드 조회, 수정은 비서 업무로)
+After=network-online.target village-work.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/claude-bridge/claude-bridge.py serve
+EnvironmentFile=/etc/claude-bridge-plugins.env
+Environment=HOME=/root
+Restart=on-failure
+RestartSec=5
+Nice=5
+MemoryMax=2G
+StateDirectory=claude-bridge-plugins
+StateDirectoryMode=0700
+# 이중 안전장치: 프로그램에 허점이 있어도 호스트 파일은 못 바꾸게 한다
+ProtectSystem=strict
+ReadWritePaths=/root/.claude -/root/.claude.json /run
+PrivateTmp=yes
+ProtectKernelModules=yes
+
+[Install]
+WantedBy=multi-user.target

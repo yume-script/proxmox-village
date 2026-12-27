@@ -255,7 +255,7 @@ def _loop(apps, directive, peers, secretary):
             for url in peers:                              # 이웃 마을 주민의 말은 여기로 오지 않으므로 가져온다
                 try:
                     for ev in _peer_events(url):
-                        dup = not sent and ev.get("ts", 0) <= _last.get(str(ev.get("from")), (0,))[0]   # 재시작 전에 적은 것
+                        dup = not sent and int(ev.get("ts", 0)) <= _last.get(str(ev.get("from")), (0,))[0]   # 재시작 전에 적은 것
                         if ev.get("id") and ev["id"] not in seen and not dup:
                             on_event(ev, secretary)
                             seen[ev["id"]] = now

@@ -735,7 +735,7 @@ function buildResidents(top, appsData) {
       _patrol: !!a.patrol, patrol: a.patrol,
       _cid: (a.cid != null) ? String(a.cid) : null,       // 통합 상태/대화 조회용 식별자
       _role: a.role ? String(a.role) : "",                 // 역할(secretary=비서/메신저)
-      _hasStatus: !!a.has_status, _hasChat: !!a.has_chat, _chatPrivate: !!a.chat_private,
+      _hasStatus: !!a.has_status, _hasChat: !!a.has_chat, _chatPrivate: !!a.chat_private, _chatHint: a.chat_hint || "",
       _statusKind: a.status_kind || "",                   // "mcp"|"http"(상태 소스 종류)
       _statusLabel: a.status_label || "", _statusRefresh: a.status_refresh || 6,
       _live: !!a.live,                                    // status.live(재생중 등) → 머리 위 오버레이
@@ -3326,7 +3326,7 @@ function appendPrivateChat(v, container) {
     if (key === shown) return;
     shown = key;
     log.textContent = "";
-    if (!s.history.length && !error) add("pc-hint", "서버 상태, 로그, 코드를 물어보세요. 살펴보기만 하고 바꾸지는 않습니다.");
+    if (!s.history.length && !error) add("pc-hint", v.unit._chatHint || "서버 상태, 로그, 코드를 물어보세요. 살펴보기만 하고 바꾸지는 않습니다.");
     for (const m of s.history) add("pc-msg " + (m.role === "user" ? "me" : "bot"), m.content);
     if (s.busy) add("pc-msg bot pc-step", (s.step || "생각하는 중") + "…");
     if (error) add("pc-hint", "⚠ " + error);

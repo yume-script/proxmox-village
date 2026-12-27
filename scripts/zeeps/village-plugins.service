@@ -1,0 +1,12 @@
+# /etc/systemd/system/village-plugins.service
+[Unit]
+Description=빌리지 플러그인 대장장이: 북오아시스 플러그인 저장소 모으기
+After=network-online.target
+[Service]
+Type=oneshot
+Environment=HOME=/root
+ExecStart=/usr/local/sbin/village-plugins
+StateDirectory=village-plugins
+StateDirectoryMode=0700
+Nice=10
+TimeoutStartSec=1200

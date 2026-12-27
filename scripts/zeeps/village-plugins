@@ -1,0 +1,353 @@
+#!/usr/bin/python3
+"""깃허브 플러그인을 모으고 설치 상태와 열린 PR·이슈를 facts.json 에 적는다."""
+import concurrent.futures
+import datetime as dt
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.request
+
+OWNER = "yume-script"
+ROOT = "/var/lib/village-plugins"
+REPOS = ROOT + "/repos"
+REF = ROOT + "/ref"
+FACTS = ROOT + "/facts.json"
+STATE = ROOT + "/state.json"
+UPSTREAM = "https://github.com/leeyj/BookOasis_stable.git"
+VILLAGE = os.environ.get("VILLAGE_URL", "http://192.168.0.26:8770").rstrip("/")
+NAME = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def run(cmd, timeout=60, **kwargs):
+    """명령 실패와 시간 초과를 결과로 돌려준다."""
+    env = os.environ.copy()
+    if cmd and cmd[0] == "git":
+        env["GIT_TERMINAL_PROMPT"] = "0"
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env, **kwargs)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(cmd, 1, "", type(e).__name__)
+
+
+def read(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def save(path, data):
+    """같은 폴더의 임시 파일을 바꿔 끼우며 권한을 0600 으로 둔다."""
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def tell(say, icon="🔌"):
+    body = {"from": "비서", "to": "", "kind": "ops_note", "icon": icon, "say": f"{icon} {say}"}
+    try:
+        req = urllib.request.Request(VILLAGE + "/api/event", json.dumps(body).encode(),
+                                     {"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=8).close()
+    except OSError as e:
+        print("마을에 알리지 못함:", type(e).__name__, file=sys.stderr)
+
+
+def is_plugin(names):
+    """최상위 파일 목록에 필수 파일이 모두 있는지 본다."""
+    return {"VERSION", "__init__.py"}.issubset(set(names))
+
+
+def version_of(text):
+    """VERSION 내용 → 버전. '1.2.3' 한 줄이거나 {"plugin version": "1.2.3"} JSON 이다."""
+    text = text.strip()
+    try:
+        d = json.loads(text)
+        if isinstance(d, dict):
+            return str(d.get("plugin version") or d.get("version") or "")[:40]
+    except ValueError:
+        pass
+    m = re.search(r'version"\s*:\s*"([^"]+)"', text)                # 중괄호를 빼먹은 VERSION 도 있다
+    return m[1][:40] if m else text.split("\n")[0].strip()[:40]
+
+
+def summarize(repo, path, installed, prs, issues):
+    """저장소 한 개의 현재 정보를 facts 형식으로 만든다."""
+    version_path = os.path.join(path, "VERSION")
+    try:
+        with open(version_path, encoding="utf-8") as f:
+            version = version_of(f.read(4000))
+    except OSError:
+        version = ""
+    log = run(["git", "-C", path, "log", "-1", "--format=%cs%x00%s"], timeout=20)
+    updated, title = ("", "")
+    if log.returncode == 0:
+        updated, _, title = log.stdout.rstrip("\n").partition("\0")
+    name = repo["name"]
+    return {
+        "name": name,
+        "description": repo.get("description") or "",
+        "visibility": repo.get("visibility") or "",
+        "archived": bool(repo.get("isArchived")),
+        "version": version,
+        "installed": installed.get(name),
+        "updated": updated,
+        "last_commit": title[:100],
+        "prs": prs.get(name, []),
+        "issues": issues.get(name, []),
+    }
+
+
+def choose_alert(plugins, prs, issues, seen, owner=OWNER):
+    """본 적 없는 다른 사람의 플러그인 PR·이슈를 알림 문장으로 고른다."""
+    fresh = []
+    for kind, rows in (("PR", prs), ("이슈", issues)):
+        for row in rows:
+            repo = row.get("repository") or {}
+            full = repo.get("nameWithOwner") or repo.get("name") or ""
+            name = full.rsplit("/", 1)[-1]
+            key = f"{name}#{row.get('number')}"
+            author = (row.get("author") or {}).get("login", "")
+            if name in plugins and author.lower() != owner.lower() and key not in seen:
+                visibility = plugins[name].get("visibility", "")
+                label = name if visibility == "PUBLIC" else "비공개 플러그인"
+                fresh.append((key, f"{label}에 새 {kind} #{row.get('number')} 이 왔어요."))
+    return fresh
+
+
+def gh_json(args):
+    r = run(["gh", *args], timeout=90)
+    if r.returncode:
+        raise RuntimeError((r.stderr or "gh 명령 실패").strip()[:300])
+    try:
+        return json.loads(r.stdout)
+    except ValueError as e:
+        raise RuntimeError("gh 응답을 읽지 못함") from e
+
+
+def repo_names():
+    rows = gh_json(["repo", "list", OWNER, "--limit", "200", "--json",
+                    "name,description,visibility,pushedAt,isArchived"])
+    if not isinstance(rows, list) or not rows:
+        raise RuntimeError("저장소 목록이 비어 있음")
+    return [x for x in rows if isinstance(x.get("name"), str)
+            and NAME.fullmatch(x["name"]) and not x["name"].startswith(".")]
+
+
+def inspect_repos(rows, state):
+    """pushedAt 이 달라진 저장소만 최상위 파일을 확인한다."""
+    result, unknown = {}, set()
+    for repo in rows:
+        name, pushed = repo["name"], repo.get("pushedAt")
+        old = state.get("repos", {}).get(name, {})
+        if old.get("pushedAt") == pushed and "plugin" in old:
+            result[name] = bool(old["plugin"])
+            continue
+        r = run(["gh", "api", f"repos/{OWNER}/{name}/contents", "-q", ".[].name"], timeout=30)
+        if r.returncode:
+            unknown.add(name)
+            if "plugin" in old:
+                result[name] = bool(old["plugin"])
+            continue
+        result[name] = is_plugin(r.stdout.splitlines())
+        state.setdefault("repos", {})[name] = {
+            "pushedAt": pushed,
+            "plugin": result[name],
+            "received": old.get("received", ""),
+        }
+    return result, unknown
+
+
+def sync_repo(repo, state):
+    """저장소를 복제하거나 원격 HEAD 까지 안전하게 맞춘다."""
+    name = repo["name"]
+    path = os.path.join(REPOS, name)
+    if os.path.islink(path):
+        return name, False, "심볼릭 링크라 건너뜀"
+    old = state.get("repos", {}).get(name, {})
+    pushed = repo.get("pushedAt")
+    if not os.path.isdir(path):
+        part = os.path.join(REPOS, ".part-" + name)              # 받다가 끊기면 반쪽 폴더가 남지 않게
+        shutil.rmtree(part, ignore_errors=True)
+        r = run(["git", "clone", "-q", f"https://github.com/{OWNER}/{name}.git", part], timeout=900)
+        if r.returncode == 0:
+            os.rename(part, path)
+    elif old.get("received") == pushed:
+        return name, True, ""
+    else:
+        r = run(["git", "-C", path, "fetch", "-q", "--prune", "origin"], timeout=900)
+        if r.returncode == 0:
+            r = run(["git", "-C", path, "remote", "set-head", "origin", "-a"], timeout=60)
+        if r.returncode == 0:
+            r = run(["git", "-C", path, "reset", "-q", "--hard", "origin/HEAD"], timeout=120)
+    if r.returncode:
+        return name, False, (r.stderr or r.stdout or "git 실패").strip()[:200]
+    state.setdefault("repos", {}).setdefault(name, {})["received"] = pushed
+    return name, True, ""
+
+
+def upstream(now, state):
+    """하루에 한 번 upstream 을 얕게 갱신한다."""
+    path = os.path.join(REF, "BookOasis")
+    os.makedirs(REF, mode=0o700, exist_ok=True)
+    if not os.path.isdir(path):
+        r = run(["git", "clone", "-q", "--depth", "1", UPSTREAM, path], timeout=900)
+    elif now.date().isoformat() == state.get("upstream_day"):
+        return
+    else:
+        r = run(["git", "-C", path, "fetch", "-q", "--depth", "1", "origin", "HEAD"], timeout=900)
+        if r.returncode == 0:
+            r = run(["git", "-C", path, "reset", "-q", "--hard", "FETCH_HEAD"], timeout=120)
+    if r.returncode:
+        raise RuntimeError("upstream 갱신 실패: " + (r.stderr or r.stdout).strip()[:200])
+    state["upstream_day"] = now.date().isoformat()
+
+
+def search(kind):
+    return gh_json(["search", kind, "--owner", OWNER, "--state", "open", "--limit", "100",
+                    "--json", "repository,number,title,author"])
+
+
+def grouped(rows):
+    out = {}
+    for row in rows:
+        repo = row.get("repository") or {}
+        name = (repo.get("nameWithOwner") or repo.get("name") or "").rsplit("/", 1)[-1]
+        if not name:
+            continue
+        out.setdefault(name, []).append({
+            "number": row.get("number"),
+            "title": row.get("title") or "",
+            "author": (row.get("author") or {}).get("login") or "",
+        })
+    for values in out.values():
+        values.sort(key=lambda x: (x["number"] is None, x["number"] or 0))
+    return out
+
+
+def installed_versions():
+    cmd = ["pct", "exec", "105", "--", "docker", "exec", "bookoasis", "sh", "-c",
+           r'for d in /app/plugins/metadata/*/; do [ -f "$d/VERSION" ] && echo "$(basename "$d") $(head -c 4000 "$d/VERSION" | tr "\n" " ")"; done']
+    r = run(cmd, timeout=60)
+    if r.returncode:
+        return None
+    out = {}
+    for line in r.stdout.splitlines():
+        name, _, version = line.partition(" ")
+        if name:
+            out[name] = version_of(version)
+    return out
+
+
+def main(args):
+    if args == ["--test"]:
+        return test()
+    if args:
+        raise RuntimeError("사용법: village-plugins [--test]")
+    lock = open("/run/village-plugins.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return
+    now = dt.datetime.now().astimezone()
+    os.makedirs(REPOS, mode=0o700, exist_ok=True)
+    state = read(STATE, {})
+    if not isinstance(state, dict):
+        state = {}
+    state.setdefault("repos", {})
+    rows = repo_names()
+    flags, unknown = inspect_repos(rows, state)
+    plugins = {x["name"]: x for x in rows if flags.get(x["name"])}
+    errors = []
+
+    try:
+        upstream(now, state)
+    except RuntimeError as e:
+        errors.append(str(e))
+    sync_rows = [x for x in rows if x["name"] in plugins]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(sync_repo, x, state) for x in sync_rows]
+        for future in concurrent.futures.as_completed(futures):
+            name, ok, why = future.result()
+            if not ok:
+                errors.append(f"{name}: {why}")
+
+    for name in os.listdir(REPOS):
+        path = os.path.join(REPOS, name)
+        if os.path.islink(path) or not os.path.isdir(path):
+            continue
+        if name not in plugins and name not in unknown:
+            shutil.rmtree(path)
+
+    old_facts = read(FACTS, {})
+    old_facts = old_facts if isinstance(old_facts, dict) else {}
+    try:
+        pr_rows, issue_rows = search("prs"), search("issues")
+        prs, issues = grouped(pr_rows), grouped(issue_rows)
+        search_ok = True
+    except RuntimeError as e:
+        errors.append("PR·이슈 조회: " + str(e))
+        prs, issues = ({p["name"]: p.get(k) or [] for p in old_facts.get("plugins") or []} for k in ("prs", "issues"))
+        search_ok = False
+
+    installed = installed_versions()
+    facts_plugins = []
+    for name, repo in sorted(plugins.items()):
+        path = os.path.join(REPOS, name)
+        if os.path.isdir(path) and not os.path.islink(path):
+            facts_plugins.append(summarize(repo, path, installed or {}, prs, issues))
+        else:
+            errors.append(f"{name}: 받은 폴더가 없음")
+    installed_others = {k: v for k, v in (installed or {}).items() if k not in plugins}
+    facts = {"at": now.isoformat(timespec="seconds"), "plugins": facts_plugins,
+             "installed_others": installed_others, "errors": errors}
+    if search_ok:
+        first, seen = "seen" not in state, set(state.get("seen", []))      # 처음에는 이미 열려 있던 것을 알리지 않는다
+        fresh = [] if first else choose_alert(plugins, pr_rows, issue_rows, seen)
+        if fresh:
+            tell(" ".join(m for _, m in fresh[:5]) + (f" 외 {len(fresh) - 5}건" if len(fresh) > 5 else "") + " 플러그인 대장장이에게 물어보세요.")
+        state["seen"] = sorted({
+            f"{(x.get('repository') or {}).get('nameWithOwner', '').rsplit('/', 1)[-1]}#{x.get('number')}"
+            for x in [*pr_rows, *issue_rows]
+            if (x.get("repository") or {}).get("nameWithOwner")
+        })
+    save(FACTS, facts)
+    save(STATE, state)
+
+
+def test():
+    assert is_plugin(["VERSION", "__init__.py"])
+    assert not is_plugin(["VERSION"])
+    assert not is_plugin(["__init__.py", "README.md"])
+    rows = [{"name": "a", "description": "설명", "visibility": "PUBLIC", "isArchived": False}]
+    item = summarize(rows[0], "/없는/폴더", {}, {"a": []}, {"a": []})
+    assert item["name"] == "a" and item["version"] == "" and item["installed"] is None
+    plugins = {"a": {"visibility": "PUBLIC"}, "b": {"visibility": "PRIVATE"}}
+    prs = [{"repository": {"nameWithOwner": "yume-script/a"}, "number": 3,
+            "author": {"login": "other"}}]
+    issues = [{"repository": {"nameWithOwner": "yume-script/b"}, "number": 4,
+               "author": {"login": "other"}}]
+    alerts = choose_alert(plugins, prs, issues, set())
+    assert [x[0] for x in alerts] == ["a#3", "b#4"]
+    assert choose_alert(plugins, prs, issues, {"a#3", "b#4"}) == []
+    assert choose_alert(plugins, prs, issues, set(), "other") == []
+    assert "비공개" in alerts[1][1] and "b" not in alerts[1][1]
+    assert version_of('{\n "plugin version": "2.57.0"\n}\n') == "2.57.0" and version_of("2.12.1\n") == "2.12.1" and version_of("") == "" and version_of('"plugin version": "1.2.2"') == "1.2.2"
+    print("시험 통과")
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (RuntimeError, OSError, ValueError) as e:
+        print("실패:", e, file=sys.stderr)
+        sys.exit(1)

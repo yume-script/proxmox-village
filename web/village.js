@@ -83,7 +83,7 @@ function assignChars(units) {
   assignChars._lastOverflow = overflow.size;
   return overflow;
 }
-const POSES = ["idle", "work", "walkA", "walkB", "raise", "sleep", "portrait"];
+const POSES = ["idle", "work", "walkA", "walkA2", "walkB", "walkB2", "raise", "sleep", "portrait"];
 const H_SPRITE = 128;
 // 동물 캐릭터는 사람보다 작게 그린다(사람 키 대비 비율). 없는 캐릭터는 1.
 const CHAR_SCALE = { ad_animal_cat: 0.42, ad_animal_dog: 0.5, ad_slime: 0.5, ad_ramiris: 0.75 };
@@ -428,6 +428,23 @@ function workPose(char, now, phase, fast) {
   if (!ready) return "work";
   const t = now / (fast ? 150 : 240) + phase * WORK_FRAMES.length;   // 주민마다 박자를 어긋나게
   return WORK_FRAMES[Math.floor(t) % WORK_FRAMES.length];
+}
+
+// 걷기: 네 장(scripts/walk_frames.py 로 만든 그림)을 시간이 아니라 실제로 옮겨 간 거리만큼 넘긴다 — 발이 미끄러져 보이지 않게.
+// 순서: 한 발 앞 → 다리 모음 → 다른 발 앞 → 다리 모음. 빨리 뛸 때도 다리가 떨리지 않게 1초에 WALK_MAX_HZ 바퀴까지만 돈다.
+const WALK_FRAMES = ["walkA", "walkA2", "walkB", "walkB2"];
+const WALK_STRIDE = 58;         // 두 걸음(한 바퀴)에 가는 거리(키 128 기준 월드 단위)
+const WALK_MAX_HZ = 2.6;
+function walkStep(v, ep, now) {
+  const w = v._walk || (v._walk = { p: v.phase % 1, x: ep.wx, y: ep.wy, t: now });
+  const dt = now - w.t, d = Math.hypot(ep.wx - w.x, ep.wy - w.y);
+  if (ep.moving && dt > 0 && dt < 500) w.p = (w.p + Math.min(d / (WALK_STRIDE * charScale(v.unit._char)), WALK_MAX_HZ * dt / 1000)) % 1;
+  w.x = ep.wx; w.y = ep.wy; w.t = now;
+  return w.p;
+}
+function walkPose(char, p) {
+  const f = WALK_FRAMES[Math.floor(p * 4) % 4], im = poseImg(char, f);
+  return im && im.naturalWidth ? f : p < 0.5 ? "walkA" : "walkB";   // 사이 그림이 아직 안 왔으면 두 장으로
 }
 
 /* ---------- 유틸 ---------- */
@@ -2298,7 +2315,7 @@ function poseFor(state, now, phase) {
   if (state === "down" || state === "sleep") return "sleep";
   if (state === "busy" || state === "hot") return "work";
   const t = Math.floor(now / 520 + phase * 3) % 6;
-  return t === 2 ? "walkA" : t === 5 ? "walkB" : "idle";
+  return t === 2 ? "walkA2" : t === 5 ? "walkB2" : "idle";   // 제자리에서 발만 살짝 뗀다
 }
 
 function drawResident(v, now) {
@@ -2306,7 +2323,8 @@ function drawResident(v, now) {
   const st = (v.cronActive && !v.courier && u._state !== "down") ? "busy" : u._state;
   const ep = v._ep || { wx: v.wx, wy: v.wy, moving: false, talking: false, dir: 0 };
   // 심부름 중: 이동 중이면 걷기, 전달 중이면 손 드는 포즈
-  let pose = ep.moving ? (Math.floor(now / 170) % 2 ? "walkA" : "walkB")
+  const step = walkStep(v, ep, now);
+  let pose = ep.moving ? walkPose(u._char, step)
              : ep.talking ? "raise"
              : poseFor(lifeAsleep(v) && lifeFree(v) ? "sleep" : st, now, v.phase);   // 밤에는 집에서 잔다
   if (pose === "work") pose = workPose(u._char, now, v.phase, st === "hot");   // 아주 바쁘면 더 빠르게
@@ -2323,9 +2341,8 @@ function drawResident(v, now) {
   const refH = (refNat && refNat.naturalHeight) ? refNat.naturalHeight : nat.naturalHeight;
   const h = H_SPRITE * SCALE * charScale(u._char) * (nat.naturalHeight / refH);
   const w = h * (nat.naturalWidth / nat.naturalHeight);
-  // 걸을 때만 위아래로 통통 튀게(걷기 연출). 가만히 서 있을 땐 흔들지 않는다.
-  const bobAmp = ep.moving ? 4.5 : 0;
-  const bob = ep.moving ? Math.sin(now * 0.013 + v.phase) * bobAmp * SCALE : 0;
+  // 걸을 때만 몸이 오르내린다: 발을 벌리면 낮고 다리를 모으면 높다(그림과 같은 박자). 가만히 서 있을 땐 흔들지 않는다.
+  const bob = ep.moving ? -1.5 * (1 - Math.cos(Math.PI * (4 * step - 0.5))) * SCALE * charScale(u._char) : 0;
   const cx = sx(ep.wx), footY = sy(ep.wy) + bob;
   const x = cx - w / 2, y = footY - h;
   const fade = Math.min(1, (now - v.appear) / 450);

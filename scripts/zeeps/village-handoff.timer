@@ -1,0 +1,9 @@
+# /etc/systemd/system/village-handoff.timer
+[Unit]
+Description=빌리지 주간 인수인계(토요일 21시, 꺼져 있었으면 켜진 뒤)
+[Timer]
+OnCalendar=Sat *-*-* 21:00
+AccuracySec=1min
+Persistent=true
+[Install]
+WantedBy=timers.target

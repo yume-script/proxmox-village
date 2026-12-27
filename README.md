@@ -335,6 +335,8 @@ village-guard release <번호>  # 잘못 잡음: 다시 움직이고 막은 주�
 - 보기: `python3 daylog.py`, `python3 daylog.py "BOA" 2026-12-27` · 시험: `python3 daylog.py --test`
 - **마을일지** `scripts/zeeps/village-diary`: 호스트에서 매일 00:05에 전날 로그를 주민별로 요약해 옵시디언 볼트 `100_프로젝트/마을일지/날짜.md` 에 쓰고 비서가 알립니다. 건수는 코드가 세고 문장만 무료 모델이 씁니다. 빠진 날은 7일 안이면 다음에 채웁니다.
   설치: 스크립트를 `/usr/local/sbin/`, `.service`·`.timer` 를 `/etc/systemd/system/` 에 복사하고 `systemctl enable --now village-diary.timer`. 미리 보기 `village-diary --print`, 시험 `--test`.
+- **주간 인수인계** `scripts/zeeps/village-handoff`: 호스트에서 매주 토요일 21:00에 한 주를 요약해 옵시디언 볼트 `900_관리/인계/` 에 쓰고, 끝난 Claude 세션을 닫습니다. 세션에만 남은 할 일은 `미결.md` 로 옮깁니다. 하루 넘게 조용하고, 뒤에서 도는 일과 열린 PR 이 없고, 고정하지 않은 끝난 세션만 닫으며 요약에 실패하면 닫지 않습니다. 임시 파일은 `/var/backups/claude-sessions` 에 90일 둡니다.
+  설치는 마을일지와 같습니다(`village-handoff`, `.service`, `.timer`). 미리 보기 `village-handoff --print`, 시험 `--test`.
 
 ### 로그인 — `PROXMOX_VILLAGE_LOGIN=1`
 

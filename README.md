@@ -331,6 +331,8 @@ village-guard release <번호>  # 잘못 잡음: 다시 움직이고 막은 주�
 - 마을이 다시 켜지면 최근 로그를 읽어, 시작만 하고 끝나지 않은 일을 `[이어받기]` 로 잇습니다. 6시간 안에 완료 보고가 없으면 `[확인필요]` 로 닫습니다. 작업을 다시 실행하지는 않습니다.
 - 집 안이거나 로그인한 사람이 주민과 대화하면 이 문서와 최근 기록을 근거로 답합니다(대화 모델에 함께 보내므로 문서에 비밀값을 적지 마세요).
 - 보기: `python3 daylog.py`, `python3 daylog.py "BOA" 2026-12-27` · 시험: `python3 daylog.py --test`
+- **마을일지** `scripts/zeeps/village-diary`: 호스트에서 매일 00:05에 전날 로그를 주민별로 요약해 옵시디언 볼트 `100_프로젝트/마을일지/날짜.md` 에 쓰고 비서가 알립니다. 건수는 코드가 세고 문장만 무료 모델이 씁니다. 빠진 날은 7일 안이면 다음에 채웁니다.
+  설치: 스크립트를 `/usr/local/sbin/`, `.service`·`.timer` 를 `/etc/systemd/system/` 에 복사하고 `systemctl enable --now village-diary.timer`. 미리 보기 `village-diary --print`, 시험 `--test`.
 
 ### 로그인 — `PROXMOX_VILLAGE_LOGIN=1`
 

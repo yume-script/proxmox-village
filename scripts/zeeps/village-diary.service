@@ -1,0 +1,9 @@
+# /etc/systemd/system/village-diary.service
+[Unit]
+Description=빌리지 마을일지(주민별 하루 요약)
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/village-diary
+Nice=10
+TimeoutStartSec=3600

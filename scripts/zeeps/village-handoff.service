@@ -1,0 +1,10 @@
+# /etc/systemd/system/village-handoff.service
+[Unit]
+Description=빌리지 주간 인수인계(볼트에 인계 쓰기, 끝난 클로드 세션 닫기)
+After=network-online.target
+[Service]
+Type=oneshot
+Environment=HOME=/root
+ExecStart=/usr/local/sbin/village-handoff
+Nice=10
+TimeoutStartSec=3600

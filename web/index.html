@@ -13,8 +13,8 @@
   <header id="topbar">
     <div class="brand"><img src="/favicon.svg" alt=""> Proxmox Village <span id="ro-badge" class="ro" title="상태를 바꾸는 명령은 없습니다">읽기 전용</span></div>
     <div class="stats">
-      <button id="ops-pill" class="pill ops-pill" title="마을 운영 상태 — 눌러서 대화 기록 보기" hidden>⚙️ 운영</button>
-      <button id="ai-usage" class="pill btn" title="AI 남은 사용량 — 눌러서 자세히" hidden></button>
+      <button id="ops-pill" class="pill ops-pill" title="마을 운영 상태" hidden>⚙️ 운영</button>
+      <button id="ai-usage" class="pill btn" title="클로드·코덱스·제미나이 남은 사용량 보기" hidden>🔋 API 잔량</button>
       <button id="feed-toggle" class="pill btn" aria-pressed="false" title="마을 일지 열기/닫기">🗒️ 일지<span id="feed-badge" class="badge" hidden>0</span></button>
       <button id="chat-toggle" class="pill btn" aria-pressed="false" title="대화 기록 열기/닫기">💬 대화<span id="chat-badge" class="badge" hidden>0</span></button>
       <button id="life-toggle" class="pill btn" hidden>💭 생활</button>
@@ -36,6 +36,7 @@
     <div class="oc-head">
       <span id="oc-stage" class="oc-stage">🟢 평온</span>
       <span id="oc-badge" class="oc-badge" hidden>0단계</span>
+      <button id="oc-close" class="oc-close" type="button" title="닫기 — 위쪽 단계 배지를 누르면 다시 열려요" aria-label="운영 상태 창 닫기">✕</button>
     </div>
     <div id="oc-say" class="oc-say"></div>
     <div id="oc-controls" class="oc-controls" hidden></div>

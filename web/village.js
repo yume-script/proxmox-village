@@ -1715,9 +1715,19 @@ function wireChatFeed() {
 }
 
 /* ---------- 마을 자율 운영자 상태(한눈 배지) ---------- */
+// 단계 창을 [X] 로 닫았는지(이 기기에만 기억). 닫혀 있으면 위쪽 단계 배지를 눌러 다시 연다.
+const OPS_CLOSED_KEY = "pv-ops-card-closed";
+let opsCardClosed = false, lastOps = null;
+try { opsCardClosed = localStorage.getItem(OPS_CLOSED_KEY) === "1"; } catch (e) {}
+function setOpsCardClosed(v) {
+  opsCardClosed = v;
+  try { localStorage.setItem(OPS_CLOSED_KEY, v ? "1" : "0"); } catch (e) {}
+  renderOps(lastOps);
+}
 const OPS_ICON = { throttle: "🐢", unthrottle: "✅", stop: "⛔", start: "▶️", watch: "👀" };
 const OPS_STAGE_NAMES = { 0: "평시", 1: "경계", 2: "방역 정지", 3: "방어", 4: "짐꾼 늦춤", 5: "짐꾼 최소" };
 function renderOps(d) {
+  lastOps = d;
   const pill = document.getElementById("ops-pill");
   const ro = document.getElementById("ro-badge");
   if (!pill) return;
@@ -1745,7 +1755,7 @@ function renderOps(d) {
   // 우측 상단 상시 카드 — "지금 어떻게 낮추는 중인지"를 항상 보여 준다(운영 켜졌을 때).
   const card = document.getElementById("ops-card");
   if (card) {
-    if (!d || !d.enabled) { card.hidden = true; }
+    if (!d || !d.enabled || opsCardClosed) { card.hidden = true; }
     else {
       card.hidden = false;
       const stage = d.stage || "평온";
@@ -1842,7 +1852,12 @@ async function pollWeather() {
 }
 function wireOps() {
   const pill = document.getElementById("ops-pill");
-  if (pill) pill.addEventListener("click", () => cfeedOpen ? closeChatFeed() : openChatFeed());
+  if (pill) pill.addEventListener("click", () => {
+    if (opsCardClosed) setOpsCardClosed(false);
+    else if (cfeedOpen) closeChatFeed();
+    else openChatFeed();
+  });
+  document.getElementById("oc-close").addEventListener("click", () => setOpsCardClosed(true));
   pollDirective();
   setInterval(pollDirective, 15000);
   pollWeather();
@@ -3464,7 +3479,7 @@ function openWeather() {
   positionPanel({ _hit: weatherHit });
 }
 
-/* ---------- AI 사용량(클로드·코덱스·제미나이): 상단 배지에 남은 양, 누르면 자세한 창 ---------- */
+/* ---------- AI 사용량(클로드·코덱스·제미나이): 상단 [API 잔량] 버튼을 누르면 남은 양 창 ---------- */
 let AI_USAGE = null;
 const aiBtn = document.getElementById("ai-usage");
 const aiPanelOpen = () => !panel.hidden && !!document.getElementById("ai-info");
@@ -3486,7 +3501,7 @@ async function loadAiUsage() {
   if (!AI_USAGE) return;
   const lefts = AI_USAGE.items.map(aiLeft), low = Math.min(...lefts.filter((x) => x != null), 100);
   const old = Date.now() / 1000 - AI_USAGE.ts > 2400;      // 10분마다 오는데 40분 넘게 안 왔다
-  aiBtn.textContent = "🔋 " + AI_USAGE.items.map((x, i) => `${x.name} ${lefts[i] == null ? "?" : lefts[i] + "%"}`).join(" · ") + (old ? " ⏳" : "");
+  aiBtn.textContent = "🔋 API 잔량" + (old ? " ⏳" : "");
   aiBtn.className = "pill btn" + (low <= 10 ? " pill-bad" : low <= 30 ? " pill-stale" : "");
   if (aiPanelOpen()) openAiUsage();
 }

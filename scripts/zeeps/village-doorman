@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """빌리지 '문지기' — 프록시(CT100 Nginx Proxy Manager)의 인증서 만료일과 접속 기록을 읽어 CT102 data/doorman.json 으로 보낸다.
-10분마다 돈다. 읽기만 하고 아무것도 바꾸지 않는다. 문제는 처음·하루 한 번·나았을 때만 비서에게 알린다."""
+침입 대응(village-guard)이 살아 있는지도 본다. 10분마다 돈다. 읽기만 하고 아무것도 바꾸지 않는다. 문제는 처음·하루 한 번·나았을 때만 비서에게 알린다."""
 import glob, json, os, re, sqlite3, subprocess, sys, time
 from datetime import datetime, timezone
 
@@ -91,6 +91,20 @@ if root and "read" not in cur:
     if hits:
         out["24시간"] = f"접속 {sum(h[1] for h in hits):,}건 · 서버 오류 {sum(h[2] for h in hits):,}건"
     out["열린 주소"] = f"{len(hosts)}곳"
+
+# --- 침입 대응(village-guard) 이 살아 있는지, 얼려 둔 것이 있는지
+try:
+    g = json.load(open("/var/lib/village-guard/beat.json"))
+except (OSError, ValueError):
+    g = {}
+if now - g.get("ts", 0) > 300:
+    cur["guard"] = "침입 감시가 멈춰 있음"
+    out["침입 감시"] = "멈춤"
+else:
+    out["침입 감시"] = f"15초마다 · 프로세스 {g['procs']}개 확인"
+    out["얼려 둔 것"] = f"{g['frozen']}건" if g["frozen"] else "없음"
+    if g["frozen"]:
+        cur["frozen"] = f"얼려 둔 침입 의심 {g['frozen']}건이 판단을 기다림"
 
 # --- 알림
 old, told = st.get("bad", {}), {}

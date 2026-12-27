@@ -1,0 +1,14 @@
+[Unit]
+Description=빌리지 문지기 - 침입 대응(상시)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/sbin/village-guard run
+Restart=always
+RestartSec=10
+# 서버가 바쁠수록 필요한 일이라 경보 단계 조건을 걸지 않는다. 대신 아주 가볍게 돈다
+CPUQuota=20%
+MemoryMax=300M
+
+[Install]
+WantedBy=multi-user.target

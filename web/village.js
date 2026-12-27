@@ -707,6 +707,7 @@ function buildResidents(top, appsData) {
       _guest: !!a.guest, _place: a.place || "", _village: a.village || "",
       _busyNote: (typeof a.busy_note === "string") ? a.busy_note : "",   // 지금 하는 일(예: 스캔 중 · 약 31%)
       _hasTrend: !!a.has_trend,                           // 창에 [추이] 탭 (기록관)
+      _hasWork: !!a.has_work,                             // 비서 창에 [업무] 탭
       _hasLog: !!a.has_log,                               // 창에 [대응]·[일지] 탭
       _hasScan: !!a.has_scan,                             // 창에 [스캔] 탭 (Plex·샤이니)
       _canRun: !!a.can_run,                               // 크론 주민: 프로필에 [수동 실행] 버튼
@@ -2820,7 +2821,7 @@ function openResident(v) {
   const hasStatus = u._hasStatus && u._cid != null;
   const hasScan = u._hasScan && u._cid != null;
   const hasTrend = u._hasTrend && u._cid != null;
-  const hasLog = !!u._hasLog;
+  const hasLog = !!u._hasLog, hasWork = !!u._hasWork;
   const tab = (pane, icon, name) => `<button class="ptab ptab-${pane}${pane === "profile" ? " active" : ""}" type="button" role="tab" id="tab-${pane}" aria-controls="pane-${pane}" data-pane="${pane}" aria-selected="${pane === "profile"}"><span class="pt-ic" aria-hidden="true">${icon}</span><span>${name}</span></button>`;
   panelBody.innerHTML =
     `<div class="pmain"><div class="ppane" id="pane-profile" role="tabpanel" aria-labelledby="tab-profile"><div id="pinfo">${panelInfoHtml(u)}</div></div>
@@ -2828,10 +2829,12 @@ function openResident(v) {
        ${hasScan ? `<div class="ppane" id="pane-scan" role="tabpanel" aria-labelledby="tab-scan" hidden></div>` : ""}
        ${hasTrend ? `<div class="ppane" id="pane-trend" role="tabpanel" aria-labelledby="tab-trend" hidden></div>` : ""}
        ${hasLog ? `<div class="ppane" id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden></div><div class="ppane" id="pane-guide" role="tabpanel" aria-labelledby="tab-guide" hidden></div>` : ""}
+       ${hasWork ? `<div class="ppane" id="pane-work" role="tabpanel" aria-labelledby="tab-work" hidden></div>` : ""}
        ${hasChat ? `<div class="ppane" id="pane-chat" role="tabpanel" aria-labelledby="tab-chat" hidden></div>` : ""}
        ${hasBonds ? `<div class="ppane" id="pane-bonds" role="tabpanel" aria-labelledby="tab-bonds" hidden>${bondsHtml(life.bonds)}</div>` : ""}</div>
      <div class="ptabs" role="tablist" aria-label="주민 정보">
        ${tab("profile", "👤", "프로필")}
+       ${hasWork ? tab("work", "📋", "업무") : ""}
        ${hasStatus ? (u._statusKind === "mcp" ? tab("status", "🔌", "MCP") : tab("status", "📡", "상태")) : ""}
        ${hasScan ? tab("scan", "🔎", "스캔") : ""}
        ${hasTrend ? tab("trend", "📈", "추이") : ""}
@@ -2846,6 +2849,7 @@ function openResident(v) {
   if (hasChat) appendResidentChat(v, document.getElementById("pane-chat"));
   wirePanelTabs();
   if (hasLog) wireLogTabs(u);
+  if (hasWork) wireWorkTab();
   panel.hidden = false;
   positionPanel(v);
 }
@@ -2895,6 +2899,110 @@ function wireLogTabs(u) {
   document.getElementById("tab-guide").addEventListener("click", loadGuide);
 }
 
+// 비서 [업무] 탭: 일을 시키면 클로드가 나눠 맡기고 검토해 돌려준다. 운영을 바꾸는 일은 여기서 승인번호를 넣어야 실행된다.
+const WORK_STATE = { queued: "⏳ 차례 기다림", running: "🔨 하는 중", waiting: "🙋 승인 필요", done: "✅ 끝남", failed: "⚠️ 못 끝냄", stopped: "⏹ 멈춤" };
+const WORK_ASK = { rejected: "거절함", running: "실행 중…", done: "✅ 실행함", error: "⚠️ 실행 실패" };
+let workTimer = null;
+function wireWorkTab() {
+  const pane = document.getElementById("pane-work");
+  let open = null, shown = "", turn = 0, busy = false;
+  const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
+  const button = (cls, text, fn) => { const b = el("button", cls, text); b.type = "button"; b.addEventListener("click", fn); return b; };
+  pane.innerHTML = `<div class="pc-head pc-head-row"><span></span><span class="wk-acts"></span></div><div class="wk-body" aria-live="polite"></div><p class="wk-err" role="alert" hidden></p>`
+    + `<form class="wk-form"><textarea class="pc-input" rows="3" maxlength="6000" aria-label="시킬 일"></textarea><button class="pc-send" type="submit">맡기기</button></form>`;
+  const head = pane.querySelector(".pc-head span"), acts = pane.querySelector(".wk-acts"), body = pane.querySelector(".wk-body");
+  const err = pane.querySelector(".wk-err"), form = pane.querySelector("form"), input = form.querySelector("textarea");
+  const fail = (t) => { err.hidden = !t; err.textContent = t ? "⚠ " + t : ""; };
+  const go = (id) => { open = id; shown = ""; input.value = ""; fail(""); body.textContent = "불러오는 중…"; load(); };
+
+  const drawList = (jobs) => {
+    head.textContent = "📋 비서에게 업무 지시"; acts.textContent = "";
+    input.placeholder = "예: 어제 백업이 잘 됐는지 확인하고 문제가 있으면 고쳐 줘";
+    if (!jobs.length) body.append(el("p", "pc-hint", "시킬 일을 적어 주세요. 클로드가 코덱스, 제미나이와 나눠 하고 검토한 결과를 알려 드려요."));
+    for (const j of jobs) {
+      const b = button("wk-job", null, () => go(j.id));
+      b.append(el("span", "wk-title", `${j.id}. ${j.title}`), el("span", "wk-state", (WORK_STATE[j.state] || j.state) + (j.state === "running" && j.step ? ` · ${j.step}` : "")));
+      body.append(b);
+    }
+  };
+  const drawAsk = (p) => {
+    const box = el("div", "wk-ask" + (p.state === "pending" ? " on" : ""));
+    box.append(el("b", "", (p.state === "pending" ? "🙋 승인 요청: " : "승인 요청: ") + p.title), el("p", "", p.reason), el("pre", "", p.show));
+    if (p.url) { const a = el("a", "", "PR 내용 보기"); a.href = p.url; a.target = "_blank"; a.rel = "noopener"; box.append(a); }
+    if (p.undo) box.append(el("p", "wk-dim", "되돌리기: " + p.undo));
+    if (p.state !== "pending") {
+      box.append(el("p", "wk-dim", WORK_ASK[p.state] || p.state));
+      if (p.result) { const d = el("details"); d.append(el("summary", "", "실행 결과"), el("pre", "", p.result)); box.append(d); }
+      return box;
+    }
+    const f = el("form", "wk-pin"), pin = el("input", "pc-input"), ok = el("button", "pc-send", "승인하고 실행");
+    pin.type = "password"; pin.inputMode = "numeric"; pin.autocomplete = "off"; pin.placeholder = "승인번호"; pin.setAttribute("aria-label", "승인번호"); pin.dataset.ask = p.id;
+    f.append(pin, ok, button("wk-no", "거절", () => send({ id: open, reject: p.id })));
+    f.addEventListener("submit", (e) => { e.preventDefault(); if (pin.value) send({ id: open, approve: p.id, pin: pin.value }); });
+    box.append(f);
+    return box;
+  };
+  const drawJob = (j) => {
+    head.textContent = `${j.id}번 · ${WORK_STATE[j.state] || j.state}`; acts.textContent = "";
+    const going = j.state === "queued" || j.state === "running";
+    acts.append(button("ps-refresh", "목록", () => go(null)), going ? button("ps-refresh", "멈추기", () => confirm("이 업무를 멈출까요?") && send({ id: j.id, stop: true }))
+      : button("ps-refresh", "지우기", () => confirm("이 업무를 목록에서 지울까요?") && send({ id: j.id, delete: true })));
+    input.placeholder = "덧붙이거나 이어서 시킬 말";
+    const log = el("div", "pc-log");
+    for (const m of j.messages) log.append(el("div", m.role === "note" ? "pc-hint" : "pc-msg " + (m.role === "user" ? "me" : "bot"), m.content));
+    if (going) log.append(el("div", "pc-msg bot pc-step", (j.step || "차례를 기다리는 중") + "…"));
+    body.append(log);
+    for (const p of j.prs) { const a = el("a", "wk-pr", `🔗 ${p.project} PR #${p.number}`); a.href = p.url; a.target = "_blank"; a.rel = "noopener"; body.append(a); }
+    const crew = Object.entries(j.crew).map(([k, n]) => `${k} ${n}번`).join(", ");
+    if (crew) body.append(el("p", "wk-dim", "나눠 맡긴 일: " + crew));
+    for (const p of j.proposals) body.append(drawAsk(p));
+    log.scrollTop = log.scrollHeight;
+  };
+  const draw = (d) => {
+    const key = JSON.stringify(d);
+    if (key === shown) return;
+    shown = key;
+    const pin = body.querySelector("[data-ask]:focus"), kept = [...body.querySelectorAll("[data-ask]")].map((x) => [x.dataset.ask, x.value]);
+    const at = pin && pin.dataset.ask;
+    body.textContent = "";
+    d.job ? drawJob(d.job) : drawList(d.jobs || []);
+    for (const [id, v] of kept) { const x = body.querySelector(`[data-ask="${id}"]`); if (x) { x.value = v; if (id === at) x.focus(); } }
+    repositionOpenPanel();
+  };
+  const call = async (payload) => {
+    const my = ++turn;
+    clearTimeout(workTimer);
+    let d;
+    try {
+      const r = await fetch("/api/work" + (payload || !open ? "" : "?id=" + open), payload
+        ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : { cache: "no-store" });
+      d = await r.json();
+    } catch (e) { d = { ok: false, error: "연결 실패" }; }
+    if (!pane.isConnected || my !== turn) return null;
+    if (d.ok) { open = d.job ? d.job.id : null; draw(d); if (payload) fail(""); }
+    else { if (body.textContent === "불러오는 중…") body.textContent = ""; fail(d.error || "불러오지 못했어요"); }
+    if (!pane.hidden) workTimer = setTimeout(load, d.job && /queued|running/.test(d.job.state) ? 2500 : 8000);
+    return d;
+  };
+  const load = () => { if (!pane.hidden && !busy) call(); };
+  const send = async (payload) => {
+    if (busy) return false;
+    busy = true;
+    for (const b of pane.querySelectorAll("button")) b.disabled = true;
+    const d = await call(payload);
+    busy = false;
+    for (const b of pane.querySelectorAll("button")) b.disabled = false;
+    if (payload.pin) for (const x of body.querySelectorAll("[data-ask]")) x.value = "";
+    return !!(d && d.ok);
+  };
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (text && await send(open ? { id: open, text } : { text })) input.value = "";
+  });
+  document.getElementById("tab-work").addEventListener("click", load);
+}
+
 // 외부(디스코드 등)에서 온 캐릭터 대화(ask)가 도착하면 그 주민의 대화창을 띄우고,
 // 주고받은 내용을 대화 로그에 남긴다. 이미 그 주민 창이 열려 있으면 로그만 갱신.
 function showAskConversation(v, question, answer) {
@@ -2920,7 +3028,7 @@ function wirePanelTabs() {
       x.classList.toggle("active", x === t);
       x.setAttribute("aria-selected", x === t ? "true" : "false");
     }
-    for (const name of ["profile", "status", "scan", "trend", "log", "guide", "chat", "bonds"]) {
+    for (const name of ["profile", "status", "scan", "trend", "log", "guide", "work", "chat", "bonds"]) {
       const el = document.getElementById("pane-" + name);
       if (el) el.hidden = pane !== name;
     }

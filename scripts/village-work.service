@@ -1,0 +1,25 @@
+# /etc/systemd/system/village-work.service
+[Unit]
+Description=마을 비서의 업무 지시 ↔ 클로드(작업실·분담·승인)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/claude-bridge/village-work.py serve
+EnvironmentFile=/etc/claude-bridge.env
+EnvironmentFile=/etc/village-work.env
+Environment=HOME=/root
+Restart=on-failure
+RestartSec=5
+Nice=5
+MemoryMax=2G
+StateDirectory=village-work
+StateDirectoryMode=0700
+# 서비스 자신도 호스트 파일은 못 바꾼다. 승인된 명령만 systemd 를 거쳐 따로 실행된다
+ProtectSystem=strict
+ReadWritePaths=/root/.claude -/root/.claude.json /run -/root/brain
+PrivateTmp=yes
+ProtectKernelModules=yes
+
+[Install]
+WantedBy=multi-user.target

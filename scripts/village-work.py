@@ -47,6 +47,7 @@ E = os.environ.get
 STATE = E("VILLAGE_WORK_STATE", "/var/lib/village-work")
 MODEL = E("VILLAGE_WORK_MODEL", "sonnet")
 BRAIN = E("VILLAGE_WORK_BRAIN", "").rstrip("/")
+BRAIN_PRIVATE = "회사업무"             # 이 이름의 폴더는 비서에게 보여 주지 않는다(회사 자료)
 PIN_FILE = E("VILLAGE_WORK_PIN", "/root/.config/village-work/pin")
 BOX_USER = "village-work"
 RUN_LIMIT = 3600                 # 한 번 일하는 최대 시간(초)
@@ -376,7 +377,8 @@ def t_edit(jid, a):
 
 def brain_path(p):
     real = os.path.realpath(os.path.join(BRAIN, p.strip("/")))
-    if not BRAIN or not real.startswith(BRAIN + "/") or not real.endswith(".md") or not os.path.isfile(real):
+    if not BRAIN or not real.startswith(BRAIN + "/") or not real.endswith(".md") or not os.path.isfile(real) \
+            or BRAIN_PRIVATE in real.split("/"):
         raise Bad("기억 저장소에 그런 문서가 없습니다")
     return real
 
@@ -390,7 +392,7 @@ def t_brain_search(jid, a):
     q = str(a.get("text") or "")
     if len(q) < 2 or "\n" in q or not BRAIN:
         raise Bad("찾을 글자를 두 글자 이상 한 줄로 주세요")
-    out = cb.run(["grep", "-rniF", "--include=*.md", "-m", "5", "-e", q, BRAIN]).replace(BRAIN + "/", "")
+    out = cb.run(["grep", "-rniF", "--include=*.md", "--exclude-dir=" + BRAIN_PRIVATE, "-m", "5", "-e", q, BRAIN]).replace(BRAIN + "/", "")
     return "\n".join(r[:300] for r in out.splitlines()[:80]) or "찾은 것이 없습니다"
 
 

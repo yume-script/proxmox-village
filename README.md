@@ -306,6 +306,16 @@ crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민
 - **추이 기록**(`village-recorder`, 따로 주민은 없음): CPU 온도·열 제한·CPU·메모리·경보 단계를 14일 보관. 마을 의사처럼 보여 줄 주민의 설정에 `"trend": {"file": "/…/data/trend.json"}` 을 넣으면 창에 [추이] 탭이 생깁니다(`/api/trend`). 온도는 호스트의 마을 의사(`village-doctor`)가 잰 값을 씁니다.
 - 설치: 스크립트를 `/usr/local/sbin/`, `.service`·`.timer` 를 `/etc/systemd/system/` 에 복사하고 `systemctl enable --now <이름>.timer`. 확인만 할 때는 `--dry`.
 
+### 대응 문서와 하루 로그 — `PROXMOX_VILLAGE_DAYLOG=1`
+
+메인 마을 한 곳에서만 켭니다. 주민 창에 **[일지]** 와 **[대응]** 탭이 생깁니다.
+
+- **대응 문서** `data/runbooks/<주민 이름>.md`: 그 주민에게 문제가 생겼을 때 볼 명령과 순서. 서버 주소·경로가 들어가므로 저장소에 올리지 않습니다. 고치면 재시작 없이 바로 반영됩니다. `별명: YM_PLAYER, ym_player` 줄로 감시 목록의 이름과 이어 주면, 비서의 "응답 없음" 알림에 담당 주민과 `## 먼저 할 일` 절이 함께 붙습니다. `00_` 으로 시작하는 파일은 공통 문서(비상 연락망)입니다.
+- **하루 로그** `data/daylog/YYYY-MM-DD/<주민 이름>.log`: 시작·완료·실패·조치·상태 변화·말을 한 줄씩 남깁니다. 90일 보관(`PROXMOX_VILLAGE_DAYLOG_DAYS`).
+- 마을이 다시 켜지면 최근 로그를 읽어, 시작만 하고 끝나지 않은 일을 `[이어받기]` 로 잇습니다. 6시간 안에 완료 보고가 없으면 `[확인필요]` 로 닫습니다. 작업을 다시 실행하지는 않습니다.
+- 집 안이거나 로그인한 사람이 주민과 대화하면 이 문서와 최근 기록을 근거로 답합니다(대화 모델에 함께 보내므로 문서에 비밀값을 적지 마세요).
+- 보기: `python3 daylog.py`, `python3 daylog.py "BOA" 2026-12-27` · 시험: `python3 daylog.py --test`
+
 ### 로그인 — `PROXMOX_VILLAGE_LOGIN=1`
 
 켜면 화면을 볼 때 아이디·비밀번호가 필요합니다(집 안팎 모두). 계정은 `data/`(또는 `PROXMOX_VILLAGE_DATA`)에 해시로만 저장합니다.

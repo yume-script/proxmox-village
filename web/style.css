@@ -206,6 +206,17 @@ body {
 .scan-dot.run { background: var(--busy); }
 .scan-dot.warn { background: #e65a52; }
 /* 추이 탭(기록관) */
+.log-msg { font-size: 13px; color: var(--dim); }
+.log-day { width: 100%; margin-bottom: 8px; padding: 6px 8px; font: inherit; font-size: 13px; color: var(--ink); background: var(--pill); border: 1px solid var(--line); border-radius: 7px; }
+.log-open { margin: 0 0 8px; font-size: 13px; }
+.log-list { list-style: none; margin: 0; padding: 0; font-size: 13px; line-height: 1.45; }
+.log-list li { padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.log-list time { color: var(--dim); font-variant-numeric: tabular-nums; }
+.guide { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.guide h3 { margin: 14px 0 4px; font-size: 14px; } .guide h3:first-child { margin-top: 0; }
+.guide p { margin: 0 0 5px; }
+.guide code, .guide pre { font-family: ui-monospace, monospace; font-size: 12px; background: var(--pill); border-radius: 4px; }
+.guide code { padding: 1px 4px; } .guide pre { margin: 0 0 8px; padding: 8px; white-space: pre-wrap; }
 .trend-ctl { display: flex; gap: 6px; margin-bottom: 10px; }
 .trend-ctl button { flex: 1; padding: 6px 8px; font: inherit; font-size: 12px; cursor: pointer; color: var(--dim); background: var(--pill); border: 1px solid var(--line); border-radius: 7px; }
 .trend-ctl button[aria-pressed="true"] { color: var(--ink); border-color: var(--accent); }

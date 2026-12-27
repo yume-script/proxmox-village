@@ -50,9 +50,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import appsource
 import auth
 import cronrun
+import daylog
 import layout
 import life
 import mcpview
+import runbook
 import scanview
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -399,6 +401,8 @@ def get_apps_snapshot():
         for a in payload["apps"]:
             if a.get("schedule"):
                 a["cron"] = cron_state(a.get("name"))     # 보고는 메인 마을로만 오므로 이웃 것도 여기서 채운다
+            if daylog.ENABLED:
+                a["has_log"] = True                       # 창에 [일지]·[대응] 탭
         payload["display"] = DISPLAY
         _apps_cache["ts"] = now
         _apps_cache["payload"] = payload
@@ -560,6 +564,7 @@ def add_event(d):
     if ev["kind"] in ("cron_start", "cron_done"):
         _note_cron(ev)
         _apps_cache["ts"] = 0.0                           # 다음 조회에 바로 반영
+    daylog.on_event(ev, MAIL_CHAIR)                       # 주민별 하루 로그 (꺼져 있으면 아무것도 안 함)
     try:
         import chat_relay      # 대화 창 → 디스코드 (켜져 있을 때만, 바로 돌아온다)
         chat_relay.offer(ev)
@@ -1759,8 +1764,14 @@ def private_chat(cid, payload=None):
     return d if isinstance(d, dict) else {"ok": False, "error": "잘못된 응답"}
 
 
-def chat_complete(cid, messages, guest=False, bond=""):
-    """bond: 이웃 마을이 함께 보낸 그 주민의 친밀도·기억(기록이 그쪽에만 있다)."""
+def work_note(name):
+    """대화에 붙일 그 주민의 대응 문서와 최근 기록. 문서에 서버 주소·경로가 있어 집 안이거나 로그인한 사람과의 대화에만 쓴다."""
+    return "\n\n".join(x for x in (runbook.prompt(name), daylog.prompt(name)) if x) if daylog.ENABLED else ""
+
+
+def chat_complete(cid, messages, guest=False, bond="", note="", notes=False):
+    """bond·note: 이웃 마을이 함께 보낸 그 주민의 친밀도·기억, 대응 문서·최근 기록(그쪽에만 있다).
+    notes: 문서·기록을 써도 되는 상대인지(집 안이거나 로그인한 사람). 디스코드에서 온 질문은 쓰지 않는다."""
     kind, data = _resolve_cid(cid)
     if kind == "local" and _private_bot(data):
         return {"ok": False, "error": "이 주민은 마을 화면에 로그인한 사람하고만 이야기해요"}
@@ -1773,7 +1784,8 @@ def chat_complete(cid, messages, guest=False, bond=""):
                 clean_msgs.append({"role": m["role"], "content": m["content"][:4000]})
         return _peer_post_json(url, "/api/chat",
                                {"id": sub, "messages": clean_msgs, "via": "peer", "guest": bool(guest),
-                                "bond": life.bond_prompt(_peer_name(cid))}, CHAT_TIMEOUT + 4)
+                                "bond": life.bond_prompt(_peer_name(cid)),
+                                "note": work_note(_peer_name(cid)) if notes else ""}, CHAT_TIMEOUT + 4)
     if kind == "local" and data and isinstance(data.get("chat"), dict) and isinstance(data["chat"].get("bot"), dict):
         return _bot_chat(data["chat"]["bot"], messages, guest)
     if not LITELLM_URL:
@@ -1799,6 +1811,10 @@ def chat_complete(cid, messages, guest=False, bond=""):
         st = get_status_for(cid)
         if st.get("ok"):
             msgs.append({"role": "system", "content": "[현재 상태]\n" + str(st.get("text", ""))[:2000]})
+    note = (work_note(e.get("name")) or note) if notes else ""
+    if note:
+        msgs.append({"role": "system", "content": note[:12000] + "\n\n[안내] 문제나 할 일을 물으면 대응 문서와 최근 기록을 근거로 짧게 답해. "
+                     "너는 직접 고치지 못하니 고쳤다고 말하지 말고, 사람이 할 명령을 문서에 있는 그대로 알려 줘. 문서에 없는 명령은 지어내지 마."})
     # 사용자/어시스턴트 메시지만 받아들이고 최근 16개·각 4000자로 제한
     clean = []
     for m in (messages or [])[-16:]:
@@ -2266,7 +2282,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             guest = self._is_guest() or bool(d.get("guest"))
             out = chat_complete(d.get("id"), d.get("messages"), guest=guest,
-                                bond=" ".join(d["bond"].split())[:600] if d.get("via") == "peer" and isinstance(d.get("bond"), str) and not self._is_guest() else "")
+                                bond=" ".join(d["bond"].split())[:600] if d.get("via") == "peer" and isinstance(d.get("bond"), str) and not self._is_guest() else "",
+                                note=d["note"][:12000] if d.get("via") == "peer" and isinstance(d.get("note"), str) and not self._is_guest() else "",
+                                notes=not guest or bool(self._user()))
             if d.get("via") != "peer":      # 이웃 마을이 넘긴 대화는 그쪽이 디스코드로 보낸다
                 relay_direct_chat(d.get("id"), d.get("messages"), out, guest)
             self._send(200, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
@@ -2397,6 +2415,18 @@ class Handler(BaseHTTPRequestHandler):
             cid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
             self._send(200, json.dumps(get_trend_for(cid), ensure_ascii=False), "application/json; charset=utf-8")
             return
+        if path in ("/api/daylog", "/api/runbook"):
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(self.path).query)
+            name, day = (q.get("name") or [""])[0], (q.get("day") or [""])[0]
+            if not daylog.ENABLED:
+                out = {"ok": False, "error": "하루 로그가 꺼져 있습니다"}
+            elif path == "/api/daylog":
+                out = daylog.read(name, day)
+            else:
+                out = {"ok": True, "text": runbook.text(name)}
+            self._send(200, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
+            return
         if path == "/api/status":
             from urllib.parse import parse_qs, urlparse
             q = parse_qs(urlparse(self.path).query)
@@ -2432,6 +2462,14 @@ def main():
     print(f"  데이터 출처: {src}   (읽기 전용 · top)")
     if not TOP_CMD and not _ssh_target():
         print("  ⚠ 호스트 접속이 설정되지 않았습니다. PROXMOX_VILLAGE_SSH 를 설정하세요.")
+    # 주민별 하루 로그(daylog.py): 다른 일꾼보다 먼저 켜서 이전 로그를 이어받는다. PROXMOX_VILLAGE_DAYLOG=1
+    try:
+        import ops as _ops0
+        said = daylog.start(get_apps_snapshot, _ops0.current_directive, APP_PEERS, MAIL_CHAIR)
+        if said:
+            print(f"  하루 로그 ON · {said}")
+    except Exception as e:  # noqa: BLE001
+        print(f"  하루 로그 기동 실패: {type(e).__name__}: {e}")
     # 마을 자율 운영자(ops): 봇이 없어도 마을이 부하를 보고 회의로 결정한다.
     # 기본은 꺼짐. PROXMOX_VILLAGE_OPS=1 로 켜고, 실제 제어는 PROXMOX_VILLAGE_CONTROL=1.
     try:

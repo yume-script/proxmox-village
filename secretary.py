@@ -52,6 +52,8 @@ import urllib.request
 from datetime import datetime, timedelta
 from functools import partial
 
+import runbook
+
 print = partial(print, flush=True)   # systemd 로그에 바로 남도록 (stdout 버퍼링 방지)  # noqa: A001
 
 
@@ -352,6 +354,8 @@ def uptime_step(
                 f"⛔ **{t['name']}** 응답 없음{again} - {err} · 약 {_minutes(s['down_since'], now)}분째\n"
                 f"영향: {t['what']}이 안 될 수 있어요. (`{t['url']}`)"
             )
+            if not last and runbook.hint(t["name"]):
+                msgs[-1] += "\n" + runbook.hint(t["name"])      # 담당 주민과 대응 문서의 '먼저 할 일'
             s["alerted"] = stamp
             print(f"[비서/응답확인] {t['name']} 응답 없음: {err}")
 

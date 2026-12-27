@@ -11,8 +11,9 @@
 끄기·지우기·컨테이너 멈추기·키 교체는 하지 않는다. 사람이 판단한다.
 
 점수: 임시 폴더나 메모리에서 실행 40, 실행 파일이 지워짐 30, 숨긴 폴더 20, 실행 파일이 라이브러리(.so) 이름 10,
-      채굴기 이름 60, 암호로 감싼 코드를 바로 실행 50, 악성 주소(ThreatFox)와 통신 60, CPU 많이 씀 20.
-70점 이상이 두 번 이어지면 얼리고, 60점 이상은 알리기만 한다. 지워진 파일·CPU 만으로는(업데이트 직후의 정상 앱) 알리지 않는다.
+      채굴기 이름 60, 원격 접속용 코드(감싼 코드를 풀어 바로 실행, 원격 셸) 60, 악성 주소(ThreatFox)와 통신 60, CPU 많이 씀 20.
+70점 이상이 두 번 이어지면 얼리고, 60점 이상은 알리기만 한다. 원격 접속용 코드는 혼자면 알리기만 하고(CPU 점수도 더하지 않는다),
+악성 주소와 통신하거나 다른 악성 프로세스와 함께 있으면 얼린다. 지워진 파일·CPU 만으로는(업데이트 직후의 정상 앱) 알리지 않는다.
 """
 import glob
 import hashlib
@@ -35,7 +36,12 @@ VILLAGE = os.environ.get("VILLAGE_URL", "http://192.168.0.26:8770")
 EVERY, FREEZE, NOTICE, REMIND = 15, 70, 60, 21600
 TEMP = ("/tmp/", "/var/tmp/", "/dev/shm/", "/run/shm/")
 MINER = re.compile(r"xmrig|xarm|kinsing|kdevtmpfsi|watchbog|minerd|cpuminer|ccminer|cryptominer|kthreaddk", re.I)
-DECODE = re.compile(r"b64decode|base64\s+-d|fromhex|zlib\.decompress|atob\(")
+DEC = r"(b64decode|b32decode|a85decode|fromhex|unhexlify|decompress|atob|decode_base64|Buffer\.from|base64_decode)"
+# 인터프리터에 바로 넘긴 코드(-c, -e): 풀어서 실행하거나, 소켓에 셸을 붙인다
+UNWRAP = re.compile(r"\b(exec|eval|system)\b\W.{0,120}?" + DEC, re.S)
+BACKSH = re.compile(r"(?=.*socket)(?=.*(dup2|pty\.spawn|/bin/(ba)?sh|cmd\.exe))(?=.*connect)", re.S | re.I)
+# 셸 명령: 풀어서 다른 셸·파이썬에 붓거나, 대화형 셸을 바깥 연결에 붙인다
+SHELL = re.compile(r"base64\s+(-d|--decode)[^|;\n]*\|\s*(sudo\s+)?(ba|da|z)?sh\b|\b(ba|da|z)?sh\s+-i\b[^;\n]{0,40}/dev/tcp/|\bn(et)?c(at)?\b[^;|\n]*\s-e\s*\S*sh\b")
 TICK, NCPU = os.sysconf("SC_CLK_TCK"), os.cpu_count() or 1
 SAMPLE_MAX = 200 * 1024 * 1024
 
@@ -79,8 +85,9 @@ def where(pid):
     return ct.group(1) if ct else "", dk.group(1) if dk else ""
 
 
-def judge(exe, args, cpu, ioc):
-    """(점수, 이유들). exe 는 /proc/<pid>/exe 가 가리키는 글, args 는 명령줄 낱말들, cpu 는 코어 수."""
+def judge(exe, args, cpu, ioc, wired=False):
+    """(점수, 이유들). exe 는 /proc/<pid>/exe 가 가리키는 글, args 는 명령줄 낱말들, cpu 는 코어 수,
+    wired 는 셸의 입력이 바깥 주소와의 연결인지."""
     path, gone = exe.removesuffix(" (deleted)"), exe.endswith(" (deleted)")
     mem = path.startswith("/memfd:")
     if mem and re.match(r"/memfd:(runc_cloned|lxc|systemd|crun)", path):
@@ -103,13 +110,19 @@ def judge(exe, args, cpu, ioc):
             add(10, "라이브러리 이름으로 위장")
     if MINER.search(os.path.basename(path)) or MINER.search(os.path.basename(args[0]) if args else ""):
         add(60, "채굴기 이름")
-    if re.search(r"(python|perl|ruby|node|php|sh)[\d.]*$", path) and len(args) > 2 and args[1] in ("-c", "-e", "-r"):
-        code = args[2]
-        if DECODE.search(code) and re.search(r"\b(exec|eval)\b|\|\s*(ba|da|z)?sh\b", code):
-            add(50, "암호로 감싼 코드를 바로 실행")
+    code = args[2] if len(args) > 2 and args[1] in ("-c", "-e", "-r", "-lc", "-ic") else ""
+    remote = False
+    if code and re.search(r"/(python|perl|ruby|node|php)[\d.]*$", path):
+        remote = bool(UNWRAP.search(code) or BACKSH.search(code))
+    elif code and re.search(r"/(ba|da|z|k)?sh$|/busybox$", path):
+        # 긴 작업 명령 안에 글로만 들어 있는 것까지 잡지 않게 짧은 명령만 본다
+        remote = len(code) < 2000 and bool(SHELL.search(code))
+    hard = pts > 0 or bool(ioc)
+    if remote or wired:
+        add(60, "원격 접속용 코드")
     if ioc:
         add(60, "악성 주소와 통신")
-    if pts and cpu >= 0.8:
+    if hard and cpu >= 0.8:
         add(20, f"CPU {cpu * 100:.0f}%")
     return pts, why
 
@@ -184,9 +197,16 @@ def look(prev, dt):
         cpu_now[key] = s[2]
         procs[pid] = {"pid": pid, "key": key, "ppid": s[1], "state": s[0], "exe": exe,
                       "args": rd(f"/proc/{pid}/cmdline").split("\0")[:-1],
-                      "cpu": max(0.0, s[2] - prev.get(key, s[2])) / dt if dt else 0.0, "ioc": ""}
+                      "wired": False, "cpu": max(0.0, s[2] - prev.get(key, s[2])) / dt if dt else 0.0, "ioc": ""}
     bad = bad_hosts()
     for pids in nets.values():
+        for pid in pids:                           # 셸의 입력이 바깥과의 연결이면 원격 셸(ssh 는 터미널이나 파이프라 해당 없음)
+            if pid in procs and re.search(r"/((ba|da|z|k)?sh|busybox)$", procs[pid]["exe"]):
+                try:
+                    fd = os.readlink(f"/proc/{pid}/fd/0")
+                except OSError:
+                    continue
+                procs[pid]["wired"] = fd.startswith("socket:[") and fd[8:-1] in conns(pid)
         hit = {i: f"{a}:{p}" for i, (a, p) in conns(pids[0]).items() if f"{a}:{p}" in bad}
         if hit:
             for pid in pids:
@@ -194,7 +214,7 @@ def look(prev, dt):
                     if pid in procs:
                         procs[pid]["ioc"] = hit[i]
     for p in procs.values():
-        p["score"], p["why"] = judge(p["exe"], p["args"], p["cpu"], p["ioc"])
+        p["score"], p["why"] = judge(p["exe"], p["args"], p["cpu"], p["ioc"], p["wired"])
     return procs, cpu_now
 
 
@@ -380,7 +400,8 @@ def step(mem, dt):
         elif time.time() - mem.setdefault("told", {}).get(p["key"], 0) > REMIND:
             mem["told"][p["key"]] = time.time()
             tell(f"**수상한 프로세스가 있어요** ({p['score']}점, 아직 건드리지 않음)\n장소: {ctname(*where(pid))}, PID {pid}\n"
-                 f"이유: {', '.join(p['why'])}\n실행 파일: `{p['exe'][:160]}`", "⚠️")
+                 f"이유: {', '.join(p['why'])}\n실행 파일: `{p['exe'][:160]}`\n"
+                 f"자세히 보기: `ps -o pid,ppid,lstart,args -p {pid}`", "⚠️")
     mem["seen"] = seen
     mem["told"] = {k: t for k, t in mem.get("told", {}).items() if k in cpu}
     if changed:

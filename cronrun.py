@@ -5,6 +5,7 @@
 - 마을 서비스와 따로 도는 임시 유닛(systemd-run)으로 띄운다 → 마을을 재시작해도 작업이 끊기지 않고,
   마을 유닛의 제한(ProtectSystem 등)도 받지 않는다. 환경은 cron 과 같게(PATH=/usr/bin:/bin, sh) 맞춘다.
 - 같은 작업이 이미 돌고 있으면(정시 실행 포함) 겹쳐 돌리지 않는다.
+- 한 주민이 crontab 여러 줄을 맡고 있으면 적힌 순서대로 하나씩 모두 돌린다(하나가 실패해도 계속).
 - 시작·완료 보고는 원래 cron 줄의 village-cron 이 그대로 한다.
 """
 import hashlib
@@ -24,7 +25,7 @@ _GATE_RE = re.compile(r"^(/usr/local/bin/village-stage-ok\s+[0-5])\b[^&|;]*&&")
 
 
 def parse(text):
-    """crontab 내용 -> {이름: {"cmd", "env"}}. 같은 이름이 여럿이면 첫 줄."""
+    """crontab 내용 -> {이름: [{"cmd", "env"}, …]}. 한 주민이 여러 줄을 맡으면 적힌 순서대로."""
     jobs, env = {}, {}
     for line in text.splitlines():
         line = line.strip()
@@ -45,7 +46,7 @@ def parse(text):
             continue
         for i, w in enumerate(words[:-1]):
             if os.path.basename(w) == "village-cron":
-                jobs.setdefault(words[i + 1], {"cmd": cmd, "env": dict(env)})
+                jobs.setdefault(words[i + 1], []).append({"cmd": cmd, "env": dict(env)})
                 break
     return jobs
 
@@ -90,7 +91,7 @@ def start(name):
         return False, "예약 작업(crontab)에 없어요"
     if running(name):
         return False, "이미 실행 중이에요"
-    gate = _GATE_RE.match(job["cmd"])
+    gate = _GATE_RE.match(job[0]["cmd"]) if len(job) == 1 else None     # 여러 줄이면 각 줄의 && 조건이 막는다
     if gate:                                      # 정시 실행과 같은 경보 단계 조건
         try:
             if subprocess.run(gate.group(1).split() + ["수동 실행"], timeout=10).returncode != 0:
@@ -113,10 +114,12 @@ def start(name):
 def _exec(key):
     for name, job in jobs(fresh=True).items():
         if _key(name) == key:
-            env = {"HOME": "/root", "LOGNAME": "root", "USER": "root", "SHELL": "/bin/sh", "PATH": "/usr/bin:/bin"}
-            env.update(job["env"])
-            os.chdir(env["HOME"])
-            os.execve("/bin/sh", ["sh", "-c", job["cmd"]], env)
+            base = {"HOME": "/root", "LOGNAME": "root", "USER": "root", "SHELL": "/bin/sh", "PATH": "/usr/bin:/bin"}
+            rcs = []
+            for j in job:
+                env = {**base, **j["env"]}
+                rcs.append(subprocess.run(["/bin/sh", "-c", j["cmd"]], env=env, cwd=env["HOME"]).returncode)
+            sys.exit(next((rc for rc in rcs if rc), 0))
     sys.exit("없는 작업")
 
 

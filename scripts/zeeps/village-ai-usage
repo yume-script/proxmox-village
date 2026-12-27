@@ -14,7 +14,8 @@ from zoneinfo import ZoneInfo
 RATES = "/root/.local/state/claude-fallback/rate_limits.json"
 OUT = "/mnt/proxmox-village/data/ai_usage.json"
 CODEX = "codex"
-NAMES = {"gemini-free3_1": "3.1 Flash-Lite", "gemini-free3_7": "3.7 Flash", "gemini-search": "2.5 Flash(검색)"}
+# LiteLLM 에서 부르는 이름과 실제 모델이 다르다(gemini-free3_7 은 2026-12-28 부터 3.5 Flash-Lite). config.yaml 의 모델을 바꾸면 여기도 고친다.
+NAMES = {"gemini-free3_1": "3.1 Flash-Lite", "gemini-free3_7": "3.5 Flash-Lite", "gemini-search": "2.5 Flash-Lite(검색)"}
 # litellm 컨테이너 안에서 돈다. 토큰과 계정 정보는 출력하지 않는다.
 INSIDE = r'''
 import json, urllib.request, yaml

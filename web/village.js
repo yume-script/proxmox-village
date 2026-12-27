@@ -1966,6 +1966,7 @@ function closeFeed() {
 function repositionOpenPanel() {
   if (panel.hidden) return;
   if (weatherPanelOpen()) { positionPanel({ _hit: weatherHit }); return; }
+  if (aiPanelOpen()) { positionPanel(null); return; }
   if (!selectedVk) return;
   const v = residents.get(selectedVk);
   if (v) positionPanel(v);
@@ -3440,6 +3441,58 @@ function openWeather() {
   panel.hidden = false;
   positionPanel({ _hit: weatherHit });
 }
+
+/* ---------- AI 사용량(클로드·코덱스·제미나이): 상단 배지에 남은 양, 누르면 자세한 창 ---------- */
+let AI_USAGE = null;
+const aiBtn = document.getElementById("ai-usage");
+const aiPanelOpen = () => !panel.hidden && !!document.getElementById("ai-info");
+const aiLeft = (x) => (x.error || x.left == null ? null : x.left);
+const aiColor = (left) => (left <= 10 ? "var(--hot)" : left <= 30 ? "var(--busy)" : "var(--idle)");
+// 지금부터 얼마나: 앞날이면 '3시간 뒤', 지난 일이면 '5분 전'
+function aiWhen(ts) {
+  const s = ts - Date.now() / 1000, m = Math.round(Math.abs(s) / 60);
+  const t = m < 1 ? "방금" : m < 60 ? `${m}분` : m < 2880 ? `${Math.floor(m / 60)}시간${m < 600 && m % 60 ? ` ${m % 60}분` : ""}` : `${Math.round(m / 1440)}일`;
+  return m < 1 ? t : t + (s > 0 ? " 뒤" : " 전");
+}
+async function loadAiUsage() {
+  try {
+    const j = await (await fetch("/api/ai-usage", { cache: "no-store" })).json();
+    AI_USAGE = j.ok && Array.isArray(j.items) ? j : null;
+  } catch (e) { return; }                       // 잠깐 끊긴 것이면 보던 값을 그대로 둔다
+  if (!aiBtn) return;
+  aiBtn.hidden = !AI_USAGE;
+  if (!AI_USAGE) return;
+  const lefts = AI_USAGE.items.map(aiLeft), low = Math.min(...lefts.filter((x) => x != null), 100);
+  const old = Date.now() / 1000 - AI_USAGE.ts > 2400;      // 10분마다 오는데 40분 넘게 안 왔다
+  aiBtn.textContent = "🔋 " + AI_USAGE.items.map((x, i) => `${x.name} ${lefts[i] == null ? "?" : lefts[i] + "%"}`).join(" · ") + (old ? " ⏳" : "");
+  aiBtn.className = "pill btn" + (low <= 10 ? " pill-bad" : low <= 30 ? " pill-stale" : "");
+  if (aiPanelOpen()) openAiUsage();
+}
+function openAiUsage() {
+  if (!AI_USAGE) return;
+  stopStatusPoll();
+  selectedVk = null;
+  panel.classList.remove("tabbed");
+  const row = (k, v) => `<div class="kv"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`;
+  const block = (x) => {
+    const left = aiLeft(x);
+    return `<section class="ai-block"><h3>${esc(x.name)}<small>${esc(x.sub || "")}</small>${left == null ? "" : `<b style="color:${aiColor(left)}">${left}% 남음</b>`}</h3>`
+      + (x.error ? `<p class="ai-note">⚠ ${esc(x.error)}</p>` : "")
+      + (x.bars || []).map((b) => {
+        const used = Math.max(0, Math.min(100, Number(b.used) || 0));
+        return `<div class="ai-bar"><span>${esc(b.label)}</span><span>${esc(b.text ? b.text : `${Math.round(used)}% 씀`)}${b.reset ? ` · ${esc(aiWhen(b.reset))} 초기화` : ""}</span></div>`
+          + `<div class="meter"><span style="width:${used}%;background:${aiColor(100 - used)}"></span></div>`;
+      }).join("")
+      + (x.rows || []).map((r) => row(r[0], r[1])).join("")
+      + `<p class="ai-note">${esc([x.note, x.at ? `${aiWhen(x.at)} 기준` : ""].filter(Boolean).join(" · "))}</p></section>`;
+  };
+  panelBody.innerHTML = `<div id="ai-info"><h2>🔋 AI 사용량</h2>${AI_USAGE.items.map(block).join("")}</div>`;
+  panel.hidden = false;
+  positionPanel(null);
+}
+if (aiBtn) aiBtn.addEventListener("click", () => (aiPanelOpen() ? closePanel() : openAiUsage()));
+loadAiUsage();
+setInterval(loadAiUsage, 60000);
 
 // 상단 '🏕 외곽 N' 배지 클릭 → 외곽에 나간 주민 목록(개별/전체 불러오기).
 function openOutsideList() {

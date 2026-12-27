@@ -1,0 +1,157 @@
+#!/usr/bin/python3
+"""클로드·코덱스·제미나이의 사용량과 남은 양을 모아 CT102 data/ai_usage.json 으로 보낸다(호스트에서 10분마다, 읽기만).
+
+- 클로드: 터미널 상태 줄(claude-fallback)이 적어 둔 구독 사용률. 터미널에서 클로드를 쓸 때만 새로 적힌다.
+- 코덱스: OpenAI 가 알려 주는 계정 사용률(코덱스 프로그램의 /status 와 같은 곳). 로그인 정보는 litellm 컨테이너 안에서만 읽고
+  갱신하지 않는다(갱신 토큰은 한 번 쓰면 바뀌어, 프록시와 겹치면 로그인이 풀린다).
+- 제미나이: 구글은 남은 양을 알려 주지 않는다. LiteLLM 에 켜져 있는 키의 하루 한도(rpd)에서 태평양 시각 자정 뒤의 요청 수를 뺀다.
+
+  village-ai-usage          보내기      --dry   화면에만      --test   자체 시험"""
+import datetime as dt
+import json, os, subprocess, sys, time
+from zoneinfo import ZoneInfo
+
+RATES = "/root/.local/state/claude-fallback/rate_limits.json"
+OUT = "/mnt/proxmox-village/data/ai_usage.json"
+CODEX = "codex"
+NAMES = {"gemini-free3_1": "3.1 Flash-Lite", "gemini-free3_7": "3.7 Flash", "gemini-search": "2.5 Flash(검색)"}
+# litellm 컨테이너 안에서 돈다. 토큰과 계정 정보는 출력하지 않는다.
+INSIDE = r'''
+import json, urllib.request, yaml
+out = {"limits": [], "codex": None, "error": ""}
+for m in yaml.safe_load(open("/app/config.yaml")).get("model_list") or []:
+    p, i = m.get("litellm_params") or {}, m.get("model_info") or {}
+    if str(p.get("model", "")).startswith("gemini/") and p.get("rpd"):
+        out["limits"].append([m["model_name"], str(i.get("id") or ""), int(p["rpd"])])
+try:
+    a = json.load(open("/chatgpt/auth.json"))
+    q = urllib.request.Request("https://chatgpt.com/backend-api/wham/usage", headers={"Authorization": "Bearer " + a["access_token"],
+                               "ChatGPT-Account-Id": a.get("account_id") or "", "Accept": "application/json", "User-Agent": "village-ai-usage"})
+    with urllib.request.urlopen(q, timeout=20) as r:
+        d = json.loads(r.read(200000))
+    out["codex"] = {"plan": d.get("plan_type"), "rate": d.get("rate_limit")}
+except Exception as e:
+    out["error"] = "HTTP %d" % e.code if hasattr(e, "code") else type(e).__name__
+print(json.dumps(out))
+'''
+SQL = """copy (select model_group, model_id, count(*), coalesce(sum(total_tokens), 0), count(*) filter (where status = 'success')
+from "LiteLLM_SpendLogs" where "startTime" >= to_timestamp(%d) at time zone 'UTC'
+and (model like 'gemini/%%' or model_group = '""" + CODEX + """') group by 1, 2) to stdout with csv"""
+
+
+def ct(cmd, text=""):
+    r = subprocess.run(["pct", "exec", "102", "--", *cmd], input=text, capture_output=True, text=True, timeout=60)
+    if r.returncode:
+        raise OSError(r.stderr.strip()[-200:] or "종료 코드 %d" % r.returncode)
+    return r.stdout
+
+
+def pacific_midnight(now):
+    d = dt.datetime.fromtimestamp(now, ZoneInfo("America/Los_Angeles")).replace(hour=0, minute=0, second=0, microsecond=0)
+    return int(d.timestamp()), int((d + dt.timedelta(days=1)).timestamp())
+
+
+def span(sec):
+    return "%d일" % round(sec / 86400) if sec >= 2 * 86400 else "%d시간" % round(sec / 3600)
+
+
+def bar(label, used, reset, text=""):
+    used = max(0.0, min(100.0, float(used)))
+    return {"label": label, "used": round(used, 1), "reset": int(reset or 0), "text": text}
+
+
+def claude(d, now):
+    at, bars = int(d.get("at") or 0), []
+    for key, label in (("five_hour", "5시간"), ("seven_day", "7일")):
+        w = (d.get("rate_limits") or {}).get(key) or {}
+        if w.get("used_percentage") is None:
+            continue
+        over = 0 < (w.get("resets_at") or 0) <= now            # 적은 뒤에 초기화됨 → 새로 쓴 양은 아직 모른다
+        bars.append(bar(label, 0 if over else w["used_percentage"], 0 if over else w.get("resets_at"), "초기화됨" if over else ""))
+    if not bars:
+        return {"name": "클로드", "error": "아직 기록이 없어요"}
+    return {"name": "클로드", "sub": "구독", "at": at, "bars": bars, "left": round(100 - max(b["used"] for b in bars))}
+
+
+def codex(d, rows, error, now, start=0):
+    done = {"name": "코덱스", "sub": "", "at": int(now), "bars": [], "rows": []}
+    n, tok = sum(r[4] for r in rows if r[0] == CODEX), sum(r[3] for r in rows if r[0] == CODEX)
+    done["rows"] = [["%d시부터 답한 요청" % time.localtime(start or now).tm_hour, "%s건 · %s토큰" % (format(n, ","), format(tok, ","))]]
+    rate = (d or {}).get("rate") or {}
+    for k in ("primary_window", "secondary_window"):
+        w = rate.get(k)
+        if w and w.get("used_percent") is not None:
+            done["bars"].append(bar(span(w.get("limit_window_seconds") or 0), w["used_percent"], w.get("reset_at")))
+    if not done["bars"]:
+        return {**done, "error": "사용률을 받지 못했어요" + (" (%s)" % error if error else "")}
+    done["sub"] = {"free": "무료 계정"}.get(d.get("plan"), str(d.get("plan") or ""))
+    done["left"] = 0 if rate.get("limit_reached") else round(100 - max(b["used"] for b in done["bars"]))
+    return done
+
+
+def gemini(limits, rows, reset, now):
+    groups = {}
+    for name, mid, rpd in limits:
+        g = groups.setdefault(name, {"max": 0, "ids": set()})
+        g["max"] += rpd
+        g["ids"].add(mid)
+    if not groups:
+        return {"name": "제미나이", "error": "켜져 있는 키가 없어요"}
+    bars = []
+    for name, g in groups.items():
+        n = sum(r[2] for r in rows if r[1] in g["ids"])
+        bars.append(bar(NAMES.get(name, name), 100 * n / g["max"], reset, "%s / %s번" % (format(n, ","), format(g["max"], ","))))
+    keys = len({m.rsplit("_", 1)[0] for _, m, _ in limits})
+    tok = sum(r[3] for r in rows if r[0] != CODEX)
+    return {"name": "제미나이", "sub": "무료 키 %d개" % keys, "at": int(now), "bars": bars, "left": round(100 - bars[0]["used"]),   # 첫 모델이 주로 쓰는 것
+            "rows": [["초기화 뒤 쓴 양", format(tok, ",") + "토큰"]], "note": "LiteLLM을 거친 요청만 센 값"}
+
+
+def collect(now):
+    try:
+        with open(RATES) as f:
+            rates = json.load(f)
+    except (OSError, ValueError):
+        rates = {}
+    start, reset = pacific_midnight(now)
+    try:
+        inside = json.loads(ct(["docker", "exec", "-i", "litellm-proxy", "python3", "-I", "-"], INSIDE))
+        q = 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -X -q -v ON_ERROR_STOP=1'
+        raw = ct(["docker", "exec", "-i", "-e", "PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=20000",
+                  "litellm-db", "sh", "-c", q], " ".join((SQL % start).split()) + ";")
+        rows = [[a, b, int(c), int(d), int(e)] for a, b, c, d, e in (x.split(",") for x in raw.split("\n") if x)]
+        rest = [codex(inside["codex"], rows, inside["error"], now, start), gemini(inside["limits"], rows, reset, now)]
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        print("LiteLLM 을 읽지 못함:", e, file=sys.stderr)
+        rest = [{"name": n, "error": "LiteLLM을 읽지 못했어요"} for n in ("코덱스", "제미나이")]
+    return {"ts": int(now), "items": [claude(rates, now), *rest]}
+
+
+def test():
+    now = 1798366000
+    a, b = pacific_midnight(now)
+    assert a <= now < b and dt.datetime.fromtimestamp(a, ZoneInfo("Asia/Seoul")).hour == 17
+    c = claude({"at": 5, "rate_limits": {"five_hour": {"used_percentage": 49, "resets_at": now + 9}, "seven_day": {"used_percentage": 54, "resets_at": now + 99}}}, now)
+    assert c["left"] == 46 and [x["used"] for x in c["bars"]] == [49, 54]
+    c = claude({"at": 5, "rate_limits": {"five_hour": {"used_percentage": 100, "resets_at": now - 1}, "seven_day": {"used_percentage": 54.4, "resets_at": now + 99}}}, now)
+    assert c["left"] == 46 and c["bars"][0]["text"] == "초기화됨" and "error" in claude({}, now)
+    rows = [["codex", "C", 3, 1500, 2], ["gemini-free3_1", "K_04_01", 131, 10, 131], ["gemini-free3_1", "K_01_01", 7, 0, 0]]
+    w = {"used_percent": 3, "limit_window_seconds": 2592000, "reset_at": now + 9}
+    x = codex({"plan": "free", "rate": {"limit_reached": False, "primary_window": w, "secondary_window": None}}, rows, "", now)
+    assert x["left"] == 97 and x["bars"][0]["label"] == "30일" and x["rows"][0][1] == "2건 · 1,500토큰", x
+    assert codex({"plan": "free", "rate": {"limit_reached": True, "primary_window": w}}, rows, "", now)["left"] == 0
+    assert "HTTP 401" in codex(None, rows, "HTTP 401", now)["error"]
+    g = gemini([["gemini-free3_1", "K_04_01", 500], ["gemini-free3_1", "K_06_01", 500], ["gemini-free3_7", "K_04_02", 20]], rows, b, now)
+    assert g["left"] == 87 and g["bars"][0]["text"] == "131 / 1,000번" and g["sub"] == "무료 키 2개" and g["bars"][1]["used"] == 0, g
+    assert "error" in gemini([], rows, b, now)
+    print("시험 통과")
+
+
+if __name__ == "__main__":
+    if "--test" in sys.argv:
+        sys.exit(test())
+    body = json.dumps(collect(time.time()), ensure_ascii=False, indent=1)
+    if "--dry" in sys.argv:
+        print(body)
+    else:
+        ct(["sh", "-c", f"cat > {OUT}.tmp && mv -f {OUT}.tmp {OUT}"], body)

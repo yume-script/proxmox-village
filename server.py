@@ -2467,6 +2467,14 @@ class Handler(BaseHTTPRequestHandler):
             cid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
             self._send(200, json.dumps(get_trend_for(cid), ensure_ascii=False), "application/json; charset=utf-8")
             return
+        if path == "/api/ai-usage":              # 클로드·코덱스·제미나이 사용량 (호스트의 village-ai-usage 가 써 둔 파일)
+            try:
+                with open(os.path.join(BASE_DIR, "data", "ai_usage.json"), encoding="utf-8") as f:
+                    out = {"ok": True, **json.load(f)}
+            except (OSError, ValueError, TypeError):
+                out = {"ok": False}
+            self._send(200, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
+            return
         if path in ("/api/daylog", "/api/runbook"):
             from urllib.parse import parse_qs, urlparse
             q = parse_qs(urlparse(self.path).query)

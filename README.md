@@ -646,6 +646,9 @@ PROXMOX_VILLAGE_TOP_CMD="cat sample_top.txt" python3 run.py
 > 올릴 땐 바로, 내릴 땐 아래 조건이 10분 이어질 때마다 한 칸씩. 5단계는 남은 메모리 20% 이상이 10분 이어져야 4로.
 > LLM 회의는 단계가 바뀔 때 설명만 쓴다. 문턱: `PROXMOX_VILLAGE_STAGE_*` (stages.py 맨 위). 예전처럼 LLM 이 고르게 하려면 `PROXMOX_VILLAGE_OPS_RULES=0`.
 > 마을이 15분 넘게 단계를 안 보내면 호스트 `village-expire.timer` 가 배경 작업 제한을 푼다.
+>
+> **Plex ↔ 샤이니 싱크.** 같은 곳의 `plex-shyni-sync` 는 두 서버의 영상 목록을 비교해 한쪽에만 있는 새 영상의 폴더를 다른 쪽에 부분 스캔시킨다(추가만, 지우지 않음).
+> `*/20 * * * * /usr/local/bin/village-stage-ok 3 && /usr/local/bin/plex-shyni-sync --minutes 15`. Plex 가 꺼져 있으면 Plex 에 넣을 것은 켜진 뒤 처리한다.
 
 > 단계 유지: 호스트 게이트는 단계 파일이 600초 넘게 안 바뀌면 무시하고 PSI 로 판단한다. 마을은 정한 단계를
 > `PROXMOX_VILLAGE_OPS_KEEPALIVE`(기본 240초)마다 다시 보내고, 다시 켜지면 호스트의 지금 단계(`status`)를 이어받는다.

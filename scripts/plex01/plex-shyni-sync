@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""plex-shyni-sync — Plex 와 샤이니의 영상 목록을 양쪽으로 맞춘다. CT105(plex01)에서 cron 으로 돈다.
+
+매번 두 DB 의 파일 경로를 읽기 전용으로 비교해, 한쪽에만 있는 파일의 폴더를 다른 쪽에 '부분 스캔'으로 알린다.
+- 목록을 저장해 두지 않고 매번 새로 비교하므로, Plex 가 꺼져 있던 동안의 것도 켜진 뒤 저절로 처리된다.
+- Plex 가 꺼져 있어도 DB 파일은 읽을 수 있어 Plex → 샤이니는 된다. 샤이니 → Plex 는 켜질 때까지 기다린다
+  (Plex 스캐너는 서버가 켜져 있어야만 새 영상을 등록한다).
+- 추가만 한다. 지우기·휴지통 비우기는 어느 쪽에도 하지 않는다. DB 에 직접 쓰지 않는다.
+- 최근에 등록된 것부터. 등록한 지 GRACE 분이 안 된 것은 PlexMate 가 처리할 시간을 준다.
+- Plex 에는 처음 돌린 날(-NEW_DAYS) 뒤에 샤이니에 등록된 것만 넣는다. 그 전부터 샤이니에만 있던 것은 --backlog 를 붙일 때만
+  (수만 개면 며칠이 걸리고, '새로 추가됨' 알림이 계속 가고, 램디스크에 있는 Plex DB 가 커진다).
+- 스캔해도 안 들어가는 폴더(부가 영상 등)는 간격을 늘려 가며 TRIES 번까지만 한다.
+
+  plex-shyni-sync --dry      비교만      --minutes N   이번에 쓸 시간(기본 20)
+  plex-shyni-sync --only shyni|plex      그쪽에 넣는 일만      --path 폴더   그 폴더 아래만
+  plex-shyni-sync --backlog  예전부터 샤이니에만 있던 것도 Plex 에 넣기
+"""
+import argparse
+import collections
+import csv
+import fcntl
+import io
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+
+SHYNI, PLEX = "http://127.0.0.1:8000", "http://127.0.0.1:32400"
+TOKEN_FILE = "/root/docker/shyni/scan-token"
+PREFS = "/var/lib/plexmediaserver/Library/Application Support/Plex Media Server/Preferences.xml"
+DB = "com.plexapp.plugins.library.db"
+PLEX_DBS = ("/mnt/plex_db_ram/" + DB, "/mnt/plex_db_backup/" + DB)   # 램디스크, 없으면 시간마다 뜨는 사본
+MOUNT = "/mnt/gds2/GDRIVE/VIDEO"
+STATE = "/var/lib/plex-shyni-sync/state.json"
+PLAYING = "/run/village/playing"
+GRACE, TRIES, WAIT, NEW_DAYS = 15 * 60, 4, 600, 2     # WAIT: Plex 폴더 하나를 기다리는 최대 초
+MIN_FILES = 1000                         # 이보다 적게 읽히면 DB 를 잘못 읽은 것으로 보고 멈춘다
+MIN_MEM_MB = 4096                        # Plex DB 가 램디스크에 있어, 남은 메모리가 이보다 적으면 Plex 에 더 넣지 않는다
+
+
+def http(method, url, headers):
+    with urllib.request.urlopen(urllib.request.Request(url, method=method, headers=dict(headers, Accept="application/json")), timeout=60) as r:
+        return r.read()
+
+
+def shyni(method, path):
+    with open(TOKEN_FILE) as f:
+        return json.loads(http(method, SHYNI + path, {"X-TOKEN": f.read().strip()}))
+
+
+def plex(path):
+    with open(PREFS, encoding="utf-8") as f:
+        token = re.search(r'PlexOnlineToken="([^"]+)"', f.read()).group(1)
+    return http("GET", PLEX + path, {"X-Plex-Token": token})
+
+
+def plex_on():
+    try:
+        plex("/library/sections")
+        return True
+    except (OSError, AttributeError):
+        return False
+
+
+def shyni_files():
+    """{경로: 등록 시각}"""
+    sql = ("copy (select file_path, extract(epoch from added_at)::bigint from media_parts "
+           "where deleted_at is null and missing_since is null) to stdout with csv")
+    out = subprocess.run(["docker", "exec", "-e", "PGOPTIONS=-c default_transaction_read_only=on", "shyni", "psql", "-h", "/var/run/postgresql",
+                          "-U", "shyni", "-d", "shyni", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", sql], capture_output=True, text=True, timeout=120)
+    if out.returncode:
+        raise OSError("샤이니 DB 를 읽지 못함: " + out.stderr[-200:])
+    return {p: int(t or 0) for p, t in csv.reader(io.StringIO(out.stdout))}
+
+
+def plex_files():
+    """({경로: 등록 시각}, [(폴더, 섹션, 종류)])"""
+    path = next((p for p in PLEX_DBS if os.path.exists(p) and os.path.getsize(p)), None)
+    if not path:
+        raise OSError("Plex DB 가 없음")
+    db = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=20)
+    try:
+        files = {p: int(t or 0) for p, t in db.execute(
+            "select p.file, p.created_at from media_parts p join media_items m on m.id = p.media_item_id "
+            "where p.file <> '' and p.deleted_at is null and m.deleted_at is null and m.library_section_id > 0")}
+        roots = [(r.rstrip("/"), s, t) for r, s, t in db.execute(
+            "select l.root_path, s.id, s.section_type from section_locations l join library_sections s on s.id = l.library_section_id "
+            "where s.section_type in (1, 2)")]
+    finally:
+        db.close()
+    return files, roots
+
+
+def shyni_roots():
+    kind = {"movie": 1, "show": 2, "tv": 2}
+    return [(l["path"].rstrip("/"), int(s["key"]), kind[s["type"]])
+            for s in shyni("GET", "/library/sections")["MediaContainer"]["Directory"] if s["type"] in kind for l in s["locations"]]
+
+
+def missing(src, dst):
+    """src 에만 있는 경로. 샤이니는 글자를 NFC 로 바꿔 저장해(樂 같은 호환 한자) 그대로 비교하면 같은 파일이 달라 보인다"""
+    have = {unicodedata.normalize("NFC", p) for p in dst}
+    return [p for p in src if unicodedata.normalize("NFC", p) not in have]
+
+
+def target(path, roots):
+    """이 파일을 등록하려면 (어느 섹션, 어느 폴더)를 스캔할지. TV 는 작품 폴더, 영화는 파일이 든 폴더."""
+    best = max((r for r in roots if path.startswith(r[0] + "/")), key=lambda r: len(r[0]), default=None)
+    if not best:
+        return None
+    root, sid, kind = best
+    rest = path[len(root) + 1:].split("/")
+    if len(rest) == 1:
+        return sid, root
+    return sid, root + "/" + rest[0] if kind == 2 else os.path.dirname(path)
+
+
+def plan(src, dst, roots, now, tried, under=None, since=0):
+    """src 에만 있는 파일을 스캔할 폴더로 묶는다 → [(등록 시각, 섹션, 폴더, [파일])] 최근 것부터"""
+    groups = collections.defaultdict(list)
+    for p in missing(src, dst):
+        if under and not p.startswith(under.rstrip("/") + "/"):
+            continue
+        t = target(p, roots) if since <= src[p] <= now - GRACE else None
+        if t:
+            groups[t].append(p)
+    jobs = []
+    for (sid, folder), files in groups.items():
+        n, last, count = tried.get(folder, (0, 0, 0))
+        if count == len(files) and (n >= TRIES or now - last < 3600 * 6 ** (n - 1)):   # 1시간, 6시간, 36시간 뒤 다시
+            continue
+        jobs.append((max(src[p] for p in files), sid, folder, sorted(files)))
+    return sorted(jobs, key=lambda j: (-j[0], j[2]))
+
+
+def playing():
+    try:
+        with open(PLAYING) as f:
+            return int(f.read().strip() or 0) > 0
+    except (OSError, ValueError):
+        return False
+
+
+def mem_mb():
+    with open("/proc/meminfo") as f:
+        return int(re.search(r"MemAvailable:\s+(\d+)", f.read()).group(1)) // 1024
+
+
+def scan_shyni(sid, folder, end):
+    job = shyni("PUT", "/library/sections/%d/refresh?%s" % (sid, urllib.parse.urlencode({"path": folder, "recursive": "true"})))["job_id"]
+    while time.time() < end:
+        time.sleep(2)
+        st = shyni("GET", "/compat/jobs/%d" % job)
+        if st["status"] in ("completed", "done"):
+            return True
+        if st["status"] in ("failed", "cancelled"):
+            raise OSError(str(st.get("error"))[:200])
+    return False
+
+
+def scanning():
+    acts = json.loads(plex("/activities"))["MediaContainer"].get("Activity") or []
+    return any(a.get("type") == "library.update.section" for a in acts)
+
+
+def wait_idle(end):
+    """Plex 는 스캔을 하나씩만 한다. 앞의 것이 끝나야 다음을 넣는다."""
+    quiet = 0
+    while time.time() < end:
+        quiet = 0 if scanning() else quiet + 1
+        if quiet >= 2:
+            return True
+        time.sleep(3)
+    return False
+
+
+def scan_plex(sid, folder, end):
+    if not wait_idle(end):
+        return False
+    plex("/library/sections/%d/refresh?%s" % (sid, urllib.parse.urlencode({"path": folder})))
+    time.sleep(5)
+    return wait_idle(max(end, time.time() + 60))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry", action="store_true")
+    ap.add_argument("--minutes", type=float, default=20)
+    ap.add_argument("--only", choices=("shyni", "plex"))
+    ap.add_argument("--path")
+    ap.add_argument("--backlog", action="store_true")
+    a = ap.parse_args()
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    lock = open(os.path.dirname(STATE) + "/lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("앞선 싱크가 아직 도는 중")
+        return 0
+    if not os.path.isdir(MOUNT) or not os.listdir(MOUNT):
+        print("드라이브가 연결되지 않아 싱크하지 않음")
+        return 1
+    try:
+        with open(STATE) as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        state = {}
+    now = time.time()
+    since = state.setdefault("since", int(now - NEW_DAYS * 86400))
+    ps, (pp, proots) = shyni_files(), plex_files()
+    if min(len(ps), len(pp)) < MIN_FILES:
+        print("목록이 너무 적게 읽혀 멈춤 (Plex %d, 샤이니 %d)" % (len(pp), len(ps)))
+        return 1
+    on = plex_on()
+    todo = {"shyni": plan(pp, ps, shyni_roots(), now, state.get("shyni", {}), a.path),
+            "plex": plan(ps, pp, proots, now, state.get("plex", {}), a.path, 0 if a.backlog else since)}
+    # Plex 에만 있는 것은 대부분 드라이브에서 이미 지워진 파일이다. 실제로 있는 것만 남긴다
+    todo["shyni"] = [(t, s, d, live) for t, s, d, fs in todo["shyni"] if (live := [f for f in fs if os.path.exists(f)])]
+    if a.dry:
+        for k, name in (("shyni", "Plex → 샤이니"), ("plex", "샤이니 → Plex")):
+            print("%s: 폴더 %d개, 파일 %d개" % (name, len(todo[k]), sum(len(j[3]) for j in todo[k])))
+            for t, sid, folder, files in todo[k][:10]:
+                print("  [%d] %s (%d)" % (sid, folder, len(files)))
+        print("Plex: " + ("켜짐" if on else "꺼짐 - 샤이니 → Plex 는 켜진 뒤 처리"))
+        return 0
+    stop = now + a.minutes * 60
+    added, bad, sent = {"shyni": 0, "plex": 0}, 0, {"shyni": [], "plex": []}
+    note = ""
+    for side in ("shyni", "plex"):
+        if a.only and side != a.only:
+            continue
+        for t, sid, folder, files in todo[side]:
+            if time.time() >= stop:
+                break
+            if playing():
+                note = ", 영상 재생 중이라 멈춤"
+                break
+            if side == "plex" and not on:
+                break
+            if side == "plex" and mem_mb() < MIN_MEM_MB:
+                note = ", 메모리가 모자라 Plex 쪽은 멈춤"
+                break
+            if not os.path.isdir(folder):
+                continue
+            try:
+                done = (scan_shyni if side == "shyni" else scan_plex)(sid, folder, time.time() + WAIT)
+            except (OSError, ValueError, KeyError) as e:
+                print("%s 스캔 실패 [%d] %s: %s" % (side, sid, folder, e))
+                bad += 1
+                if bad >= 3:
+                    break
+                continue
+            if not done:
+                note = ", 스캔이 밀려 다음에 이어서"
+                break
+            sent[side].append((folder, files))
+    if any(sent.values()) or not os.path.exists(STATE):
+        after = {"shyni": shyni_files() if sent["shyni"] else {}, "plex": plex_files()[0] if sent["plex"] else {}}
+        for side, jobs in sent.items():
+            tried = state.setdefault(side, {})
+            lost = set(missing([f for _, fs in jobs for f in fs], after[side]))
+            for folder, files in jobs:
+                left = [f for f in files if f in lost]
+                added[side] += len(files) - len(left)
+                if left:
+                    same = tried.get(folder, (0, 0, 0))
+                    tried[folder] = (same[0] + 1 if same[2] == len(left) else 1, int(time.time()), len(left))
+                    print("%s 에 안 들어감 %d/%d: %s" % (side, len(left), len(files), folder))
+                else:
+                    tried.pop(folder, None)
+        with open(STATE + ".tmp", "w") as f:
+            json.dump(state, f, ensure_ascii=False)
+        os.replace(STATE + ".tmp", STATE)
+    rest = {k: len(todo[k]) - len(sent[k]) for k in todo}
+    print("%s Plex↔샤이니 싱크: 샤이니에 %d개, Plex에 %d개 추가 (남은 폴더 샤이니 %d, Plex %d%s%s)" % (
+        time.strftime("%m-%d %H:%M"), added["shyni"], added["plex"], rest["shyni"], rest["plex"],
+        "" if on else ", Plex 꺼짐", note))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -2763,9 +2763,18 @@ if (typeof ResizeObserver === "function") {
   }).observe(panel);
 }
 
+// 창 맨 위에 늘 보이는 얼굴·이름·상태
+function panelHeadHtml(u) {
+  const typeLabel = TYPE_ICON[u._type] ? u._type : (u._app ? "앱" : "프로세스");
+  return `<img class="portrait" src="/art/${u._char}/portrait.png" alt="">
+      <div>
+        <h2>${typeIcon(u._type)} ${esc(u._name)}</h2>
+        <div class="sub">${esc(typeLabel)} · ${moodText(u._state)}</div>
+      </div>`;
+}
+
 function panelInfoHtml(u) {
   const st = u._state;
-  const typeLabel = TYPE_ICON[u._type] ? u._type : (u._app ? "앱" : "프로세스");
   let rows;
   if (u._app && u._schedule) {
     rows = `
@@ -2791,24 +2800,17 @@ function panelInfoHtml(u) {
       <p class="sub" style="margin-top:14px">프로세스 이름만 표시됩니다(명령줄 인자는 미수집·읽기 전용).</p>`;
   }
   return `
-    <div class="pcard">
-      <img class="portrait" src="/art/${u._char}/portrait.png" alt="">
-      <div>
-        <h2>${typeIcon(u._type)} ${esc(u._name)}</h2>
-        <div class="sub">${esc(typeLabel)} · ${moodText(st)}</div>
-      </div>
-    </div>
     ${u._desc ? `<p class="desc">${esc(u._desc)}</p>` : ""}
     ${LIFE && LIFE.residents && LIFE.residents[u._base] ? `<p class="desc">💭 ${esc(LIFE.residents[u._base].persona)}</p>` : ""}
     ${rows}`;
 }
 
-// 클릭으로 열기. 왼쪽은 내용, 오른쪽은 주민이 가진 것만 담은 세로 탭 막대.
+// 클릭으로 열기. 위는 얼굴·이름(#phead), 그 아래 왼쪽은 주민이 가진 것만 담은 세로 탭 막대, 오른쪽은 내용.
 //  - 프로필 탭: 정보(#pinfo) + 내보내기/불러오기
 //  - MCP 탭: 실시간 상태(MCP). HTTP 로 조회하는 주민은 '상태' 탭으로 표시
 //  - 대화 탭: litellm 대화창
 //  - 친밀도 탭: 사이가 있는 주민 모두
-// 정보 영역만 #pinfo 로 감싸, 데이터 갱신(refresh) 때 그 부분만 다시 그리고
+// 정보 영역만 #pinfo 로 감싸, 데이터 갱신(refresh) 때 그 부분과 #phead 만 다시 그리고
 // 상태창·대화 내역은 유지한다(입력 중이던 글이 날아가지 않게).
 function openResident(v) {
   const u = v.unit;
@@ -2824,14 +2826,7 @@ function openResident(v) {
   const hasLog = !!u._hasLog, hasWork = !!u._hasWork;
   const tab = (pane, icon, name) => `<button class="ptab ptab-${pane}${pane === "profile" ? " active" : ""}" type="button" role="tab" id="tab-${pane}" aria-controls="pane-${pane}" data-pane="${pane}" aria-selected="${pane === "profile"}"><span class="pt-ic" aria-hidden="true">${icon}</span><span>${name}</span></button>`;
   panelBody.innerHTML =
-    `<div class="pmain"><div class="ppane" id="pane-profile" role="tabpanel" aria-labelledby="tab-profile"><div id="pinfo">${panelInfoHtml(u)}</div></div>
-       ${hasStatus ? `<div class="ppane" id="pane-status" role="tabpanel" aria-labelledby="tab-status" hidden></div>` : ""}
-       ${hasScan ? `<div class="ppane" id="pane-scan" role="tabpanel" aria-labelledby="tab-scan" hidden></div>` : ""}
-       ${hasTrend ? `<div class="ppane" id="pane-trend" role="tabpanel" aria-labelledby="tab-trend" hidden></div>` : ""}
-       ${hasLog ? `<div class="ppane" id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden></div><div class="ppane" id="pane-guide" role="tabpanel" aria-labelledby="tab-guide" hidden></div>` : ""}
-       ${hasWork ? `<div class="ppane" id="pane-work" role="tabpanel" aria-labelledby="tab-work" hidden></div>` : ""}
-       ${hasChat ? `<div class="ppane" id="pane-chat" role="tabpanel" aria-labelledby="tab-chat" hidden></div>` : ""}
-       ${hasBonds ? `<div class="ppane" id="pane-bonds" role="tabpanel" aria-labelledby="tab-bonds" hidden>${bondsHtml(life.bonds)}</div>` : ""}</div>
+    `<div class="pcard" id="phead">${panelHeadHtml(u)}</div>
      <div class="ptabs" role="tablist" aria-label="주민 정보">
        ${tab("profile", "👤", "프로필")}
        ${hasWork ? tab("work", "📋", "업무") : ""}
@@ -2841,7 +2836,15 @@ function openResident(v) {
        ${hasLog ? tab("log", "📓", "일지") + tab("guide", "🧰", "대응") : ""}
        ${hasChat ? tab("chat", "💬", "대화") : ""}
        ${hasBonds ? tab("bonds", "💗", "친밀도") : ""}
-     </div>`;
+     </div>
+     <div class="pmain"><div class="ppane" id="pane-profile" role="tabpanel" aria-labelledby="tab-profile"><div id="pinfo">${panelInfoHtml(u)}</div></div>
+       ${hasStatus ? `<div class="ppane" id="pane-status" role="tabpanel" aria-labelledby="tab-status" hidden></div>` : ""}
+       ${hasScan ? `<div class="ppane" id="pane-scan" role="tabpanel" aria-labelledby="tab-scan" hidden></div>` : ""}
+       ${hasTrend ? `<div class="ppane" id="pane-trend" role="tabpanel" aria-labelledby="tab-trend" hidden></div>` : ""}
+       ${hasLog ? `<div class="ppane" id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden></div><div class="ppane" id="pane-guide" role="tabpanel" aria-labelledby="tab-guide" hidden></div>` : ""}
+       ${hasWork ? `<div class="ppane" id="pane-work" role="tabpanel" aria-labelledby="tab-work" hidden></div>` : ""}
+       ${hasChat ? `<div class="ppane" id="pane-chat" role="tabpanel" aria-labelledby="tab-chat" hidden></div>` : ""}
+       ${hasBonds ? `<div class="ppane" id="pane-bonds" role="tabpanel" aria-labelledby="tab-bonds" hidden>${bondsHtml(life.bonds)}</div>` : ""}</div>`;
   appendResidentActions(v, document.getElementById("pane-profile"));
   if (hasStatus) appendResidentStatus(v, document.getElementById("pane-status"));
   if (hasScan) appendResidentScan(v, document.getElementById("pane-scan"));
@@ -3540,6 +3543,8 @@ async function refresh() {
     // 정보(#pinfo)와 친밀도만 갱신하고 상태창·대화창 DOM 은 그대로 둔다.
     if (v && info) {
       info.innerHTML = panelInfoHtml(v.unit);
+      const head = document.getElementById("phead"), html = panelHeadHtml(v.unit);
+      if (head && head.dataset.html !== html) { head.innerHTML = html; head.dataset.html = html; }
       const pane = document.getElementById("pane-bonds");
       const life = LIFE && LIFE.residents && LIFE.residents[v.unit._base];
       if (pane && life) pane.innerHTML = bondsHtml(life.bonds);

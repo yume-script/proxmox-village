@@ -707,6 +707,7 @@ function buildResidents(top, appsData) {
       _guest: !!a.guest, _place: a.place || "", _village: a.village || "",
       _busyNote: (typeof a.busy_note === "string") ? a.busy_note : "",   // 지금 하는 일(예: 스캔 중 · 약 31%)
       _hasTrend: !!a.has_trend,                           // 창에 [추이] 탭 (기록관)
+      _hasLog: !!a.has_log,                               // 창에 [대응]·[일지] 탭
       _hasScan: !!a.has_scan,                             // 창에 [스캔] 탭 (Plex·샤이니)
       _canRun: !!a.can_run,                               // 크론 주민: 프로필에 [수동 실행] 버튼
       _hue: (a.hue != null) ? a.hue : hashHue(a.name),
@@ -2819,12 +2820,14 @@ function openResident(v) {
   const hasStatus = u._hasStatus && u._cid != null;
   const hasScan = u._hasScan && u._cid != null;
   const hasTrend = u._hasTrend && u._cid != null;
+  const hasLog = !!u._hasLog;
   const tab = (pane, icon, name) => `<button class="ptab ptab-${pane}${pane === "profile" ? " active" : ""}" type="button" role="tab" id="tab-${pane}" aria-controls="pane-${pane}" data-pane="${pane}" aria-selected="${pane === "profile"}"><span class="pt-ic" aria-hidden="true">${icon}</span><span>${name}</span></button>`;
   panelBody.innerHTML =
     `<div class="pmain"><div class="ppane" id="pane-profile" role="tabpanel" aria-labelledby="tab-profile"><div id="pinfo">${panelInfoHtml(u)}</div></div>
        ${hasStatus ? `<div class="ppane" id="pane-status" role="tabpanel" aria-labelledby="tab-status" hidden></div>` : ""}
        ${hasScan ? `<div class="ppane" id="pane-scan" role="tabpanel" aria-labelledby="tab-scan" hidden></div>` : ""}
        ${hasTrend ? `<div class="ppane" id="pane-trend" role="tabpanel" aria-labelledby="tab-trend" hidden></div>` : ""}
+       ${hasLog ? `<div class="ppane" id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden></div><div class="ppane" id="pane-guide" role="tabpanel" aria-labelledby="tab-guide" hidden></div>` : ""}
        ${hasChat ? `<div class="ppane" id="pane-chat" role="tabpanel" aria-labelledby="tab-chat" hidden></div>` : ""}
        ${hasBonds ? `<div class="ppane" id="pane-bonds" role="tabpanel" aria-labelledby="tab-bonds" hidden>${bondsHtml(life.bonds)}</div>` : ""}</div>
      <div class="ptabs" role="tablist" aria-label="주민 정보">
@@ -2832,6 +2835,7 @@ function openResident(v) {
        ${hasStatus ? (u._statusKind === "mcp" ? tab("status", "🔌", "MCP") : tab("status", "📡", "상태")) : ""}
        ${hasScan ? tab("scan", "🔎", "스캔") : ""}
        ${hasTrend ? tab("trend", "📈", "추이") : ""}
+       ${hasLog ? tab("log", "📓", "일지") + tab("guide", "🧰", "대응") : ""}
        ${hasChat ? tab("chat", "💬", "대화") : ""}
        ${hasBonds ? tab("bonds", "💗", "친밀도") : ""}
      </div>`;
@@ -2841,8 +2845,54 @@ function openResident(v) {
   if (hasTrend) appendResidentTrend(v, document.getElementById("pane-trend"));
   if (hasChat) appendResidentChat(v, document.getElementById("pane-chat"));
   wirePanelTabs();
+  if (hasLog) wireLogTabs(u);
   panel.hidden = false;
   positionPanel(v);
+}
+
+// 대응 문서(마크다운)를 제목·목록·코드만 살려 보여 준다. 글자는 모두 esc 를 거친다.
+function guideHtml(md) {
+  const inline = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+  let code = null;
+  const out = [];
+  for (const line of String(md).split("\n")) {
+    if (line.startsWith("```")) {
+      if (code) { out.push(`<pre>${esc(code.join("\n"))}</pre>`); code = null; } else code = [];
+    } else if (code) code.push(line);
+    else if (/^#{1,3} /.test(line)) out.push(`<h3>${inline(line.replace(/^#+ /, ""))}</h3>`);
+    else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+  }
+  if (code) out.push(`<pre>${esc(code.join("\n"))}</pre>`);
+  return out.join("");
+}
+
+// [일지]: 그 주민이 한 일(날마다 한 파일), [대응]: 문제가 생겼을 때 할 일. 탭을 누를 때마다 새로 받는다.
+function wireLogTabs(u) {
+  const get = async (path) => (await fetch(path + encodeURIComponent(u._base), { cache: "no-store" })).json();
+  const pane = document.getElementById("pane-log"), guide = document.getElementById("pane-guide");
+  const loadLog = async (day) => {
+    let j;
+    try { j = await get(`/api/daylog?day=${day || ""}&name=`); } catch (e) { j = { error: "연결 실패" }; }
+    if (!pane.isConnected) return;
+    if (!j.ok) { pane.innerHTML = `<p class="log-msg">⚠ ${esc(j.error || "로그인이 필요합니다")}</p>`; return; }
+    if (!j.days.length) { pane.innerHTML = `<p class="log-msg">아직 남긴 기록이 없어요.</p>`; return; }
+    const hm = (ts) => new Date(ts * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+    pane.innerHTML = `<select class="log-day" aria-label="날짜">${j.days.map((d) => `<option${d === j.day ? " selected" : ""}>${esc(d)}</option>`).join("")}</select>`
+      + j.open.map((o) => `<p class="log-open">⏳ 아직 하는 중: ${esc(hm(o.since))}부터 · ${esc(o.text)}</p>`).join("")
+      + `<ul class="log-list">${j.lines.slice().reverse().map((l) => `<li><time>${esc(l.t.slice(0, 5))}</time> <b>${esc(l.kind)}</b> ${esc(l.text)}</li>`).join("")}</ul>`;
+    pane.querySelector(".log-day").addEventListener("change", (e) => loadLog(e.target.value));
+    repositionOpenPanel();
+  };
+  const loadGuide = async () => {
+    let j;
+    try { j = await get("/api/runbook?name="); } catch (e) { j = { error: "연결 실패" }; }
+    if (!guide.isConnected) return;
+    guide.innerHTML = j.ok ? (j.text ? `<div class="guide">${guideHtml(j.text)}</div>` : `<p class="log-msg">대응 문서가 아직 없어요.</p>`)
+      : `<p class="log-msg">⚠ ${esc(j.error || "로그인이 필요합니다")}</p>`;
+    repositionOpenPanel();
+  };
+  document.getElementById("tab-log").addEventListener("click", () => loadLog());
+  document.getElementById("tab-guide").addEventListener("click", loadGuide);
 }
 
 // 외부(디스코드 등)에서 온 캐릭터 대화(ask)가 도착하면 그 주민의 대화창을 띄우고,
@@ -2870,7 +2920,7 @@ function wirePanelTabs() {
       x.classList.toggle("active", x === t);
       x.setAttribute("aria-selected", x === t ? "true" : "false");
     }
-    for (const name of ["profile", "status", "scan", "trend", "chat", "bonds"]) {
+    for (const name of ["profile", "status", "scan", "trend", "log", "guide", "chat", "bonds"]) {
       const el = document.getElementById("pane-" + name);
       if (el) el.hidden = pane !== name;
     }

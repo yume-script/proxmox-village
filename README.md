@@ -650,7 +650,7 @@ PROXMOX_VILLAGE_TOP_CMD="cat sample_top.txt" python3 run.py
 > 마을이 15분 넘게 단계를 안 보내면 호스트 `village-expire.timer` 가 배경 작업 제한을 푼다.
 >
 > **Plex ↔ 샤이니 싱크.** 같은 곳의 `plex-shyni-sync` 는 두 서버의 영상 목록을 비교해 한쪽에만 있는 새 영상의 폴더를 다른 쪽에 부분 스캔시킨다(추가만, 지우지 않음).
-> `*/20 * * * * /usr/local/bin/village-stage-ok 3 && /usr/local/bin/plex-shyni-sync --minutes 15`. Plex 가 꺼져 있으면 Plex 에 넣을 것은 켜진 뒤 처리한다.
+> `*/20 * * * * /usr/local/bin/village-stage-ok 3 && /usr/local/bin/plex-shyni-sync --minutes 15`. Plex 가 꺼져 있으면 Plex 에 넣을 것은 켜진 뒤 처리한다. Plex 는 스캔을 하나씩만 해서, 최대 20개 폴더를 줄에 세워 두고 다음 실행 때 들어갔는지 확인한다.
 
 > 단계 유지: 호스트 게이트는 단계 파일이 600초 넘게 안 바뀌면 무시하고 PSI 로 판단한다. 마을은 정한 단계를
 > `PROXMOX_VILLAGE_OPS_KEEPALIVE`(기본 240초)마다 다시 보내고, 다시 켜지면 호스트의 지금 단계(`status`)를 이어받는다.

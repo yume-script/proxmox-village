@@ -9,6 +9,7 @@
 - 최근에 등록된 것부터. 등록한 지 GRACE 분이 안 된 것은 PlexMate 가 처리할 시간을 준다.
 - Plex 에는 처음 돌린 날(-NEW_DAYS) 뒤에 샤이니에 등록된 것만 넣는다. 그 전부터 샤이니에만 있던 것은 --backlog 를 붙일 때만
   (수만 개면 며칠이 걸리고, '새로 추가됨' 알림이 계속 가고, 램디스크에 있는 Plex DB 가 커진다).
+- Plex 는 스캔을 하나씩만 하고 PlexMate 가 넣은 것으로 거의 늘 바쁘다. 한가해지기를 기다리지 않고 줄에 세워 두고, 들어갔는지는 다음 실행 때 본다.
 - 스캔해도 안 들어가는 폴더(부가 영상 등)는 간격을 늘려 가며 TRIES 번까지만 한다.
 
   plex-shyni-sync --dry      비교만      --minutes N   이번에 쓸 시간(기본 20)
@@ -40,7 +41,8 @@ PLEX_DBS = ("/mnt/plex_db_ram/" + DB, "/mnt/plex_db_backup/" + DB)   # 램디스
 MOUNT = "/mnt/gds2/GDRIVE/VIDEO"
 STATE = "/var/lib/plex-shyni-sync/state.json"
 PLAYING = "/run/village/playing"
-GRACE, TRIES, WAIT, NEW_DAYS = 15 * 60, 4, 600, 2     # WAIT: Plex 폴더 하나를 기다리는 최대 초
+GRACE, TRIES, WAIT, NEW_DAYS = 15 * 60, 4, 600, 2     # WAIT: 샤이니 폴더 하나를 기다리는 최대 초
+LINE, ASK_TTL = 20, 6 * 3600             # Plex 스캔 줄에 한꺼번에 세워 둘 폴더 수, 이만큼 지나도 안 들어가면 실패로 보고 간격을 늘려 다시
 MIN_FILES = 1000                         # 이보다 적게 읽히면 DB 를 잘못 읽은 것으로 보고 멈춘다
 MIN_MEM_MB = 4096                        # Plex DB 가 램디스크에 있어, 남은 메모리가 이보다 적으면 Plex 에 더 넣지 않는다
 
@@ -165,28 +167,26 @@ def scan_shyni(sid, folder, end):
     return False
 
 
-def scanning():
-    acts = json.loads(plex("/activities"))["MediaContainer"].get("Activity") or []
-    return any(a.get("type") == "library.update.section" for a in acts)
+def settle(asked, left, tried, now):
+    """지난번에 Plex 줄에 세운 폴더를 정리한다. asked {폴더: [요청 시각, 파일 수]}, left {폴더: 아직 없는 파일 수} → 이번에 들어간 파일 수"""
+    added = 0
+    for folder, (t, n) in list(asked.items()):
+        rest = left.get(folder, 0)
+        if rest and now - t < ASK_TTL:
+            continue                                      # 아직 줄에 있다
+        del asked[folder]
+        added += max(0, n - rest)
+        if rest:
+            old = tried.get(folder, (0, 0, 0))
+            tried[folder] = (old[0] + 1 if old[2] == rest else 1, int(now), rest)
+            print("plex 에 안 들어감 %d/%d: %s" % (rest, n, folder))
+        else:
+            tried.pop(folder, None)
+    return added
 
 
-def wait_idle(end):
-    """Plex 는 스캔을 하나씩만 한다. 앞의 것이 끝나야 다음을 넣는다."""
-    quiet = 0
-    while time.time() < end:
-        quiet = 0 if scanning() else quiet + 1
-        if quiet >= 2:
-            return True
-        time.sleep(3)
-    return False
-
-
-def scan_plex(sid, folder, end):
-    if not wait_idle(end):
-        return False
+def ask_plex(sid, folder):
     plex("/library/sections/%d/refresh?%s" % (sid, urllib.parse.urlencode({"path": folder})))
-    time.sleep(5)
-    return wait_idle(max(end, time.time() + 60))
 
 
 def main():
@@ -219,8 +219,14 @@ def main():
         print("목록이 너무 적게 읽혀 멈춤 (Plex %d, 샤이니 %d)" % (len(pp), len(ps)))
         return 1
     on = plex_on()
+    asked, came = state.setdefault("asked", {}), 0
+    if not a.dry:
+        if not on:
+            asked.clear()                                 # 꺼지면 줄도 사라진다. 켜진 뒤 다시 세운다
+        came = settle(asked, {d: len(fs) for _, _, d, fs in plan(ps, pp, proots, now, {})}, state.setdefault("plex", {}), now)
     todo = {"shyni": plan(pp, ps, shyni_roots(), now, state.get("shyni", {}), a.path),
             "plex": plan(ps, pp, proots, now, state.get("plex", {}), a.path, 0 if a.backlog else since)}
+    todo["plex"] = [j for j in todo["plex"] if j[2] not in asked]
     # Plex 에만 있는 것은 대부분 드라이브에서 이미 지워진 파일이다. 실제로 있는 것만 남긴다
     todo["shyni"] = [(t, s, d, live) for t, s, d, fs in todo["shyni"] if (live := [f for f in fs if os.path.exists(f)])]
     if a.dry:
@@ -231,7 +237,7 @@ def main():
         print("Plex: " + ("켜짐" if on else "꺼짐 - 샤이니 → Plex 는 켜진 뒤 처리"))
         return 0
     stop = now + a.minutes * 60
-    added, bad, sent = {"shyni": 0, "plex": 0}, 0, {"shyni": [], "plex": []}
+    added, bad, sent = {"shyni": 0, "plex": came}, 0, {"shyni": []}
     note = ""
     for side in ("shyni", "plex"):
         if a.only and side != a.only:
@@ -247,10 +253,16 @@ def main():
             if side == "plex" and mem_mb() < MIN_MEM_MB:
                 note = ", 메모리가 모자라 Plex 쪽은 멈춤"
                 break
+            if side == "plex" and len(asked) >= LINE:
+                break
             if not os.path.isdir(folder):
                 continue
             try:
-                done = (scan_shyni if side == "shyni" else scan_plex)(sid, folder, time.time() + WAIT)
+                if side == "plex":
+                    ask_plex(sid, folder)
+                    asked[folder] = [int(time.time()), len(files)]
+                    continue
+                done = scan_shyni(sid, folder, time.time() + WAIT)
             except (OSError, ValueError, KeyError) as e:
                 print("%s 스캔 실패 [%d] %s: %s" % (side, sid, folder, e))
                 bad += 1
@@ -261,26 +273,23 @@ def main():
                 note = ", 스캔이 밀려 다음에 이어서"
                 break
             sent[side].append((folder, files))
-    if any(sent.values()) or not os.path.exists(STATE):
-        after = {"shyni": shyni_files() if sent["shyni"] else {}, "plex": plex_files()[0] if sent["plex"] else {}}
-        for side, jobs in sent.items():
-            tried = state.setdefault(side, {})
-            lost = set(missing([f for _, fs in jobs for f in fs], after[side]))
-            for folder, files in jobs:
-                left = [f for f in files if f in lost]
-                added[side] += len(files) - len(left)
-                if left:
-                    same = tried.get(folder, (0, 0, 0))
-                    tried[folder] = (same[0] + 1 if same[2] == len(left) else 1, int(time.time()), len(left))
-                    print("%s 에 안 들어감 %d/%d: %s" % (side, len(left), len(files), folder))
-                else:
-                    tried.pop(folder, None)
-        with open(STATE + ".tmp", "w") as f:
-            json.dump(state, f, ensure_ascii=False)
-        os.replace(STATE + ".tmp", STATE)
-    rest = {k: len(todo[k]) - len(sent[k]) for k in todo}
-    print("%s Plex↔샤이니 싱크: 샤이니에 %d개, Plex에 %d개 추가 (남은 폴더 샤이니 %d, Plex %d%s%s)" % (
-        time.strftime("%m-%d %H:%M"), added["shyni"], added["plex"], rest["shyni"], rest["plex"],
+    if sent["shyni"]:
+        tried, lost = state.setdefault("shyni", {}), set(missing([f for _, fs in sent["shyni"] for f in fs], shyni_files()))
+        for folder, files in sent["shyni"]:
+            left = [f for f in files if f in lost]
+            added["shyni"] += len(files) - len(left)
+            if left:
+                same = tried.get(folder, (0, 0, 0))
+                tried[folder] = (same[0] + 1 if same[2] == len(left) else 1, int(time.time()), len(left))
+                print("shyni 에 안 들어감 %d/%d: %s" % (len(left), len(files), folder))
+            else:
+                tried.pop(folder, None)
+    with open(STATE + ".tmp", "w") as f:
+        json.dump(state, f, ensure_ascii=False)
+    os.replace(STATE + ".tmp", STATE)
+    rest = {"shyni": len(todo["shyni"]) - len(sent["shyni"]), "plex": sum(j[2] not in asked for j in todo["plex"])}
+    print("%s Plex↔샤이니 싱크: 샤이니에 %d개, Plex에 %d개 추가 (남은 폴더 샤이니 %d, Plex %d, Plex 스캔 줄에 %d%s%s)" % (
+        time.strftime("%m-%d %H:%M"), added["shyni"], added["plex"], rest["shyni"], rest["plex"], len(asked),
         "" if on else ", Plex 꺼짐", note))
     return 1 if bad else 0
 

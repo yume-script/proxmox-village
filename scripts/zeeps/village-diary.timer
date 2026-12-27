@@ -1,0 +1,9 @@
+# /etc/systemd/system/village-diary.timer
+[Unit]
+Description=빌리지 마을일지(자정 5분 뒤, 꺼져 있었으면 켜진 뒤)
+[Timer]
+OnCalendar=*-*-* 00:05
+AccuracySec=1min
+Persistent=true
+[Install]
+WantedBy=timers.target

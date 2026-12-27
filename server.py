@@ -403,6 +403,8 @@ def get_apps_snapshot():
                 a["cron"] = cron_state(a.get("name"))     # 보고는 메인 마을로만 오므로 이웃 것도 여기서 채운다
             if daylog.ENABLED:
                 a["has_log"] = True                       # 창에 [일지]·[대응] 탭
+            if WORK_URL and WORK_TOKEN and auth.ENABLED and str(a.get("role") or "").lower() == "secretary":
+                a["has_work"] = True                      # 비서 창에 [업무] 탭
         payload["display"] = DISPLAY
         _apps_cache["ts"] = now
         _apps_cache["payload"] = payload
@@ -1764,6 +1766,36 @@ def private_chat(cid, payload=None):
     return d if isinstance(d, dict) else {"ok": False, "error": "잘못된 응답"}
 
 
+WORK_URL = os.getenv("PROXMOX_VILLAGE_WORK_URL", "").strip().rstrip("/")          # 비서의 업무 지시(scripts/village-work.py)
+WORK_TOKEN = os.getenv("PROXMOX_VILLAGE_WORK_TOKEN", "").strip()
+
+
+def work_order(payload=None, jid=""):
+    """비서에게 시킨 업무. payload 가 없으면 목록(또는 jid 하나), 있으면 그대로 호스트 서비스에 넘긴다.
+    로그인 확인은 Handler._work 가 한다. 승인번호는 호스트가 확인하며 여기에는 남기지 않는다."""
+    import urllib.request
+    from urllib.parse import quote
+    if not (WORK_URL and WORK_TOKEN):
+        return {"ok": False, "error": "업무 지시가 설정되지 않았어요"}
+    try:
+        req = urllib.request.Request(WORK_URL + "/jobs" + (f"?id={quote(str(jid))}" if jid else ""),
+                                     method="GET" if payload is None else "POST",
+                                     data=None if payload is None else json.dumps(payload).encode("utf-8"),
+                                     headers={"Content-Type": "application/json", "X-Village-Token": WORK_TOKEN})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            d = json.loads(r.read(4194304).decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        return {"ok": False, "error": "업무 서비스에 연결하지 못했어요 (꺼져 있거나 재시작 중)"}
+    if not isinstance(d, dict):
+        return {"ok": False, "error": "잘못된 응답"}
+    if d.get("ok") and payload and payload.get("text") and d.get("job"):      # 비서가 클로드에게 전하러 가는 모습
+        sec, to = _secretary_name(), os.getenv("PROXMOX_VILLAGE_WORK_TO", "클로드")
+        if sec:
+            add_event({"from": sec, "to": to, "kind": "ask", "icon": "📋", "say": f"업무 {d['job']['id']}번을 부탁드려요.",
+                       "reply": "네, 살펴보고 알려 드릴게요.", "source": "ask_relay"})
+    return d
+
+
 def work_note(name):
     """대화에 붙일 그 주민의 대응 문서와 최근 기록. 문서에 서버 주소·경로가 있어 집 안이거나 로그인한 사람과의 대화에만 쓴다."""
     return "\n\n".join(x for x in (runbook.prompt(name), daylog.prompt(name)) if x) if daylog.ENABLED else ""
@@ -2029,6 +2061,14 @@ class Handler(BaseHTTPRequestHandler):
             code, out = 401, {"ok": False, "error": "로그인이 필요합니다"}
         else:
             code, out = 200, private_chat(cid, payload)
+        self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
+
+    def _work(self, payload=None, jid=""):
+        """비서에게 업무 지시 — 집 안에서 왔더라도 로그인한 사람만."""
+        if not auth.ENABLED or not self._user():
+            code, out = 401, {"ok": False, "error": "로그인이 필요합니다"}
+        else:
+            code, out = 200, work_order(payload, jid)
         self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
 
     def _direct_lan(self):
@@ -2297,6 +2337,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._private_chat(d.get("id"), {"reset": True} if d.get("reset") is True else {"text": str(d.get("text") or "")[:4000]})
             return
+        # 비서에게 업무 지시 — {text} 새 업무, {id,text} 덧붙이기, {id,approve,pin}·{id,reject} 승인, {id,stop|delete:true}
+        if path == "/api/work":
+            d, err = self._read_json_body(CHAT_BODY_MAX)
+            if err or not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+                self._send(400, json.dumps({"ok": False, "error": err or "bad type"}), "application/json; charset=utf-8")
+                return
+            self._work({k: d[k] for k in ("id", "text", "approve", "reject", "pin", "stop", "delete") if k in d})
+            return
         # 비서 중계 — body {to, text}. 비서가 대상 주민에게 가서 묻고 답을 받아 온다.
         #   to: 주민 cid(a#/r#/p#) 또는 표시 이름. 디스코드 봇 등 외부에서 이 하나만
         #   부르면, 답(reply)을 돌려주고 마을엔 '비서→대상' 전달 연출을 남긴다.
@@ -2404,6 +2452,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/chat/private":
             from urllib.parse import parse_qs, urlparse
             self._private_chat((parse_qs(urlparse(self.path).query).get("id") or [""])[0])
+            return
+        if path == "/api/work":
+            from urllib.parse import parse_qs, urlparse
+            self._work(jid=(parse_qs(urlparse(self.path).query).get("id") or [""])[0])
             return
         if path == "/api/scan":
             from urllib.parse import parse_qs, urlparse

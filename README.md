@@ -433,6 +433,11 @@ PROXMOX_VILLAGE_LITELLM_MODEL=gpt-4o-mini            # chat.model 없을 때 기
   - 설치: 스크립트를 `/usr/local/lib/claude-bridge/` 에, `scripts/claude-bridge.service` 를 `/etc/systemd/system/` 에 두고
     `/etc/claude-bridge.env`(권한 600)에 `CLAUDE_BRIDGE_TOKEN`·`CLAUDE_BRIDGE_ALLOW`(마을 서버 IP)를 적습니다. 나머지 설정은 스크립트 머리말에 있습니다.
     마을 쪽에는 같은 토큰을 `PROXMOX_VILLAGE_CLAUDE_TOKEN` 으로 넣습니다.
+- **비서에게 업무 지시** — 비서 창 [업무] 탭에 일을 적으면 호스트의 `scripts/village-work.py`(claude-bridge.py 와 같은 폴더에 설치,
+  `village-work.service`)가 클로드에게 맡깁니다. 클로드는 코덱스·제미나이에게 나눠 맡기고 검토해 결과를 돌려줍니다.
+  - 코드 수정과 시험은 네트워크도 서버 파일도 없는 작업실(권한 없는 사용자 `village-work`)에서만 하고, 깃허브에는 `village-work/번호` 브랜치와 초안 PR 만 올립니다.
+  - 병합·배포·재시작·설정 변경은 화면에 뜬 내용을 보고 승인번호를 넣어야 실행됩니다. 번호는 호스트 `/root/.config/village-work/pin` 에만 있고 다섯 번 틀리면 30분 잠깁니다.
+  - 마을에는 `PROXMOX_VILLAGE_WORK_URL`, `PROXMOX_VILLAGE_WORK_TOKEN`(호스트 `VILLAGE_WORK_TOKEN` 과 같은 값)을 넣습니다. 로그인을 켠 마을에서만 보입니다.
 
 ### 무엇을 보여줄지 고르기 — 스캔 도우미
 

@@ -146,6 +146,19 @@ body {
 .act-btn.act-call { background: #1f5134; border-color: #2e7a4e; }
 .act-btn.act-call:hover { background: #27663f; border-color: #3a9663; }
 
+/* AI 사용량 창 */
+#ai-info h2 { margin-top: -12px; }
+.ai-block { padding: 12px 0 2px; border-bottom: 1px solid var(--line); }
+.ai-block:last-child { border-bottom: 0; }
+.ai-block h3 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 4px; font-size: 15px; }
+.ai-block h3 small { color: var(--dim); font-size: 12px; font-weight: 400; }
+.ai-block h3 b { margin-left: auto; font-size: 14px; }
+.ai-bar { display: flex; justify-content: space-between; gap: 10px; margin-top: 8px; font-size: 12.5px; }
+.ai-bar span:last-child { color: var(--dim); text-align: right; }
+.ai-bar + .meter { margin-top: 4px; }
+.ai-block .kv { font-size: 12.5px; border-bottom: 0; padding: 8px 0 0; }
+.ai-note { margin: 6px 0 8px; color: var(--dim); font-size: 12px; }
+
 /* 외곽에 나간 주민 목록 */
 .outlist { margin-top: 12px; display: flex; flex-direction: column; gap: 2px; }
 .outrow {

@@ -173,6 +173,7 @@ function fiveVillages() {
     test: /background-villages\./, key: "villages", label: "다섯 마을", width: 4200, frac: 0.88, side: 0.006, char: 0.75, by: "_village",
     villages: list.map((v) => ({ key: v.key, name: v.name, icon: v.icon, x: v.x / W, y: v.y / H, w: 1500 / W, h: 1000 / H })),
     places, free: [],
+    screen: [[216, 148], [432, 80], [217, 285]].map(([x, y]) => pct(3150 + x, y)),
     rest: [[1800, 1], [1800, 0], [2850, 1], [2850, 0], [2325, 0], [2060, 0], [2590, 0], [2050, 1], [2600, 1]]
       .map(([x, up]) => pct(x, up ? top(x) + 110 : bottom(x) - 60)).concat([1925, 2725, 2170, 2480].map((x) => pct(x, top(x) - 10)), [1930, 2190, 2460, 2720].map((x) => pct(x, bottom(x) + 85))),
     board: { fx: 2325 / W, fy: 448 / H, k: 1.4 }, mail: { fx: 1250 / W, fy: 390 / H },
@@ -189,6 +190,7 @@ const SCENES = [{
     plaza: [[44, 68.5], [40.5, 56.5], [40.5, 44.5], [41.2, 32.5], [42.6, 20.5], [66.2, 32.5], [18.3, 59.5]],
   },
   free: [[50, 82], [50, 14], [4, 50], [96, 50]],
+  screen: [[28.57, 11.75], [35.38, 9.9], [28.52, 19.8]],
   side: 0.075,      // 외곽 = 순환로와 숲 사이 풀밭. 양옆에 이만큼(마을 폭 대비) 항상 보이게 한다
   rest: [[-3.7, 16], [103.7, 16], [-3.7, 30], [103.7, 30], [-3.7, 44], [103.7, 44], [-3.7, 58], [103.7, 58], [-3.7, 72], [103.7, 72],
     [103.7, 86], [103.7, 99], [-3.7, 86], [-3.7, 99], [20, 105], [35, 105], [65, 105], [80, 105]],
@@ -742,6 +744,8 @@ function buildResidents(top, appsData) {
       _hasLive: !!a.has_live,                             // status.live 추적이 켜진 앱인지(켜졌으면 오버레이는 live 기준만)
       _users: a.users > 0 ? Math.min(999, Math.floor(a.users)) : 0,   // 로그인해 접속 중인 사람 수(머리 위 숫자)
       _liveTitle: (typeof a.live_title === "string") ? a.live_title : "",  // 재생 중 제목(뱃지에 덧붙임)
+      _showing: Array.isArray(a.showing) ? a.showing : [],
+      _web: (typeof a.web === "string" && /^https?:\/\//.test(a.web)) ? a.web : "",
       _goto: (a.goto && a.goto.to)                        // status.goto → 소스에 따라 대상 주민에게 이동/방문
         ? { to: String(a.goto.to), mode: (a.goto.mode === "visit" ? "visit" : "beside") } : null,
       _state: effState(a.running, a.cpu_percent, a.live || !!a.busy_note),
@@ -2188,6 +2192,7 @@ function draw(now) {
   // 밤·비·눈은 배경에만 입힌다 — 주민·이름표·현황판은 그 위에 원래 밝기로 그려 밤에도 잘 보인다.
   const dark = skyOff ? 0 : Sky.darkness(Date.now(), WEATHER && WEATHER.sunrise, WEATHER && WEATHER.sunset);
   if (!skyOff) Sky.draw(ctx, Wc, Hc, now, dark, Sky.kind(WEATHER), CALM.matches);
+  drawTheater(now);
   const list = Array.from(residents.values());
   for (const v of list) { v._ep = residentPos(v, now); v.at = { wx: v._ep.wx, wy: v._ep.wy }; }  // 외곽 이동·복귀·심부름 중이면 이동한 위치
   list.sort((a, b) => a._ep.wy - b._ep.wy);
@@ -2251,6 +2256,124 @@ function drawWeatherBoard(dark) {
 function onWeatherBoard(mx, my) {
   const h = weatherHit;
   return !!h && mx >= h.x && mx <= h.x + h.w && my >= h.y && my <= h.y + h.h;
+}
+
+// 극장 스크린 — 재생 중인 영상이 있으면 배경의 빈 스크린(SCENE.screen: 왼위·오른위·왼아래)에 포스터를 띄운다.
+const posterCache = new Map();
+const titleLinesCache = new Map();
+
+// 받은 그림. 아직이면 null (실패하면 60초 뒤 다시)
+function posterImage(src, now) {
+  if (!src) return null;
+  let it = posterCache.get(src);
+  if (it && it.retryAt && now >= it.retryAt) { posterCache.delete(src); it = null; }
+  if (!it) {
+    it = { im: new Image(), retryAt: 0 };
+    it.im.onerror = () => { it.retryAt = performance.now() + 60000; };
+    it.im.src = src;
+    posterCache.set(src, it);
+    if (posterCache.size > 12) posterCache.delete(posterCache.keys().next().value);
+  }
+  return it.im.complete && it.im.naturalWidth ? it.im : null;
+}
+
+function titleLines(title, maxWidth, font) {
+  const key = maxWidth + "|" + title;
+  if (titleLinesCache.has(key)) return titleLinesCache.get(key);
+  ctx.save();
+  ctx.font = font;
+  const lines = [];
+  let line = "";
+  for (const ch of title) {
+    if (line && ctx.measureText(line + ch).width > maxWidth) {
+      const cut = ch === " " ? -1 : line.lastIndexOf(" ");      // 띄어쓰기가 있으면 거기서, 너무 앞이면 글자에서 끊는다
+      const at = cut > line.length * 0.3 ? cut + 1 : line.length;
+      lines.push(line.slice(0, at).trim());
+      line = (line.slice(at) + ch).trimStart();
+    } else line += ch;
+  }
+  if (line) lines.push(line);
+  if (lines.length > 4) {
+    lines.length = 4;
+    let last = lines[3];
+    while (last && ctx.measureText(last + "…").width > maxWidth) last = last.slice(0, -1);
+    lines[3] = last + "…";
+  }
+  ctx.restore();
+  titleLinesCache.set(key, lines);
+  if (titleLinesCache.size > 200) titleLinesCache.delete(titleLinesCache.keys().next().value);
+  return lines;
+}
+
+function drawTheater(now) {
+  if (!SCENE || !SCENE.screen) return;
+  const showing = [];
+  for (const v of residents.values()) {
+    const u = v.unit;
+    if (!u || !Array.isArray(u._showing)) continue;
+    for (const p of u._showing) {
+      if (!p || !p.title) continue;
+      const poster = p.poster == null ? "" : String(p.poster);
+      showing.push({
+        title: String(p.title),
+        by: u._name || "",
+        src: poster && u._cid != null
+          ? `/api/poster?id=${encodeURIComponent(u._cid)}&k=${encodeURIComponent(poster)}` : "",
+      });
+    }
+  }
+  if (!showing.length) return;
+  const index = Math.floor(now / 8000) % showing.length;
+  const item = showing[index];
+  const [tl, tr, bl] = SCENE.screen.map(([x, y]) => ({
+    x: sx(VX + BGW * VILLAGE_FRAC * x / 100),
+    y: sy(VY + BGH * VILLAGE_FRAC * y / 100),
+  }));
+  const ax = (tr.x - tl.x) / 320, ay = (tr.y - tl.y) / 320;
+  const cx = (bl.x - tl.x) / 200, cy = (bl.y - tl.y) / 200;
+  const im = posterImage(item.src, now);
+  ctx.save();
+  ctx.transform(ax, ay, cx, cy, tl.x, tl.y);
+  ctx.beginPath();
+  ctx.rect(0, 0, 320, 200);
+  ctx.clip();
+  ctx.fillStyle = "#10131f";
+  ctx.fillRect(0, 0, 320, 200);
+  const face = '"Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Apple Color Emoji", sans-serif';
+  ctx.textBaseline = "alphabetic";
+  if (im) {
+    const put = (k, x, alpha) => {
+      const w = im.naturalWidth * k, h = im.naturalHeight * k;
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(im, x == null ? (320 - w) / 2 : x, (200 - h) / 2, w, h);
+      ctx.globalAlpha = 1;
+      return w;
+    };
+    put(Math.max(320 / im.naturalWidth, 200 / im.naturalHeight), null, 0.3);
+    const left = 10 + put(Math.min(184 / im.naturalHeight, 170 / im.naturalWidth), 10, 1) + 14, room = 310 - left;
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#ffd27a"; ctx.font = `bold 14px ${face}`;
+    ctx.fillText("▶ 상영 중", left, 30, room);
+    ctx.fillStyle = "#fff"; ctx.font = `bold 22px ${face}`;
+    titleLines(item.title, room, ctx.font).forEach((t, i) => ctx.fillText(t, left, 62 + i * 27));
+    ctx.fillStyle = "rgba(255,255,255,0.7)"; ctx.font = `14px ${face}`;
+    ctx.fillText(item.by, left, 176, room);
+  } else {
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#fff"; ctx.font = `34px ${face}`;
+    ctx.fillText("🎬", 160, 56);
+    ctx.font = `bold 22px ${face}`;
+    titleLines(item.title, 290, ctx.font).slice(0, 3).forEach((t, i) => ctx.fillText(t, 160, 90 + i * 27));
+    ctx.fillStyle = "rgba(255,255,255,0.7)"; ctx.font = `14px ${face}`;
+    ctx.fillText(item.by, 160, 176, 290);
+  }
+  for (let i = 0; showing.length > 1 && i < showing.length; i++) {
+    ctx.beginPath();
+    ctx.arc(160 + (i - (showing.length - 1) / 2) * 12, 190, 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = i === index ? "#fff" : "rgba(255,255,255,0.4)";
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 // 우편물 도착 이펙트 — 우체통 위로 편지가 떠오르고 글로우·반짝임이 잠깐 돈다.
@@ -2804,10 +2927,22 @@ if (typeof ResizeObserver === "function") {
 // 창 맨 위에 늘 보이는 얼굴·이름·상태
 function panelHeadHtml(u) {
   const typeLabel = TYPE_ICON[u._type] ? u._type : (u._app ? "앱" : "프로세스");
+  let web = "";
+  if (u._web) {
+    let local = false;
+    try {
+      const host = new URL(u._web).hostname.toLowerCase();
+      local = host === "localhost" || /^10\./.test(host) || /^192\.168\./.test(host)
+        || /^127\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+    } catch (e) {}
+    const label = local ? "🌐 웹 열기 (집 안에서만)" : "🌐 웹 열기";
+    web = `<a class="web-btn" href="${esc(u._web)}" target="_blank" rel="noopener noreferrer" title="${esc(u._web)}">${label}</a>`;
+  }
   return `<img class="portrait" src="/art/${u._char}/portrait.png" alt="">
       <div>
         <h2>${typeIcon(u._type)} ${esc(u._name)}</h2>
         <div class="sub">${esc(typeLabel)} · ${moodText(u._state)}</div>
+        ${web}
       </div>`;
 }
 

@@ -56,6 +56,7 @@ import life
 import mcpview
 import runbook
 import scanview
+import theater
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(BASE_DIR, "web")
@@ -319,6 +320,8 @@ def get_apps_snapshot():
                     a["place"] = c["place"].strip()[:20]         # 일터가 있는 배경에서 설 앞마당
                 if c and isinstance(c.get("village"), str) and c["village"].strip():
                     a["village"] = c["village"].strip()[:20]     # 여러 마을 배경에서 사는 마을
+                if c and appsource.web_url(c.get("web")):
+                    a["web"] = appsource.web_url(c["web"])       # 창의 [🌐 웹 열기] 단추
                 if c and c.get("home") == "outside":
                     a["home"] = "outside"
                 if c and isinstance(c.get("patrol"), dict):
@@ -357,6 +360,8 @@ def get_apps_snapshot():
                             a["live"] = dyn["live"]
                         if dyn.get("live_title"):
                             a["live_title"] = dyn["live_title"]   # 재생 중 제목(머리 위 뱃지)
+                        if dyn.get("live") and theater.showing(cid):
+                            a["showing"] = theater.showing(cid)   # 극장 스크린: [{title, poster 번호}]
                         if dyn.get("users"):
                             a["users"] = dyn["users"]             # 접속 중인 사람 수(이름은 안 나간다)
                         if dyn.get("goto"):
@@ -1628,6 +1633,8 @@ def get_app_dynamic(cid, e):
 
     def _refresh():
         text = _probe_status_text(e)
+        if live_on:
+            theater.update(cid, st, text)                # 극장 스크린에 띄울 제목·포스터
         live_val = (_eval_live(st, text) if (live_on and text is not None) else None)
         goto_val = (_eval_goto(st, text) if (goto_on and text is not None) else None)
         # 재생 중일 때만 제목 한 줄을 뽑는다(안 켜졌으면 빈 값 — 세부 노출 방지).
@@ -2487,6 +2494,16 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 out = {"ok": True, "text": runbook.text(name)}
             self._send(200, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
+            return
+        # 극장 스크린의 포스터. 재생 중으로 확인해 등록해 둔 번호만 준다(주소는 받지 않는다).
+        if path == "/api/poster":
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(self.path).query)
+            key = (q.get("k") or [""])[0][:40]
+            where, data = _resolve_cid((q.get("id") or [""])[0])
+            kind, body = theater.peer_poster(data[0], data[1], key) if where == "peer" else theater.poster(key)
+            self._send(200 if kind else 404, body, kind or "text/plain; charset=utf-8",
+                       [("X-Content-Type-Options", "nosniff")])
             return
         if path == "/api/status":
             from urllib.parse import parse_qs, urlparse

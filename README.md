@@ -254,6 +254,21 @@ stdio 에서는 `args` 가 **명령 인자**이고, 도구 인자는 `arguments`
 "다섯 마을"(`background-villages.webp`)은 성을 가운데 두고 네 마을을 이은 배경입니다. 주민의 `"village"`
 (`castle` `office` `theater` `library` `works`)로 사는 마을을 정하고, 위쪽 단추나 마을을 눌러 확대합니다. 단추의 숫자는 일하는·멈춘 주민 수입니다.
 
+### 극장 스크린 — 재생 중인 영상의 포스터
+
+"다섯 마을"과 "일터 마을" 배경의 극장에는 흰 스크린이 있습니다. PLEX·샤이니·YM 플레이어(IPTV·텔레그램)에서 영상이 재생되면
+그 스크린에 포스터와 제목이 뜨고, 여러 편이면 8초마다 돌아갑니다. 멈추면 다시 흰 스크린이 됩니다. 따로 켤 것은 없고
+그 주민의 `status` 에 `live` 가 있으면 됩니다(`theater.py`).
+
+포스터는 서버가 대신 받아 줍니다(`GET /api/poster`). 브라우저에는 번호만 가고 Plex 토큰·원본 주소·사용자 이름은 나가지 않습니다.
+성인 보관함(`PROXMOX_VILLAGE_SHYNI_SKIP`, 기본 `🔞,성인`)은 "비공개 영상"으로만 뜹니다.
+스크린 자리는 `web/village.js` 의 `SCENES` 에 `screen`(왼쪽 위·오른쪽 위·왼쪽 아래, 마을 영역 %)으로 적습니다.
+
+### 웹 열기 단추 — `web`
+
+주민이 관리하는 웹이 있으면 apps.json 에 `"web": "https://plex.example.com"` 처럼 적습니다. 주민 창 위쪽에 [🌐 웹 열기] 단추가 생기고
+새 창으로 엽니다. `http(s)` 주소만 받습니다. 집 안 주소(192.168.… 등)를 적으면 단추에 "집 안에서만"이라고 붙습니다.
+
 ### crontab 작업 주민 — `home: "outside"` + `scripts/village-cron`
 
 crontab 작업도 주민으로 둘 수 있습니다. apps.json 에 가상 주민으로 적고, crontab 줄을 `village-cron` 으로 감쌉니다.

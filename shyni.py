@@ -35,6 +35,7 @@ NEWS_URL = os.getenv("PROXMOX_VILLAGE_SHYNI_NEWS_URL", "").strip().rstrip("/")
 NEWS_TOKEN = os.getenv("PROXMOX_VILLAGE_SHYNI_NEWS_TOKEN", "").strip()
 NEWS_ONLY = [s.strip().lower() for s in os.getenv("PROXMOX_VILLAGE_SHYNI_NEWS_ONLY", "방송중,영화>최신").split(",") if s.strip()]
 NEWS_RETRY = 30          # 못 넘긴 소식을 다시 보내기까지 초
+HIDDEN = "비공개 영상"
 BODY_MAX = 1_000_000
 MAX_SESSIONS = 50
 GRACE = 3600             # 남은 재생 시간이 지나고도 '끝' 소식이 없을 때 더 기다리는 초
@@ -44,7 +45,7 @@ USERS_SEC = 60           # 접속자 수를 다시 묻는 간격
 ONLINE_MIN = 10          # 로그인한 화면을 이 시간(분) 안에 열었으면 접속 중으로 본다
 
 _lock = threading.Lock()
-_sessions = {}           # 기기 -> {"title", "state", "until"}
+_sessions = {}           # 기기 -> {"title", "state", "until", "poster", "video"}
 _last = {"title": "", "ts": 0}
 _health = {"ts": 0, "ok": False, "version": ""}
 _users = {"ts": 0, "n": 0}
@@ -74,13 +75,29 @@ def _num(v):
 def title_of(m):
     lib = _text(m.get("librarySectionTitle")).lower()
     if not lib or any(s in lib for s in SKIP):     # 보관함을 모르면 거를 수 없어 숨긴다
-        return "비공개 영상"
+        return HIDDEN
     title, show = _text(m.get("title")), _text(m.get("grandparentTitle"), 90)
     if m.get("type") == "episode" and show:
         s, e = _num(m.get("parentIndex")), _num(m.get("index"))
         return show + (" S%d·E%d" % (s, e) if s is not None and e is not None else " " + title)[:30]
     year = _num(m.get("year"))
     return (title + (" (%d)" % year if year and m.get("type") == "movie" else "")) or "제목 없음"
+
+
+def poster_of(m):
+    """포스터 주소(회차는 작품 포스터 먼저). 제목을 숨기는 보관함이면 빈 글자"""
+    if title_of(m) == HIDDEN:
+        return ""
+    keys = ("grandparentThumb", "parentThumb", "thumb") if m.get("type") == "episode" else ("thumb",)
+    return next((m[k] for k in keys if isinstance(m.get(k), str) and m[k] and len(m[k]) <= 2000), "")
+
+
+def playing(now=None):
+    """극장 스크린에 띄울 것: 재생 중인 영상의 제목·포스터 주소, 최근 것부터"""
+    now = now or time.time()
+    with _lock:
+        return [{"title": s["title"], "poster": s["poster"]} for s in reversed(list(_sessions.values()))
+                if s["state"] == "재생 중" and s["until"] >= now and s["video"]]
 
 
 def event(d, now=None):
@@ -96,7 +113,8 @@ def event(d, now=None):
         ttl, dur = UNKNOWN_TTL, _num(m.get("duration"))
         if ev != "media.pause" and dur:
             ttl = max(0, dur - (_num(m.get("viewOffset")) or 0)) / 1000 + GRACE
-        s = {"title": title_of(m), "state": "일시정지" if ev == "media.pause" else "재생 중", "until": now + ttl}
+        s = {"title": title_of(m), "state": "일시정지" if ev == "media.pause" else "재생 중", "until": now + ttl,
+             "poster": poster_of(m), "video": m.get("type") != "track"}
         _sessions.pop(key, None)                   # 다시 넣어 가장 최근 것이 뒤로 가게
         _sessions[key] = s
         while len(_sessions) > MAX_SESSIONS:

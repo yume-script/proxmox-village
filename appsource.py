@@ -102,6 +102,17 @@ def _load_behavior(base_dir, ref):
     return d if isinstance(d, dict) else {}
 
 
+def web_url(v):
+    """주민이 관리하는 웹 주소. http(s) 이고 주소 안에 계정이 없는 것만 돌려준다"""
+    from urllib.parse import urlsplit
+    v = v.strip() if isinstance(v, str) else ""
+    try:
+        u = urlsplit(v)
+        return v if u.scheme in ("http", "https") and u.hostname and "@" not in u.netloc and len(v) <= 300 else ""
+    except ValueError:
+        return ""
+
+
 def load_apps(path):
     import json
     import os
@@ -149,6 +160,8 @@ def load_apps(path):
                      "patrol": e.get("patrol"), "guest": e.get("guest"),
                      # place:"library" — 일터가 있는 배경에서 설 앞마당(web/village.js 의 SCENES)
                      "place": e.get("place"),
+                     # web:"https://…" — 주민이 관리하는 웹. 창에 [🌐 웹 열기] 단추
+                     "web": e.get("web"),
                      # village:"castle" — 여러 마을 배경에서 사는 마을(castle office theater library works)
                      "village": e.get("village"),
                      "show_down": e.get("show_down", True),

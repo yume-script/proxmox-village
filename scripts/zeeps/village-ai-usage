@@ -1,19 +1,21 @@
 #!/usr/bin/python3
 """클로드·코덱스·제미나이의 사용량과 남은 양을 모아 CT102 data/ai_usage.json 으로 보낸다(호스트에서 10분마다, 읽기만).
 
-- 클로드: 터미널 상태 줄(claude-fallback)이 적어 둔 구독 사용률. 터미널에서 클로드를 쓸 때만 새로 적힌다.
+- 클로드: `claude -p /usage` 가 알려 주는 구독 사용률(모델을 부르지 않아 토큰을 쓰지 않는다). 실패하면 터미널 상태 줄
+  (claude-fallback)이 적어 둔 값을 쓴다. 그 값은 터미널에서 클로드를 쓸 때만 새로 적혀 낡았을 수 있다.
 - 코덱스: OpenAI 가 알려 주는 계정 사용률(코덱스 프로그램의 /status 와 같은 곳). 로그인 정보는 litellm 컨테이너 안에서만 읽고
   갱신하지 않는다(갱신 토큰은 한 번 쓰면 바뀌어, 프록시와 겹치면 로그인이 풀린다).
 - 제미나이: 구글은 남은 양을 알려 주지 않는다. LiteLLM 에 켜져 있는 키의 하루 한도(rpd)에서 태평양 시각 자정 뒤의 요청 수를 뺀다.
 
   village-ai-usage          보내기      --dry   화면에만      --test   자체 시험"""
 import datetime as dt
-import json, os, subprocess, sys, time
+import json, os, re, subprocess, sys, time
 from zoneinfo import ZoneInfo
 
 RATES = "/root/.local/state/claude-fallback/rate_limits.json"
 OUT = "/mnt/proxmox-village/data/ai_usage.json"
 CODEX = "codex"
+MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 # LiteLLM 에서 부르는 이름과 실제 모델이 다르다(gemini-free3_7 은 2026-12-28 부터 3.5 Flash-Lite). config.yaml 의 모델을 바꾸면 여기도 고친다.
 NAMES = {"gemini-free3_1": "3.1 Flash-Lite", "gemini-free3_7": "3.5 Flash-Lite", "gemini-search": "2.5 Flash-Lite(검색)"}
 # litellm 컨테이너 안에서 돈다. 토큰과 계정 정보는 출력하지 않는다.
@@ -59,6 +61,51 @@ def span(sec):
 def bar(label, used, reset, text=""):
     used = max(0.0, min(100.0, float(used)))
     return {"label": label, "used": round(used, 1), "reset": int(reset or 0), "text": text}
+
+
+def usage_reset(text, now):
+    """'Dec 29, 12:50pm (Asia/Seoul)' · '10pm (Asia/Seoul)' → 시각. 모르는 모양이면 0"""
+    m = re.match(r"(?:([A-Z][a-z]{2}) (\d+),? (?:at )?)?(\d+)(?::(\d+))?([ap]m) \(([\w/+-]+)\)", text)
+    if not m:
+        return 0
+    try:
+        base = dt.datetime.fromtimestamp(now, ZoneInfo(m[6]))
+        t = base.replace(hour=int(m[3]) % 12 + 12 * (m[5] == "pm"), minute=int(m[4] or 0), second=0, microsecond=0)
+        if m[1]:
+            t = t.replace(month=MONTHS.index(m[1]) + 1, day=int(m[2]))
+            if t < base - dt.timedelta(days=180):          # 해가 바뀐 뒤
+                t = t.replace(year=t.year + 1)
+        elif t <= base:
+            t += dt.timedelta(days=1)
+        return int(t.timestamp())
+    except (ValueError, KeyError):
+        return 0
+
+
+def parse_usage(text, now):
+    """/usage 글 → 상태 줄 파일과 같은 모양. 두 창이 다 없으면 None"""
+    out = {}
+    for key, label in (("five_hour", "Current session"), ("seven_day", "Current week (all models)")):
+        m = re.search("^" + re.escape(label) + r": (\d+(?:\.\d+)?)% used(.*)$", text, re.M)
+        if m:
+            at = re.search(r"resets (.+)$", m[2])
+            out[key] = {"used_percentage": float(m[1]), "resets_at": usage_reset(at[1], now) if at else 0}
+    return {"at": int(now), "rate_limits": out} if len(out) == 2 else None
+
+
+def live_usage(now):
+    cmd = ["/usr/bin/claude", "-p", "/usage", "--safe-mode", "--no-session-persistence", "--output-format", "json"]
+    try:
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=40, cwd="/root",
+                           env={**os.environ, "HOME": "/root"})
+        got = parse_usage(str(json.loads(r.stdout).get("result") or ""), now)
+        if got:
+            return got
+        why = "모르는 답"
+    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired) as e:
+        why = type(e).__name__
+    print("클로드 /usage 를 읽지 못해 상태 줄 기록을 씀:", why, file=sys.stderr)
+    return None
 
 
 def claude(d, now):
@@ -109,11 +156,13 @@ def gemini(limits, rows, reset, now):
 
 
 def collect(now):
-    try:
-        with open(RATES) as f:
-            rates = json.load(f)
-    except (OSError, ValueError):
-        rates = {}
+    rates = live_usage(now)
+    if not rates:
+        try:
+            with open(RATES) as f:
+                rates = json.load(f)
+        except (OSError, ValueError):
+            rates = {}
     start, reset = pacific_midnight(now)
     try:
         inside = json.loads(ct(["docker", "exec", "-i", "litellm-proxy", "python3", "-I", "-"], INSIDE))
@@ -136,6 +185,14 @@ def test():
     assert c["left"] == 46 and [x["used"] for x in c["bars"]] == [49, 54]
     c = claude({"at": 5, "rate_limits": {"five_hour": {"used_percentage": 100, "resets_at": now - 1}, "seven_day": {"used_percentage": 54.4, "resets_at": now + 99}}}, now)
     assert c["left"] == 46 and c["bars"][0]["text"] == "초기화됨" and "error" in claude({}, now)
+    seoul = lambda *a: int(dt.datetime(*a, tzinfo=ZoneInfo("Asia/Seoul")).timestamp())
+    n = seoul(2026, 12, 29, 8, 30)
+    u = parse_usage("Current session: 15% used · 39m of 5h · resets Dec 29, 12:50pm (Asia/Seoul)\n"
+                    "Current week (all models): 82% used · day 7 of 7 · resets Jan 2, 10pm (Asia/Seoul)", n)
+    assert u["rate_limits"]["five_hour"] == {"used_percentage": 15, "resets_at": seoul(2026, 12, 29, 12, 50)}, u
+    assert u["rate_limits"]["seven_day"] == {"used_percentage": 82, "resets_at": seoul(2027, 1, 2, 22)} and claude(u, n)["left"] == 18, u
+    assert usage_reset("12:10am (Asia/Seoul)", n) == seoul(2026, 12, 30, 0, 10) and usage_reset("soon", n) == 0
+    assert parse_usage("Not logged in", n) is None
     rows = [["codex", "C", 3, 1500, 2], ["gemini-free3_1", "K_04_01", 131, 10, 131], ["gemini-free3_1", "K_01_01", 7, 0, 0]]
     w = {"used_percent": 3, "limit_window_seconds": 2592000, "reset_at": now + 9}
     x = codex({"plan": "free", "rate": {"limit_reached": False, "primary_window": w, "secondary_window": None}}, rows, "", now)

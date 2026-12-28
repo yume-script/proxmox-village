@@ -348,6 +348,8 @@ def get_apps_snapshot():
                 if c and isinstance(c.get("trend"), dict) and c["trend"].get("file"):
                     a["has_trend"] = True                        # 창에 [📈 추이] 탭
                     a["cid"] = cid
+                if c and c.get("router") is True:
+                    a["has_router"] = True                       # 창에 [공유기] 탭 (원격 관리 포트 켜고 끄기)
                 if c:
                     # status.live 가 있으면 "지금 재생 중" 같은 상태를 서버가 백그라운드로
                     # 가볍게 확인해 live(true/false)만 실어 준다(머리 위 오버레이용). 세부
@@ -410,6 +412,8 @@ def get_apps_snapshot():
                 a["has_log"] = True                       # 창에 [일지]·[대응] 탭
             if WORK_URL and WORK_TOKEN and auth.ENABLED and str(a.get("role") or "").lower() == "secretary":
                 a["has_work"] = True                      # 비서 창에 [업무] 탭
+            if a.get("has_router") and not (WORK_URL and WORK_TOKEN and auth.ENABLED):
+                a.pop("has_router")
         payload["display"] = DISPLAY
         _apps_cache["ts"] = now
         _apps_cache["payload"] = payload
@@ -1804,6 +1808,22 @@ def work_order(payload=None, jid=""):
     return d
 
 
+def router_remote(payload=None):
+    """공유기 원격 관리 포트 보기(payload 없음)·켜고 끄기. 공유기 암호와 승인번호 확인은 호스트(village-work)가 맡는다."""
+    import urllib.request
+    if not (WORK_URL and WORK_TOKEN):
+        return {"ok": False, "error": "공유기 기능이 설정되지 않았어요"}
+    try:
+        req = urllib.request.Request(WORK_URL + "/router", method="GET" if payload is None else "POST",
+                                     data=None if payload is None else json.dumps(payload).encode("utf-8"),
+                                     headers={"Content-Type": "application/json", "X-Village-Token": WORK_TOKEN})
+        with urllib.request.urlopen(req, timeout=45) as r:
+            d = json.loads(r.read(65536).decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        return {"ok": False, "error": "호스트에 연결하지 못했어요. 바뀌었는지 [새로고침]으로 확인해 주세요"}
+    return d if isinstance(d, dict) else {"ok": False, "error": "잘못된 응답"}
+
+
 def work_note(name):
     """대화에 붙일 그 주민의 대응 문서와 최근 기록. 문서에 서버 주소·경로가 있어 집 안이거나 로그인한 사람과의 대화에만 쓴다."""
     return "\n\n".join(x for x in (runbook.prompt(name), daylog.prompt(name)) if x) if daylog.ENABLED else ""
@@ -2077,6 +2097,14 @@ class Handler(BaseHTTPRequestHandler):
             code, out = 401, {"ok": False, "error": "로그인이 필요합니다"}
         else:
             code, out = 200, work_order(payload, jid)
+        self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
+
+    def _router(self, payload=None):
+        """공유기 원격 관리 포트 — 집 안에서 왔더라도 로그인한 사람만."""
+        if not auth.ENABLED or not self._user():
+            code, out = 401, {"ok": False, "error": "로그인이 필요합니다"}
+        else:
+            code, out = 200, router_remote(payload)
         self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
 
     def _direct_lan(self):
@@ -2353,6 +2381,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._work({k: d[k] for k in ("id", "text", "approve", "reject", "pin", "stop", "delete") if k in d})
             return
+        if path == "/api/router":
+            d, err = self._read_json_body(1024)
+            if err or not (self.headers.get("Content-Type") or "").lower().startswith("application/json") or not isinstance(d.get("on"), bool):
+                self._send(400, json.dumps({"ok": False, "error": err or "bad request"}), "application/json; charset=utf-8")
+                return
+            self._router({"on": d["on"], "pin": str(d.get("pin") or "")[:64]})
+            return
         # 비서 중계 — body {to, text}. 비서가 대상 주민에게 가서 묻고 답을 받아 온다.
         #   to: 주민 cid(a#/r#/p#) 또는 표시 이름. 디스코드 봇 등 외부에서 이 하나만
         #   부르면, 답(reply)을 돌려주고 마을엔 '비서→대상' 전달 연출을 남긴다.
@@ -2464,6 +2499,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/work":
             from urllib.parse import parse_qs, urlparse
             self._work(jid=(parse_qs(urlparse(self.path).query).get("id") or [""])[0])
+            return
+        if path == "/api/router":
+            self._router()
             return
         if path == "/api/scan":
             from urllib.parse import parse_qs, urlparse

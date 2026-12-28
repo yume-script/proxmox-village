@@ -727,6 +727,7 @@ function buildResidents(top, appsData) {
       _busyNote: (typeof a.busy_note === "string") ? a.busy_note : "",   // 지금 하는 일(예: 스캔 중 · 약 31%)
       _hasTrend: !!a.has_trend,                           // 창에 [추이] 탭 (기록관)
       _hasWork: !!a.has_work,                             // 비서 창에 [업무] 탭
+      _hasRouter: !!a.has_router,                         // 문지기 창에 [공유기] 탭
       _hasLog: !!a.has_log,                               // 창에 [대응]·[일지] 탭
       _hasScan: !!a.has_scan,                             // 창에 [스캔] 탭 (Plex·샤이니)
       _canRun: !!a.can_run,                               // 크론 주민: 프로필에 [수동 실행] 버튼
@@ -2996,7 +2997,7 @@ function openResident(v) {
   const hasStatus = u._hasStatus && u._cid != null;
   const hasScan = u._hasScan && u._cid != null;
   const hasTrend = u._hasTrend && u._cid != null;
-  const hasLog = !!u._hasLog, hasWork = !!u._hasWork;
+  const hasLog = !!u._hasLog, hasWork = !!u._hasWork, hasRouter = !!u._hasRouter;
   const tab = (pane, icon, name) => `<button class="ptab ptab-${pane}${pane === "profile" ? " active" : ""}" type="button" role="tab" id="tab-${pane}" aria-controls="pane-${pane}" data-pane="${pane}" aria-selected="${pane === "profile"}"><span class="pt-ic" aria-hidden="true">${icon}</span><span>${name}</span></button>`;
   panelBody.innerHTML =
     `<div class="pcard" id="phead">${panelHeadHtml(u)}</div>
@@ -3006,6 +3007,7 @@ function openResident(v) {
        ${hasStatus ? (u._statusKind === "mcp" ? tab("status", "🔌", "MCP") : tab("status", "📡", "상태")) : ""}
        ${hasScan ? tab("scan", "🔎", "스캔") : ""}
        ${hasTrend ? tab("trend", "📈", "추이") : ""}
+       ${hasRouter ? tab("router", "📶", "공유기") : ""}
        ${hasLog ? tab("log", "📓", "일지") + tab("guide", "🧰", "대응") : ""}
        ${hasChat ? tab("chat", "💬", "대화") : ""}
        ${hasBonds ? tab("bonds", "💗", "친밀도") : ""}
@@ -3014,6 +3016,7 @@ function openResident(v) {
        ${hasStatus ? `<div class="ppane" id="pane-status" role="tabpanel" aria-labelledby="tab-status" hidden></div>` : ""}
        ${hasScan ? `<div class="ppane" id="pane-scan" role="tabpanel" aria-labelledby="tab-scan" hidden></div>` : ""}
        ${hasTrend ? `<div class="ppane" id="pane-trend" role="tabpanel" aria-labelledby="tab-trend" hidden></div>` : ""}
+       ${hasRouter ? `<div class="ppane" id="pane-router" role="tabpanel" aria-labelledby="tab-router" hidden></div>` : ""}
        ${hasLog ? `<div class="ppane" id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden></div><div class="ppane" id="pane-guide" role="tabpanel" aria-labelledby="tab-guide" hidden></div>` : ""}
        ${hasWork ? `<div class="ppane" id="pane-work" role="tabpanel" aria-labelledby="tab-work" hidden></div>` : ""}
        ${hasChat ? `<div class="ppane" id="pane-chat" role="tabpanel" aria-labelledby="tab-chat" hidden></div>` : ""}
@@ -3026,6 +3029,7 @@ function openResident(v) {
   wirePanelTabs();
   if (hasLog) wireLogTabs(u);
   if (hasWork) wireWorkTab();
+  if (hasRouter) wireRouterTab();
   panel.hidden = false;
   positionPanel(v);
 }
@@ -3073,6 +3077,48 @@ function wireLogTabs(u) {
   };
   document.getElementById("tab-log").addEventListener("click", () => loadLog());
   document.getElementById("tab-guide").addEventListener("click", loadGuide);
+}
+
+// 문지기 [공유기] 탭: 공유기 원격 관리 포트를 보고, 승인번호를 넣어 켜고 끈다. 탭을 누를 때 새로 읽는다.
+function wireRouterTab() {
+  const pane = document.getElementById("pane-router");
+  let busy = false;
+  const draw = (d, err) => {
+    const known = d && d.ok;
+    pane.innerHTML = `<div class="pc-head pc-head-row"><span>📶 공유기 원격 관리</span><button class="ps-refresh" type="button">새로고침</button></div>`
+      + (known ? `<p class="rt-state ${d.on ? "on" : ""}">${d.on ? "🔓 켜짐" : "🔒 꺼짐"} · ${d.https ? `HTTPS ${esc(d.https_port)}` : `포트 ${esc(d.port)}`}</p>
+        <p class="wk-dim">${d.on ? "집 밖 누구나 공유기 로그인 화면을 열 수 있어요. 다 쓰면 꺼 주세요." : "집 밖에서는 공유기 관리 화면을 열 수 없어요."}</p>
+        <form class="wk-pin"><input class="pc-input" type="password" inputmode="numeric" autocomplete="off" placeholder="승인번호" aria-label="승인번호"><button class="pc-send" type="submit">${d.on ? "끄기" : "켜기"}</button></form>` : "")
+      + `<p class="wk-err" role="alert"${err ? "" : " hidden"}>⚠ ${esc(err || "")}</p>`;
+    pane.querySelector(".ps-refresh").addEventListener("click", load);
+    const form = pane.querySelector("form");
+    if (form) form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const pin = form.querySelector("input").value;
+      if (!pin || busy) return;
+      if (!d.on && !confirm("공유기 관리 화면을 인터넷에 열까요? 암호화되지 않은 접속이라 꼭 필요할 때만 켜세요.")) return;
+      call({ on: !d.on, pin }, d);
+    });
+    repositionOpenPanel();
+  };
+  const call = async (payload, before) => {
+    if (busy) return;
+    busy = true;
+    for (const x of pane.querySelectorAll("button, input")) x.disabled = true;
+    if (payload) pane.querySelector(".pc-send").textContent = "바꾸는 중…";
+    else pane.innerHTML = `<p class="log-msg">공유기에 물어보는 중…</p>`;
+    let d;
+    try {
+      const r = await fetch("/api/router", payload
+        ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : { cache: "no-store" });
+      d = await r.json();
+    } catch (e) { d = { ok: false, error: "연결 실패" }; }
+    busy = false;
+    if (!pane.isConnected) return;
+    if (d.ok) draw(d); else draw(before, d.error || "불러오지 못했어요");
+  };
+  const load = () => call();
+  document.getElementById("tab-router").addEventListener("click", load);
 }
 
 // 비서 [업무] 탭: 일을 시키면 클로드가 나눠 맡기고 검토해 돌려준다. 운영을 바꾸는 일은 여기서 승인번호를 넣어야 실행된다.
@@ -3204,7 +3250,7 @@ function wirePanelTabs() {
       x.classList.toggle("active", x === t);
       x.setAttribute("aria-selected", x === t ? "true" : "false");
     }
-    for (const name of ["profile", "status", "scan", "trend", "log", "guide", "work", "chat", "bonds"]) {
+    for (const name of ["profile", "status", "scan", "trend", "router", "log", "guide", "work", "chat", "bonds"]) {
       const el = document.getElementById("pane-" + name);
       if (el) el.hidden = pane !== name;
     }

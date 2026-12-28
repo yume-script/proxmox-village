@@ -335,6 +335,7 @@ village-guard release <번호>  # 잘못 잡음: 다시 움직이고 막은 주�
 
 - **등대지기**: 집 밖(구글 앱스 스크립트 감시자의 웹앱)이 본 서버 상태. 꺼졌을 때의 알림은 바깥 스크립트가 바로 보내고, 마을은 복구 뒤 끊긴 시간과 바깥 감시 자체가 멈췄는지를 알립니다. 주소는 `/etc/village-lighthouse.env` 의 `LIGHTHOUSE_URL`(권한 600).
 - **문지기**: Nginx Proxy Manager 의 인증서 만료일(14일 남으면 알림)과 10분 동안의 접속·서버 오류(30건 이상이면서 20% 이상이면 알림).
+- **공유기 원격 관리 포트**: 문지기 항목에 `"router": true` 를 적으면 창에 [공유기] 탭이 생깁니다. ipTIME(새 화면, 펌웨어 15.x)의 원격 관리 포트를 보고, 승인번호를 넣어 켜고 끕니다. 비서의 [업무]와 같은 호스트 서비스(`village-work`)·로그인·승인번호·잠금을 씁니다. 설치: `scripts/iptime_remote.py` 를 `village-work.py` 옆에 복사하고, 호스트 `/root/.config/iptime-login`(권한 600)의 첫 줄에 공유기 아이디, 둘째 줄에 암호를 적습니다. 암호는 마을로 보내지 않습니다. 터미널에서는 `iptime_remote.py status|on|off`.
 - **추이 기록**(`village-recorder`, 따로 주민은 없음): CPU 온도·열 제한·CPU·메모리·경보 단계를 14일 보관. 마을 의사처럼 보여 줄 주민의 설정에 `"trend": {"file": "/…/data/trend.json"}` 을 넣으면 창에 [추이] 탭이 생깁니다(`/api/trend`). 온도는 호스트의 마을 의사(`village-doctor`)가 잰 값을 씁니다.
 - **AI 사용량**(`village-ai-usage`): 클로드 구독, 코덱스 계정, 제미나이 무료 키의 사용량과 남은 양을 `data/ai_usage.json` 에 씁니다. 파일이 있으면 화면 위쪽에 [🔋 API 잔량] 버튼이 생기고, 누르면 남은 양과 초기화 시각이 보입니다(`/api/ai-usage`).
 - 설치: 스크립트를 `/usr/local/sbin/`, `.service`·`.timer` 를 `/etc/systemd/system/` 에 복사하고 `systemctl enable --now <이름>.timer`. 확인만 할 때는 `--dry`.

@@ -235,6 +235,8 @@ body {
 .wk-pin .pc-input { flex: 1 1 110px; }
 .wk-no { padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--ink); font-size: 13px; cursor: pointer; }
 .wk-err { margin: 0 0 8px; color: #ff9d94; font-size: 13px; }
+.rt-state { margin: 8px 0 4px; font-size: 16px; font-weight: 700; }
+.rt-state.on { color: #ffb86b; }
 .wk-form { display: flex; gap: 6px; align-items: flex-end; }
 .wk-form textarea { resize: vertical; font-family: inherit; line-height: 1.45; }
 /* MCP(상태) 탭: 탭 하나를 다 쓰니 구분선 없이 더 길게 보여 준다 */

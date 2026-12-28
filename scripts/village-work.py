@@ -42,6 +42,12 @@ _l = importlib.machinery.SourceFileLoader("claude_bridge", _p)
 cb = importlib.util.module_from_spec(importlib.util.spec_from_loader("claude_bridge", _l))
 _l.exec_module(cb)
 Bad, redact = cb.Bad, cb.redact
+try:                                # 공유기 원격 관리(문지기 창 [공유기] 탭). 없으면 그 기능만 꺼진다
+    _r = importlib.machinery.SourceFileLoader("iptime_remote", os.path.join(os.path.dirname(_p), "iptime_remote.py"))
+    ip = importlib.util.module_from_spec(importlib.util.spec_from_loader("iptime_remote", _r))
+    _r.exec_module(ip)
+except FileNotFoundError:
+    ip = None
 
 E = os.environ.get
 STATE = E("VILLAGE_WORK_STATE", "/var/lib/village-work")
@@ -703,6 +709,54 @@ def push(j, text):
         j["state"] = "queued"
 
 
+def pin_ok(d, pin):
+    """승인번호 확인(store() 안에서). 틀린 횟수는 업무 승인과 공유기 조작이 함께 센다."""
+    lock = d["pin"]
+    if time.time() < lock["until"]:
+        raise Bad(f"승인번호를 여러 번 틀려 잠겼습니다. {int((lock['until'] - time.time()) / 60) + 1}분 뒤에 다시 해 주세요")
+    with open(PIN_FILE, encoding="utf-8") as f:
+        want = f.read().strip()
+    if len(want) >= 6 and hmac.compare_digest(want.encode(), str(pin or "").strip().encode()):
+        lock["fails"] = 0
+        return True
+    lock["fails"] += 1
+    if lock["fails"] >= PIN_FAILS:
+        lock.update(fails=0, until=time.time() + PIN_LOCK)
+        threading.Thread(target=cb.tell, args=("업무 승인번호가 다섯 번 틀려 30분 동안 잠갔어요. 본인이 아니면 마을 비밀번호를 바꾸세요.", "🚨")).start()
+    return False
+
+
+def router(payload=None):
+    """문지기 창 [공유기] 탭: 원격 관리 포트 보기(payload 없음), 켜고 끄기({"on": bool, "pin": …})."""
+    if not ip:
+        raise Bad("공유기 기능이 설치되지 않았어요")
+    try:
+        if payload is None:
+            return ip.status()
+        on = payload.get("on")
+        if not isinstance(on, bool):
+            raise Bad("잘못된 요청")
+        with store() as d:
+            good = pin_ok(d, payload.get("pin"))
+        word = "켜기" if on else "끄기"
+        if not good:
+            audit(f"공유기 원격 관리 {word}: 승인번호 틀림")
+            raise Bad("승인번호가 맞지 않습니다")
+        audit(f"공유기 원격 관리 {word} 시작")
+        try:
+            v = ip.switch(on)
+        except ip.RouterError as e:
+            audit(f"공유기 원격 관리 {word} 실패: {e}")
+            raise
+        audit(f"공유기 원격 관리 {word} 성공: 포트 {v['port']}, 바뀜 {v['changed']}")
+        if v["changed"]:
+            text = f"공유기 원격 관리 포트({v['port']})를 " + ("열었어요. 다 쓰면 꼭 꺼 주세요." if on else "닫았어요.")
+            threading.Thread(target=cb.tell, args=(text, "🔓" if on else "🔒"), daemon=True).start()
+        return v
+    except ip.RouterError as e:
+        raise Bad(str(e)) from None
+
+
 def decide(jid, pid, ok, pin=""):
     with store() as d:
         j = job_of(d, jid)
@@ -715,19 +769,8 @@ def decide(jid, pid, ok, pin=""):
             if not any(x["state"] == "pending" for x in j["proposals"]):
                 push(j, f"[주인이 승인 요청 {p['id']}번 '{p['title']}'을(를) 거절했다. 실행하지 않았다. 남은 일을 정리해 짧게 보고한다]")
         else:
-            lock = d["pin"]
-            if time.time() < lock["until"]:
-                raise Bad(f"승인번호를 여러 번 틀려 잠겼습니다. {int((lock['until'] - time.time()) / 60) + 1}분 뒤에 다시 해 주세요")
-            with open(PIN_FILE, encoding="utf-8") as f:
-                want = f.read().strip()
-            if len(want) < 6 or not hmac.compare_digest(want.encode(), str(pin or "").strip().encode()):
-                lock["fails"] += 1
-                if lock["fails"] >= PIN_FAILS:
-                    lock.update(fails=0, until=time.time() + PIN_LOCK)
-                    threading.Thread(target=cb.tell, args=("업무 승인번호가 다섯 번 틀려 30분 동안 잠갔어요. 본인이 아니면 마을 비밀번호를 바꾸세요.", "🚨")).start()
-                bad = True
-            else:
-                bad, lock["fails"] = False, 0
+            bad = not pin_ok(d, pin)
+            if not bad:
                 p["state"] = "running"
                 say(j, "note", f"승인 {p['id']}번 실행: {p['title']}")
                 threading.Thread(target=execute, args=(jid, dict(p)), daemon=True).start()
@@ -814,6 +857,8 @@ class Handler(cb.Handler):
                     n = {s: sum(j["state"] == s for j in d["jobs"]) for s in ("running", "queued", "waiting")}
                 self._send(200, {"active": n["running"] > 0, "하는 중": n["running"], "기다리는 업무": n["queued"], "승인 기다림": n["waiting"]})
         elif self._ok():
+            if u.path == "/router":
+                return self._try(router)
             jid = (urllib.parse.parse_qs(u.query).get("id") or [None])[0]
             self._try(lambda: view(jid)) if u.path == "/jobs" else self._send(404, {"ok": False, "error": "not found"})
 
@@ -825,6 +870,8 @@ class Handler(cb.Handler):
             d = json.loads(self.rfile.read(n)) if 0 < n <= 65536 else None
         except ValueError:
             d = None
+        if self.path == "/router" and isinstance(d, dict):
+            return self._try(lambda: router(d))
         if self.path != "/jobs" or not isinstance(d, dict):
             return self._send(400, {"ok": False, "error": "잘못된 요청"})
         jid = d.get("id")

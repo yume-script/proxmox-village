@@ -43,9 +43,11 @@ MEM5 = _f("PROXMOX_VILLAGE_STAGE_MEM5", 10)
 MEMOK = _f("PROXMOX_VILLAGE_STAGE_MEMOK", 20)
 MEMFULL5 = _f("PROXMOX_VILLAGE_STAGE_MEMFULL5", 5)
 SWAP5 = _f("PROXMOX_VILLAGE_STAGE_SWAP5", 4096)
-# 스왑에는 예전에 밀려난 내용이 그대로 남는다. 많이 쓰였어도 남은 메모리가 이만큼 있고 압력이 없으면 비상이 아니다.
+# 스왑에는 예전에 밀려난 내용이 그대로 남는다. 많이 쓰였어도 남은 메모리가 이만큼 있으면 비상이 아니다.
+# (2026-12-30: 매시 20분 Plex DB 백업의 짧은 압력 1~5% 때문에 메모리가 절반 넘게 남았는데 5단계가 됐다)
 SWAPMEM = _f("PROXMOX_VILLAGE_STAGE_SWAPMEM", 25)
-SWAPFULL = _f("PROXMOX_VILLAGE_STAGE_SWAPFULL", 1)
+# 남은 메모리가 넉넉해도 압력이 MEMFULL5 이상으로 이만큼(분) 이어지면 비상 (CT 하나가 제 한도에 걸린 경우)
+FULL_MIN = _f("PROXMOX_VILLAGE_STAGE_FULL_MIN", 3)
 DOWN_MIN = _f("PROXMOX_VILLAGE_STAGE_DOWN_MIN", 10)
 STUCK_MIN = _f("PROXMOX_VILLAGE_STAGE_STUCK_MIN", 15)
 
@@ -94,11 +96,12 @@ def parse_probe(text: str) -> dict | None:
     }
 
 def mem_emergency(m: dict) -> bool:
-    """메모리 비상(5단계)인가: 남은 메모리가 바닥이거나, 압력이 높거나, 스왑이 많으면서 실제로 모자랄 때."""
-    avail, full = m["mem_avail_pct"], m["mem_full"]
-    if (avail is not None and avail < MEM5) or full >= MEMFULL5:
+    """메모리 비상(5단계)인가: 남은 메모리가 바닥이거나, 넉넉하지 않은데(SWAPMEM 미만) 압력·스왑이 높을 때.
+    메모리가 넉넉할 때의 압력은 잠깐이면 비상이 아니다(Ladder 가 FULL_MIN 분 이어지는지 본다)."""
+    avail = m["mem_avail_pct"]
+    if avail is not None and avail < MEM5:
         return True
-    return (m["swap_used_mb"] or 0) >= SWAP5 and (avail is None or avail < SWAPMEM or full >= SWAPFULL)
+    return (avail is None or avail < SWAPMEM) and (m["mem_full"] >= MEMFULL5 or (m["swap_used_mb"] or 0) >= SWAP5)
 
 class Ladder:
     def __init__(self):
@@ -106,6 +109,7 @@ class Ladder:
         self.stage_since = 0.0
         self.below_since = None
         self.samples = []
+        self.full_since = None  # 메모리 압력이 MEMFULL5 이상이 된 시각
         self.heat = []          # [(시각, 열 제한 누적 ms)]
         self.cool = False       # True 면 느슨한 규칙. 모르면 False
 
@@ -151,7 +155,7 @@ class Ladder:
         io = m["psi_io"]
         c3, c5 = self.avg(now, 3), self.avg(now, 5)
         
-        if mem_emergency(m):
+        if mem_emergency(m) or (self.full_since is not None and now - self.full_since >= FULL_MIN * 60):
             return 5, (f"메모리 비상 - 남은 메모리 {m['mem_avail_pct']}% · 메모리 압력 {m['mem_full']}% · "
                        f"스왑 {m['swap_used_mb'] or 0}MB")
         why = f"CPU 3분 {c3:.0f}% · 5분 {c5:.0f}% · CPU 압력 {pc:.0f}% · IO 압력 {m['psi_io']:.0f}%"
@@ -181,6 +185,8 @@ class Ladder:
     def update(self, m: dict, now: float) -> dict:
         self.samples = [(t, c) for t, c in self.samples if t >= now - 600] + [(now, m["cpu"])]
         self.update_heat(m.get("throttle_ms"), now)
+        if m["mem_full"] < MEMFULL5: self.full_since = None
+        elif self.full_since is None: self.full_since = now
         w, why = self.want(m, now)
         prev = self.stage
         changed = False
@@ -202,7 +208,7 @@ class Ladder:
                 self.stage, self.stage_since, self.below_since, changed = to, now, now, True
         else: self.below_since = None
         
-        return {"stage": self.stage, "prev": prev, "changed": changed, "reason": why, "metrics": m, "avg3": self.avg(now, 3), "avg5": self.avg(now, 5)}
+        return {"stage": self.stage, "want": w, "prev": prev, "changed": changed, "reason": why, "metrics": m, "avg3": self.avg(now, 3), "avg5": self.avg(now, 5)}
 
     def set_stage(self, n: int, now: float):
         self.stage, self.stage_since, self.below_since = n, now, None
@@ -230,8 +236,11 @@ if __name__ == "__main__":
     base = {"cpu": 10, "mem_avail_pct": 72.5, "swap_used_mb": 4252, "psi_cpu": 0, "psi_io": 0, "mem_full": 0}
     assert not mem_emergency(base)                                   # 2026-12-24: 메모리는 넉넉한데 스왑만 남아 있던 때
     assert mem_emergency({**base, "mem_avail_pct": 20})              # 스왑도 많고 메모리도 모자람
-    assert mem_emergency({**base, "mem_full": 1.5})                  # 스왑이 많고 실제로 기다림이 생김
-    assert mem_emergency({**base, "swap_used_mb": 0, "mem_avail_pct": 9}) and mem_emergency({**base, "swap_used_mb": 0, "mem_full": 6})
+    assert not mem_emergency({**base, "mem_full": 5.39, "mem_avail_pct": 59.6})      # 2026-12-28 03:21: DB 백업 때문
+    assert mem_emergency({**base, "mem_full": 6, "swap_used_mb": 0, "mem_avail_pct": 20})
+    f = Ladder(); press = {**base, "mem_full": 6}
+    assert [f.update(x, i * 60)["stage"] for i, x in enumerate([press, press, base, press, press, press, press])] == [0, 0, 0, 0, 0, 0, 5]
+    assert mem_emergency({**base, "swap_used_mb": 0, "mem_avail_pct": 9})
     assert mem_emergency({**base, "mem_avail_pct": None})            # 메모리를 못 읽으면 안전하게 비상으로
     s5 = Ladder(); s5.set_stage(5, 0)                                # 스왑이 남아 있어도 10분 뒤 4단계로 내려온다
     for i in range(1, 13): s5.update(base, i * 60)

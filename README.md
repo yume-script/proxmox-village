@@ -668,7 +668,7 @@ PROXMOX_VILLAGE_TOP_CMD="cat sample_top.txt" python3 run.py
 > | 2 | 양보 | CPU 3분 75%↑, CPU 압력 20%↑, IO 압력 60%↑ | 검사 중단·1단계 타이머 건너뜀, 업로드 2M |
 > | 3 | 늦춤 | CPU 5분 85%↑, CPU 압력 30%↑ | 배경 작업 1코어 |
 > | 4 | 새 작업 멈춤 | CPU 5분 95%↑, CPU 압력 50%↑, 3단계로 15분 | 업로드 512k, 배경 작업 반 코어, tgup 새 올리기 안 함 |
-> | 5 | 메모리 비상 | 남은 메모리 10%↓, 메모리 압력(full) 5%↑, 스왑 4GB↑(남은 메모리 25%↓ 이거나 압력 1%↑ 일 때만) | 폐지줍기·크롬 종료, tgup 멈춤 (5 미만이 되면 다시 켬) |
+> | 5 | 메모리 비상 | 남은 메모리 10%↓, 25%↓ 이면서 메모리 압력(full) 5%↑ 또는 스왑 4GB↑, 압력 5%↑ 가 3분 이어짐 | 폐지줍기·크롬 종료, tgup 멈춤 (5 미만이 되면 다시 켬) |
 >
 > **영상 재생이 먼저다.** 위 1~4단계 조건은 재생 여부를 모를 때만 쓴다. CT105 의 `village-playback` 서비스(`scripts/plex01/`)가
 > Plex·YM 플레이어·샤이니의 재생 수를 5초마다 재서 `/run/village/playing` 에 적고, 호스트 `probe` 가 읽는다.
@@ -689,6 +689,7 @@ PROXMOX_VILLAGE_TOP_CMD="cat sample_top.txt" python3 run.py
 >
 > 올릴 땐 바로, 내릴 땐 아래 조건이 10분 이어질 때마다 한 칸씩. 5단계는 남은 메모리 20% 이상이 10분 이어져야 4로.
 > LLM 회의는 단계가 바뀔 때 설명만 쓴다. 문턱: `PROXMOX_VILLAGE_STAGE_*` (stages.py 맨 위). 예전처럼 LLM 이 고르게 하려면 `PROXMOX_VILLAGE_OPS_RULES=0`.
+> 1분마다 잰 숫자와 단계는 `data/stage-log/날짜.csv` 에 30일 보관한다(제한이 필요했는지 따져 볼 자료).
 > 마을이 15분 넘게 단계를 안 보내면 호스트 `village-expire.timer` 가 배경 작업 제한을 푼다.
 >
 > **Plex ↔ 샤이니 싱크.** 같은 곳의 `plex-shyni-sync` 는 두 서버의 영상 목록을 비교해 한쪽에만 있는 새 영상의 폴더를 다른 쪽에 부분 스캔시킨다(추가만, 지우지 않음).

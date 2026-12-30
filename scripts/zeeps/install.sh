@@ -12,7 +12,7 @@ UNITS=(
   "clamav-deep-scan.service:2:CPUWeight=10|CPUQuota=60%|MemoryHigh=1500M|MemoryMax=2200M|RuntimeMaxSec=7200"
   "clamav-freshclam-local.service:2:CPUWeight=10"
   "malware-feed-update.service:2:CPUWeight=10"
-  "malware-watch.service:2:CPUWeight=20"
+  "malware-watch.service:4:CPUWeight=20"
   "apt-daily.service:1:"
   "apt-daily-upgrade.service:1:"
   "pve-daily-update.service:2:"

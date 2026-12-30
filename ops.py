@@ -269,6 +269,31 @@ def _probe() -> dict | None:
     return stages.parse_probe(str(out or "")) if ok else None
 
 
+STAGE_LOG_DAYS = 30
+STAGE_LOG_COLS = ("cpu", "psi_cpu", "psi_io", "mem_avail_pct", "mem_full", "swap_used_mb", "playing", "psi_play")
+
+
+def _stage_log(m: dict, r: dict, lad, now: float) -> None:
+    """1분마다 한 줄씩 data/stage-log/날짜.csv 에 숫자만 남긴다 - 제한이 정말 필요했는지 나중에 따져 보려고."""
+    try:
+        d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "stage-log")
+        path = os.path.join(d, time.strftime("%Y-%m-%d", time.localtime(now)) + ".csv")
+        new = not os.path.exists(path)
+        if new:
+            os.makedirs(d, exist_ok=True)
+            for old in sorted(f for f in os.listdir(d) if f.endswith(".csv"))[:-(STAGE_LOG_DAYS - 1)]:
+                os.remove(os.path.join(d, old))
+        heat = lad.heat_pct(now, 3)
+        row = [time.strftime("%H:%M:%S", time.localtime(now)), r["stage"], r["want"], int(lad.cool),
+               "" if heat is None else round(heat, 1)] + ["" if m.get(k) is None else m[k] for k in STAGE_LOG_COLS]
+        with open(path, "a", encoding="utf-8") as f:
+            if new:
+                f.write(",".join(("time", "stage", "want", "cool", "heat") + STAGE_LOG_COLS) + "\n")
+            f.write(",".join(map(str, row)) + "\n")
+    except OSError as e:
+        print(f"[ops] 단계 기록 실패: {type(e).__name__}")
+
+
 def _tick_rules(force: bool = False) -> dict | None:
     """규칙으로 단계를 정한다. 바뀌면 호스트에 보내고, 회의(LLM)는 그 결정을 설명만 한다."""
     global _slow_active, _last_council
@@ -279,6 +304,7 @@ def _tick_rules(force: bool = False) -> dict | None:
     now = time.time()
     r = lad.update(m, now)
     st = r["stage"]
+    _stage_log(m, r, lad, now)
     with _lock:
         _state.update(stage=("경보" if st >= 3 else ("주의" if st >= 1 else "평온")),
                       host_percent=m.get("cpu"), at=now, control=CONTROL, enabled=ENABLED,

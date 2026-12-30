@@ -23,7 +23,7 @@
 #   0단계      : CPUQuota 60% (드롭인 기본값)
 #   1단계 이상 : 방역관 CPUQuota 25%, CPUWeight 5 (런타임 - 재부팅/0단계면 원래대로)
 #   2단계 이상 : 돌고 있는 정기 스캔(risk/deep) 중단 - 다음 타이머 때 게이트(village-gate.sh)가 단계를 보고 다시 판단
-#   malware-watch(실시간 탐지)는 멈추지 않는다 (게이트가 3단계 이상에서만 건너뜀).
+#   malware-watch(실시간 탐지)는 멈추지 않는다 (게이트가 5단계에서만 건너뜀).
 # 업로드(village-mover, 스테이징 -> 드라이브) 속도 (돌고 있을 때, 그 rclone copy의 rc 127.0.0.1:MOVER_RC_PORT로):
 #   0~1단계    : 원래 시간표 (staging.conf BWLIMIT, 기본 08~01시 5M · 01~08시 제한 없음)
 #   2~3단계    : MOVER_SLOW (기본 2M)      4단계 이상 : MOVER_SLOWER (기본 512k)

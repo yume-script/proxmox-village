@@ -3,6 +3,7 @@
 # authorized_keys에 command="/usr/local/sbin/village-ctl.sh" 로 고정해서, 봇 키로는 아래 것들 말고 아무것도 못 한다.
 #   probe      : 부하 측정값 출력 (/proc/stat 두 번, meminfo, PSI, rclone 마운트 서비스의 cgroup 압박) - 읽기만
 #                "playing N" : CT105 village-playback 이 잰 재생 수 (60초 넘게 안 바뀌었으면 안 냄 = 모름)
+#                "throttle_ms N" : 부팅 뒤 CPU 가 열 때문에 느려진 누적 시간
 #                "play_<서비스>" : 재생 서비스가 CPU 를 기다린 비율
 #   top        : 호스트 전체에서 CPU를 쓰는 곳 - 게스트(CT/VM)별 합계와 상위 프로세스 (1초 측정, 읽기만)
 #                프로세스는 이름(comm)만 낸다 - 명령줄에는 토큰·비밀번호가 들어 있을 수 있어서.
@@ -54,6 +55,9 @@ probe() {
   head -1 /proc/stat; sleep 1; head -1 /proc/stat
   grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo
   for r in cpu io memory; do printf 'psi_%s ' "$r"; head -1 /proc/pressure/$r 2>/dev/null || echo; done
+  # 부팅 뒤 CPU 가 열 때문에 느려진 누적 시간(ms). 없는 장비면 줄을 안 냄 = 모름
+  local th; th=$(cat /sys/devices/system/cpu/cpu0/thermal_throttle/package_throttle_total_time_ms 2>/dev/null)
+  [[ "$th" =~ ^[0-9]+$ ]] && echo "throttle_ms $th"
   printf 'psi_memory_full '; sed -n 2p /proc/pressure/memory 2>/dev/null || echo
   local u cg d
   for u in $RCLONE_UNITS; do

@@ -6,6 +6,8 @@
 - 영상을 보는 중이면(probe 의 playing, CT105 village-playback 이 잰다) 바로 3단계로 배경 작업을 늦추고, 재생 서비스가
   CPU 를 기다리면 4단계. 아무도 안 보면 CPU 가 꽉 차도 1단계까지만(배경 작업이 남는 힘을 다 쓴다).
   재생 여부를 모르면 CPU·압력 숫자로만 정하는 예전 규칙을 쓴다. 메모리 비상은 언제나 5단계.
+- CPU 가 열 때문에 느려진 시간(probe 의 throttle_ms)이 COOL_MIN 분 동안 없으면 느슨한 규칙을 쓴다(want_cool).
+  열 제한이 보이거나 값을 모르면 위의 규칙 그대로.
 - 문턱은 PROXMOX_VILLAGE_STAGE_* 환경 변수로 바꾼다 (README '자율 운영' 절).
 """
 from __future__ import annotations
@@ -31,6 +33,12 @@ IO1 = _f("PROXMOX_VILLAGE_STAGE_IO1", 30)
 IO2 = _f("PROXMOX_VILLAGE_STAGE_IO2", 60)
 # 보는 중일 때: 재생 서비스(Plex·YM 플레이어)가 CPU 를 기다린 비율이 이만큼이면 4단계
 PLAY4 = _f("PROXMOX_VILLAGE_STAGE_PLAY4", 20)
+# 열 제한이 없을 때(느슨한 규칙): 재생 쪽 CPU 대기가 이만큼이면 3단계 (PLAY4 이상은 4단계)
+PLAY3 = _f("PROXMOX_VILLAGE_STAGE_PLAY3", 10)
+# 열 때문에 느려진 시간의 비율(%): 최근 3분이 HEAT_ON 이상이면 더움, COOL_MIN 분 내내 HEAT_OFF 미만이어야 다시 시원함
+HEAT_ON = _f("PROXMOX_VILLAGE_STAGE_HEAT_ON", 5)
+HEAT_OFF = _f("PROXMOX_VILLAGE_STAGE_HEAT_OFF", 1)
+COOL_MIN = _f("PROXMOX_VILLAGE_STAGE_COOL_MIN", 15)
 MEM5 = _f("PROXMOX_VILLAGE_STAGE_MEM5", 10)
 MEMOK = _f("PROXMOX_VILLAGE_STAGE_MEMOK", 20)
 MEMFULL5 = _f("PROXMOX_VILLAGE_STAGE_MEMFULL5", 5)
@@ -72,7 +80,9 @@ def parse_probe(text: str) -> dict | None:
         return float(m.group(1)) if m else 0.0
 
     playing = re.search(r"^playing (\d+)$", text, re.M)
+    thr = re.search(r"^throttle_ms (\d+)$", text, re.M)
     return {
+        "throttle_ms": int(thr.group(1)) if thr else None,          # 부팅 뒤 열 제한 누적 시간, None = 모름
         "playing": int(playing.group(1)) if playing else None,      # None = 모름
         "psi_play": max([float(x) for x in re.findall(r"^play_\S+ some [^\n]*?avg60=([\d.]+)", text, re.M)] or [0.0]),
         "cpu": cpu_pct,
@@ -96,11 +106,44 @@ class Ladder:
         self.stage_since = 0.0
         self.below_since = None
         self.samples = []
+        self.heat = []          # [(시각, 열 제한 누적 ms)]
+        self.cool = False       # True 면 느슨한 규칙. 모르면 False
 
     def avg(self, now: float, minutes: int) -> float:
         limit = now - minutes * 60
         relevant = [s[1] for s in self.samples if s[0] >= limit]
         return sum(relevant) / len(relevant) if relevant else 0.0
+
+    def heat_pct(self, now: float, minutes: float) -> float | None:
+        """최근 minutes 분 가운데 열 때문에 느려진 시간의 비율(%). 그만큼 재지 못했으면 None"""
+        old = [h for h in self.heat if h[0] <= now - minutes * 60]
+        if not old or now <= old[-1][0]:
+            return None
+        return 100 * (self.heat[-1][1] - old[-1][1]) / 1000 / (now - old[-1][0])
+
+    def update_heat(self, ms: int | None, now: float):
+        # 값이 없거나, 줄었거나(재부팅), 5분 넘게 못 쟀으면 처음부터 다시 잰다 → 그동안은 원래 규칙
+        if ms is None or (self.heat and (ms < self.heat[-1][1] or now - self.heat[-1][0] > 300)):
+            self.heat, self.cool = [], False
+        if ms is None:
+            return
+        self.heat = [h for h in self.heat if h[0] >= now - (COOL_MIN + 5) * 60] + [(now, ms)]
+        short, long = self.heat_pct(now, 3), self.heat_pct(now, COOL_MIN)
+        if short is not None and short >= HEAT_ON:
+            self.cool = False
+        elif long is not None and long < HEAT_OFF:
+            self.cool = True
+
+    def want_cool(self, m: dict, c3: float, c5: float) -> int:
+        """열 제한이 없을 때의 단계. CPU 를 조이는 3단계부터는 재생이 실제로 밀릴 때만 쓴다."""
+        pc, io, play = m["psi_cpu"], m["psi_io"], m.get("psi_play", 0)
+        if m.get("playing"):
+            return 4 if play >= PLAY4 else 3 if play >= PLAY3 else 2
+        if m.get("playing") == 0:
+            return 1 if c5 >= CPU4 or pc >= PSI4 else 0
+        if c5 >= CPU4 or pc >= PSI4: return 3       # 재생 여부를 모르면 원래보다 한 단계 낮게
+        if c5 >= CPU3 or pc >= PSI3 or io >= IO2: return 2
+        return 1 if c3 >= CPU2 or pc >= PSI2 or io >= IO1 else 0
 
     def want(self, m: dict, now: float) -> tuple[int, str]:
         # IO 압력은 IO 를 쓰는 일(검사·업로드, 1~2단계)만 멈추게 한다. CPU 를 조이는 3~4단계는 CPU 숫자로만.
@@ -112,12 +155,20 @@ class Ladder:
             return 5, (f"메모리 비상 - 남은 메모리 {m['mem_avail_pct']}% · 메모리 압력 {m['mem_full']}% · "
                        f"스왑 {m['swap_used_mb'] or 0}MB")
         why = f"CPU 3분 {c3:.0f}% · 5분 {c5:.0f}% · CPU 압력 {pc:.0f}% · IO 압력 {m['psi_io']:.0f}%"
+        hot = self.heat_pct(now, 3)
+        if hot is not None:
+            why += f" · 열 제한 {hot:.0f}%" + ("(느슨한 규칙)" if self.cool else "")
         playing = m.get("playing")
         if playing:
             why = f"영상 재생 중 {playing}개 · 재생 쪽 CPU 대기 {m.get('psi_play', 0):.0f}% · " + why
+        elif playing == 0:
+            why = "보는 사람 없음 · " + why
+        if self.cool:
+            return self.want_cool(m, c3, c5), why
+        if playing:
             return (4 if m.get("psi_play", 0) >= PLAY4 else 3), why
         if playing == 0:        # 보는 사람이 없으면 바쁜 것은 정상이다
-            return (1 if c5 >= CPU3 or pc >= PSI3 else 0), "보는 사람 없음 · " + why
+            return (1 if c5 >= CPU3 or pc >= PSI3 else 0), why
         if c5 >= CPU4 or pc >= PSI4: return 4, why
         if c5 >= CPU3 or pc >= PSI3:
             if self.stage == 3 and now - self.stage_since >= STUCK_MIN * 60:
@@ -129,6 +180,7 @@ class Ladder:
 
     def update(self, m: dict, now: float) -> dict:
         self.samples = [(t, c) for t, c in self.samples if t >= now - 600] + [(now, m["cpu"])]
+        self.update_heat(m.get("throttle_ms"), now)
         w, why = self.want(m, now)
         prev = self.stage
         changed = False
@@ -209,4 +261,32 @@ if __name__ == "__main__":
     assert p.update({**busy, "playing": 0, "mem_avail_pct": 5}, 3600)["stage"] == 5
     pr = parse_probe(real + "playing 2\nplay_plexmediaserver.service some avg10=1 avg60=7.50 avg300=1 total=1\n")
     assert (pr["playing"], pr["psi_play"], parse_probe(real)["playing"]) == (2, 7.5, None), pr
+    # --- 열 제한이 없으면 느슨하게
+    def feed(lad, m, start, end, pct=0.0):          # pct% 만큼 열 제한을 받으며 start~end 분
+        for i in range(start, end):
+            feed.ms += int(pct * 600)
+            r = lad.update({**m, "throttle_ms": feed.ms}, i * 60)
+        return r
+    feed.ms = 1000
+    watch = {**busy, "playing": 1, "psi_play": 1}
+    h = Ladder()
+    assert feed(h, watch, 1, 15)["stage"] == 3 and not h.cool            # 아직 15분을 못 쟀으면 원래 규칙
+    r = feed(h, watch, 15, 40)
+    assert h.cool and r["stage"] == 2, r                                 # 시원하면 보는 중에도 2단계
+    assert "열 제한 0%(느슨한 규칙)" in r["reason"], r["reason"]
+    assert feed(h, {**watch, "psi_play": 12}, 40, 41)["stage"] == 3      # 재생이 밀리면 바로 조인다
+    assert feed(h, {**watch, "psi_play": 25}, 41, 42)["stage"] == 4
+    assert feed(h, watch, 42, 70)["stage"] == 2
+    assert feed(h, watch, 70, 73, 60)["stage"] == 3 and not h.cool       # 열 제한이 걸리면 3분 안에 원래 규칙
+    assert feed(h, watch, 73, 87)["stage"] == 3 and not h.cool           # 잠깐 식은 것으로는 안 푼다
+    assert feed(h, watch, 87, 110)["stage"] == 2
+    h.update({**watch, "throttle_ms": 5}, 110 * 60)                      # 재부팅(누적값이 줄어듦) → 원래 규칙
+    assert not h.cool and h.stage == 3
+    n = Ladder(); warm = {**busy, "cpu": 88, "psi_cpu": 40, "playing": 0}
+    assert feed(n, warm, 1, 40)["stage"] == 0                            # 아무도 안 보고 시원하면 88% 도 그대로 둔다
+    assert feed(n, {**warm, "psi_cpu": 55}, 40, 41)["stage"] == 1
+    assert feed(n, {**warm, "mem_avail_pct": 5}, 41, 42)["stage"] == 5   # 메모리 비상은 온도와 무관
+    u = Ladder(); feed(u, {**busy, "cpu": 10, "psi_cpu": 0, "psi_io": 0}, 1, 20)
+    assert feed(u, busy, 20, 60)["stage"] == 3                           # 재생 여부를 모르고 꽉 참: 4 대신 3
+    assert parse_probe(real + "throttle_ms 271867837\n")["throttle_ms"] == 271867837 and parse_probe(real)["throttle_ms"] is None
     print("ok")

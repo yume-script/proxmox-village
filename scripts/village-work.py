@@ -48,6 +48,12 @@ try:                                # 공유기 원격 관리(문지기 창 [공
     _r.exec_module(ip)
 except FileNotFoundError:
     ip = None
+try:                                # 여러 AI 의 토론(비서 창 [토론] 탭). 없으면 그 기능만 꺼진다
+    _d = importlib.machinery.SourceFileLoader("village_debate", os.path.join(os.path.dirname(_p), "village_debate.py"))
+    vd = importlib.util.module_from_spec(importlib.util.spec_from_loader("village_debate", _d))
+    _d.exec_module(vd)
+except FileNotFoundError:
+    vd = None
 
 E = os.environ.get
 STATE = E("VILLAGE_WORK_STATE", "/var/lib/village-work")
@@ -268,6 +274,9 @@ MAIL = re.compile(r"[\w.+-]+@(?!users\.noreply\.github\.com|anthropic\.com|local
 
 def leak(text):
     return any(rx.search(text) for rx in HARD)
+
+
+talk = vd and vd.Debate(STATE, cb.CLAUDE, MODEL, Bad, redact, HARD + [MAIL])
 
 
 def t_pr_open(jid, a):
@@ -846,6 +855,18 @@ def recover():
     _wake.set()
 
 
+def debate(payload=None, did=None):
+    """비서 창 [토론] 탭: 보기(payload 없음), {text, ai, deep, id?} 묻기, {id, stop|delete: true}."""
+    if not talk:
+        raise Bad("토론 기능이 설치되지 않았어요")
+    if payload is None:
+        return talk.view(did)
+    did = payload.get("id")
+    if payload.get("stop") is True or payload.get("delete") is True:
+        return talk.stop(did, payload.get("delete") is True)
+    return talk.ask(payload.get("text"), payload.get("ai"), payload.get("deep"), did)
+
+
 class Handler(cb.Handler):
     server_version = "village-work"
 
@@ -860,6 +881,8 @@ class Handler(cb.Handler):
             if u.path == "/router":
                 return self._try(router)
             jid = (urllib.parse.parse_qs(u.query).get("id") or [None])[0]
+            if u.path == "/debate":
+                return self._try(lambda: debate(did=jid))
             self._try(lambda: view(jid)) if u.path == "/jobs" else self._send(404, {"ok": False, "error": "not found"})
 
     def do_POST(self):
@@ -872,6 +895,8 @@ class Handler(cb.Handler):
             d = None
         if self.path == "/router" and isinstance(d, dict):
             return self._try(lambda: router(d))
+        if self.path == "/debate" and isinstance(d, dict):
+            return self._try(lambda: debate(d))
         if self.path != "/jobs" or not isinstance(d, dict):
             return self._send(400, {"ok": False, "error": "잘못된 요청"})
         jid = d.get("id")
@@ -902,6 +927,8 @@ def serve_main():
         sys.exit("VILLAGE_WORK_TOKEN(24자 이상)과 VILLAGE_WORK_ALLOW 가 필요합니다")
     setup()
     recover()
+    if talk:
+        talk.start()
     threading.Thread(target=work_loop, daemon=True).start()
     addr = (E("VILLAGE_WORK_HOST", "127.0.0.1"), int(E("VILLAGE_WORK_PORT", "8792")))
     signal.signal(signal.SIGTERM, lambda *_: (cb._kill(_run["proc"]), os._exit(0)))

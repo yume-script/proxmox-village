@@ -282,7 +282,8 @@ def _tick_rules(force: bool = False) -> dict | None:
     with _lock:
         _state.update(stage=("경보" if st >= 3 else ("주의" if st >= 1 else "평온")),
                       host_percent=m.get("cpu"), at=now, control=CONTROL, enabled=ENABLED,
-                      metrics={k: m.get(k) for k in ("cpu", "mem_avail_pct", "swap_used_mb", "psi_cpu", "psi_io", "mem_full", "playing", "psi_play")})
+                      metrics={k: m.get(k) for k in ("cpu", "mem_avail_pct", "swap_used_mb", "psi_cpu", "psi_io", "mem_full", "playing", "psi_play")},
+                      cool=lad.cool)
     if not (r["changed"] or force):
         return None
     _slow_active = st >= 2

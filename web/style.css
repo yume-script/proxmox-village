@@ -239,6 +239,27 @@ body {
 .rt-state.on { color: #ffb86b; }
 .wk-form { display: flex; gap: 6px; align-items: flex-end; }
 .wk-form textarea { resize: vertical; font-family: inherit; line-height: 1.45; }
+/* 토론 탭(비서) */
+#pane-debate .pc-log { max-height: min(420px, 38vh); }
+#pane-debate .db-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0; font-size: 12px; }
+#pane-debate .db-options label { display: inline-flex; align-items: center; gap: 4px; }
+#pane-debate .db-options input { margin: 0; accent-color: var(--accent); }
+#pane-debate .db-options select { min-width: 0; max-width: 100%; padding: 5px 7px; color: var(--ink); background: var(--pill); border: 1px solid var(--line); border-radius: 7px; font: inherit; }
+#pane-debate .db-warning { margin: 4px 0 8px; line-height: 1.45; overflow-wrap: anywhere; }
+#pane-debate .pc-msg.bot { max-width: 100%; }
+#pane-debate .pc-msg { min-width: 0; overflow-wrap: anywhere; }
+#pane-debate .db-name { display: block; margin-bottom: 3px; color: var(--dim); font-size: 11px; font-weight: 700; }
+#pane-debate .db-codex { border-left: 3px solid #7cc0ff; }
+#pane-debate .db-gemini { border-left: 3px solid #e8b23a; }
+#pane-debate .db-claude { border-left: 3px solid #e79ad0; box-shadow: 0 0 0 1px rgba(231,154,208,.22); }
+#pane-debate .wk-form { min-width: 0; }
+#pane-debate .wk-form textarea { min-width: 0; }
+@media (max-width: 480px) {
+  #pane-debate .pc-log { max-height: 25vh; }
+  #pane-debate .db-options { gap: 6px 8px; }
+  #pane-debate .wk-form { flex-wrap: wrap; }
+  #pane-debate .wk-form textarea { flex-basis: 100%; }
+}
 /* MCP(상태) 탭: 탭 하나를 다 쓰니 구분선 없이 더 길게 보여 준다 */
 #pane-status .pstatus { margin-top: 0; border-top: none; padding-top: 0; }
 #pane-status .ps-body { max-height: 360px; }

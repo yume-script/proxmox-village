@@ -3003,7 +3003,7 @@ function openResident(v) {
     `<div class="pcard" id="phead">${panelHeadHtml(u)}</div>
      <div class="ptabs" role="tablist" aria-label="주민 정보">
        ${tab("profile", "👤", "프로필")}
-       ${hasWork ? tab("work", "📋", "업무") : ""}
+       ${hasWork ? tab("work", "📋", "업무") + tab("debate", "⚖️", "토론") : ""}
        ${hasStatus ? (u._statusKind === "mcp" ? tab("status", "🔌", "MCP") : tab("status", "📡", "상태")) : ""}
        ${hasScan ? tab("scan", "🔎", "스캔") : ""}
        ${hasTrend ? tab("trend", "📈", "추이") : ""}
@@ -3018,7 +3018,7 @@ function openResident(v) {
        ${hasTrend ? `<div class="ppane" id="pane-trend" role="tabpanel" aria-labelledby="tab-trend" hidden></div>` : ""}
        ${hasRouter ? `<div class="ppane" id="pane-router" role="tabpanel" aria-labelledby="tab-router" hidden></div>` : ""}
        ${hasLog ? `<div class="ppane" id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden></div><div class="ppane" id="pane-guide" role="tabpanel" aria-labelledby="tab-guide" hidden></div>` : ""}
-       ${hasWork ? `<div class="ppane" id="pane-work" role="tabpanel" aria-labelledby="tab-work" hidden></div>` : ""}
+       ${hasWork ? `<div class="ppane" id="pane-work" role="tabpanel" aria-labelledby="tab-work" hidden></div><div class="ppane" id="pane-debate" role="tabpanel" aria-labelledby="tab-debate" hidden></div>` : ""}
        ${hasChat ? `<div class="ppane" id="pane-chat" role="tabpanel" aria-labelledby="tab-chat" hidden></div>` : ""}
        ${hasBonds ? `<div class="ppane" id="pane-bonds" role="tabpanel" aria-labelledby="tab-bonds" hidden>${bondsHtml(life.bonds)}</div>` : ""}</div>`;
   appendResidentActions(v, document.getElementById("pane-profile"));
@@ -3028,7 +3028,7 @@ function openResident(v) {
   if (hasChat) appendResidentChat(v, document.getElementById("pane-chat"));
   wirePanelTabs();
   if (hasLog) wireLogTabs(u);
-  if (hasWork) wireWorkTab();
+  if (hasWork) { wireWorkTab(); wireDebateTab(); }
   if (hasRouter) wireRouterTab();
   panel.hidden = false;
   positionPanel(v);
@@ -3250,7 +3250,7 @@ function wirePanelTabs() {
       x.classList.toggle("active", x === t);
       x.setAttribute("aria-selected", x === t ? "true" : "false");
     }
-    for (const name of ["profile", "status", "scan", "trend", "router", "log", "guide", "work", "chat", "bonds"]) {
+    for (const name of ["profile", "status", "scan", "trend", "router", "log", "guide", "work", "debate", "chat", "bonds"]) {
       const el = document.getElementById("pane-" + name);
       if (el) el.hidden = pane !== name;
     }

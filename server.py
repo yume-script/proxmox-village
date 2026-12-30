@@ -1808,6 +1808,24 @@ def work_order(payload=None, jid=""):
     return d
 
 
+def debate_call(payload=None, did=""):
+    """비서 창 [토론] 탭. 여러 AI 를 부르고 기록하는 일은 호스트(village-work)가 한다."""
+    import urllib.request
+    from urllib.parse import quote
+    if not (WORK_URL and WORK_TOKEN):
+        return {"ok": False, "error": "토론이 설정되지 않았어요"}
+    try:
+        req = urllib.request.Request(WORK_URL + "/debate" + (f"?id={quote(str(did))}" if did else ""),
+                                     method="GET" if payload is None else "POST",
+                                     data=None if payload is None else json.dumps(payload).encode("utf-8"),
+                                     headers={"Content-Type": "application/json", "X-Village-Token": WORK_TOKEN})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            d = json.loads(r.read(4194304).decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        return {"ok": False, "error": "토론 서비스에 연결하지 못했어요 (꺼져 있거나 재시작 중)"}
+    return d if isinstance(d, dict) else {"ok": False, "error": "잘못된 응답"}
+
+
 def router_remote(payload=None):
     """공유기 원격 관리 포트 보기(payload 없음)·켜고 끄기. 공유기 암호와 승인번호 확인은 호스트(village-work)가 맡는다."""
     import urllib.request
@@ -2099,6 +2117,14 @@ class Handler(BaseHTTPRequestHandler):
             code, out = 200, work_order(payload, jid)
         self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
 
+    def _debate(self, payload=None, did=""):
+        """여러 AI 의 토론 — 집 안에서 왔더라도 로그인한 사람만."""
+        if not auth.ENABLED or not self._user():
+            code, out = 401, {"ok": False, "error": "로그인이 필요합니다"}
+        else:
+            code, out = 200, debate_call(payload, did)
+        self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
+
     def _router(self, payload=None):
         """공유기 원격 관리 포트 — 집 안에서 왔더라도 로그인한 사람만."""
         if not auth.ENABLED or not self._user():
@@ -2381,6 +2407,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._work({k: d[k] for k in ("id", "text", "approve", "reject", "pin", "stop", "delete") if k in d})
             return
+        # 여러 AI 의 토론 — {text, ai, deep} 새 토론, {id, text, …} 이어서 묻기, {id, stop|delete: true}
+        if path == "/api/debate":
+            d, err = self._read_json_body(CHAT_BODY_MAX)
+            if err or not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+                self._send(400, json.dumps({"ok": False, "error": err or "bad type"}), "application/json; charset=utf-8")
+                return
+            self._debate({k: d[k] for k in ("id", "text", "ai", "deep", "stop", "delete") if k in d})
+            return
         if path == "/api/router":
             d, err = self._read_json_body(1024)
             if err or not (self.headers.get("Content-Type") or "").lower().startswith("application/json") or not isinstance(d.get("on"), bool):
@@ -2499,6 +2533,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/work":
             from urllib.parse import parse_qs, urlparse
             self._work(jid=(parse_qs(urlparse(self.path).query).get("id") or [""])[0])
+            return
+        if path == "/api/debate":
+            from urllib.parse import parse_qs, urlparse
+            self._debate(did=(parse_qs(urlparse(self.path).query).get("id") or [""])[0])
             return
         if path == "/api/router":
             self._router()

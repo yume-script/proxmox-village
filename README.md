@@ -466,6 +466,10 @@ PROXMOX_VILLAGE_LITELLM_MODEL=gpt-4o-mini            # chat.model 없을 때 기
   `village-work.service`)가 클로드에게 맡깁니다. 클로드는 코덱스·제미나이에게 나눠 맡기고 검토해 결과를 돌려줍니다.
   - 코드 수정과 시험은 네트워크도 서버 파일도 없는 작업실(권한 없는 사용자 `village-work`)에서만 하고, 깃허브에는 `village-work/번호` 브랜치와 초안 PR 만 올립니다.
   - 병합·배포·재시작·설정 변경은 화면에 뜬 내용을 보고 승인번호를 넣어야 실행됩니다. 번호는 호스트 `/root/.config/village-work/pin` 에만 있고 다섯 번 틀리면 30분 잠깁니다.
+  - **AI 토론** — [토론] 탭에 질문을 적으면 코덱스와 제미나이가 서로 보지 않고 답하고, 상대의 답을 반박한 뒤, 클로드가 마지막에 한 번 종합합니다.
+    호스트의 `scripts/village_debate.py`(village-work.py 와 같은 폴더에 복사한 뒤 `systemctl restart village-work`)가 순서와 횟수를 정합니다.
+    기본은 반박 1번(무료 모델 4번 + 클로드 1번), 심층은 2번까지이고 모두 동의하면 일찍 끝냅니다. `@코덱스`·`@제미나이`·`@클로드` 로 부르면 그 AI 만 답합니다.
+    AI 에게 도구를 주지 않아 의견만 내며, 다른 모델이 대신 답한 것은 '불참'으로 버립니다. 비밀값·이메일처럼 보이는 글은 보내지 않습니다. 기록은 호스트 `/var/lib/village-work/debates.json` 에 30개까지 둡니다.
   - 마을에는 `PROXMOX_VILLAGE_WORK_URL`, `PROXMOX_VILLAGE_WORK_TOKEN`(호스트 `VILLAGE_WORK_TOKEN` 과 같은 값)을 넣습니다. 로그인을 켠 마을에서만 보입니다.
 
 ### 무엇을 보여줄지 고르기 — 스캔 도우미

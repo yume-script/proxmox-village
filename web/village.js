@@ -1184,7 +1184,7 @@ function outsideTarget(v) {
  * 두 주민의 잡담은 서버가 가끔 kind "life" 이벤트로 준다. 진짜 보고와 헷갈리지 않게 늘 💭 를 붙인다.
  * 일하는 중·심부름 중·외곽·순찰·누구 옆에 가 있는 주민은 건드리지 않는다. */
 let LIFE = null, lifeNext = 0;
-const LIFE_WALKERS = 3, LIFE_SPEED = 90, LIFE_LINE_MS = 3200;
+const LIFE_WALKERS = 3, LIFE_SPEED = 90, LIFE_LINE_MS = 3200, LIFE_KEEP = 60;
 const lifeOf = (v) => (LIFE && LIFE.on && v && v.unit && LIFE.residents && LIFE.residents[v.unit._base]) || null;
 async function pollLife() {
   if (document.hidden) return;
@@ -1194,7 +1194,8 @@ async function pollLife() {
   if (!b) return;
   b.hidden = !(LIFE && LIFE.enabled);
   b.textContent = LIFE && LIFE.on ? "💭 생활" : "💤 생활 꺼짐";
-  b.title = LIFE && LIFE.on ? `산책·잡담 켜짐 (오늘 잡담 ${LIFE.today}/${LIFE.daily}번) — 눌러서 끄기` : "눌러서 켜기";
+  const tales = ((LIFE && LIFE.stories) || []).map((x) => `\n이어지는 이야기: ${x.title}(${x.who.join(", ")}) ${x.step}/${x.total}`).join("");
+  b.title = LIFE && LIFE.on ? `산책·잡담 켜짐 (오늘 잡담 ${LIFE.today}/${LIFE.daily}번) — 눌러서 끄기${tales}` : "눌러서 켜기";
 }
 async function toggleLife() {
   if (!LIFE) return;
@@ -1247,14 +1248,19 @@ function lifeTick() {
   const q = keys[Math.floor(Math.random() * keys.length)];
   v.life = { tx: q.x, ty: q.y, start: now, stay: 2500 + Math.random() * 5000, say: Math.random() < 0.5 ? pick(p.lines || [], Math.floor(now)) : "" };
 }
-// t 에게 걸어가 말을 나누고 돌아온다. lines 가 없으면 각자 준비된 인사 한마디씩.
-function lifeVisit(v, t, lines) {
+// t 에게 걸어가 말을 나누고 돌아온다. lines 가 없으면 각자 준비된 인사 한마디씩. third 는 함께 이야기하는 세 번째 주민(있으면 반대쪽에 와서 선다).
+function lifeVisit(v, t, lines, third) {
   const now = performance.now();
   const hi = (x) => pick((lifeOf(x) || {}).lines || [], Math.floor(now + Math.random() * 1000)) || "안녕하세요!";
   const talk = lines || [{ who: v.unit._base, say: hi(v) }, { who: t.unit._base, say: hi(t) }];
   if (t.life) goHome(t);
   const side = t.wx >= v.wx ? -1 : 1;
   v.life = { tx: t.wx + side * 64, ty: t.wy, toVk: t.unit._vk, start: now, stay: talk.length * LIFE_LINE_MS + 400, talk, said: 0 };
+  if (third && third !== v && third !== t && lifeFree(third)) {
+    const x = t.wx - side * 64, ms = (o, tx) => walkMs(roadPath(o.wx, o.wy, tx, t.wy), LIFE_SPEED);
+    const wait = Math.max(0, ms(v, v.life.tx) - ms(third, x));       // 먼저 온 쪽은 상대가 올 때까지 서서 기다린다
+    third.life = { tx: x, ty: t.wy, toVk: t.unit._vk, start: now, stay: v.life.stay + wait, say: "", join: true };
+  }
 }
 function lifePos(v, now) {
   const c = v.life;
@@ -1268,11 +1274,11 @@ function lifePos(v, now) {
       const i = Math.floor(s / LIFE_LINE_MS);
       if (i < c.talk.length && i >= c.said) {
         c.said = i + 1;
-        const l = c.talk[i], me = l.who === v.unit._base;
-        setBubble(me ? v.unit._vk : c.toVk, { emoji: "💭", text: l.say, dur: LIFE_LINE_MS + 300 });
+        const l = c.talk[i], vk = l.who === v.unit._base ? v.unit._vk : t && l.who === t.unit._base ? c.toVk : vkByName(l.who);
+        if (vk && residents.has(vk)) setBubble(vk, { emoji: "💭", text: l.say, dur: LIFE_LINE_MS + 300 });
       }
     } else if (c.say) { setBubble(v.unit._vk, { emoji: "💭", text: c.say, dur: 3000 }); c.say = ""; }
-    return { wx: c.tx, wy: c.ty, moving: false, talking: !!c.talk, dir: t ? Math.sign(t.wx - c.tx) : 0 };
+    return { wx: c.tx, wy: c.ty, moving: false, talking: !!c.talk || !!c.join, dir: t ? Math.sign(t.wx - c.tx) : 0 };
   }
   if (!c.back) { c.back = roadPath(c.tx, c.ty, v.wx, v.wy); c.backMs = walkMs(c.back, LIFE_SPEED); }
   const b = s - c.stay;
@@ -1504,13 +1510,14 @@ async function pollEvents() {
     // 주민끼리의 잡담: 걸어가서 주고받고, 대화 창에는 💭 를 붙여 조용히(배지 없이) 남긴다.
     if (e.kind === "life") {
       const a = fromVk && residents.get(fromVk), t = toVk && residents.get(toVk), lines = Array.isArray(e.lines) ? e.lines : [];
+      const c = e.third && residents.get(vkByName(e.third));
       if (!LIFE || !LIFE.on || !lines.length) continue;
-      if (a && t && lifeFree(a) && !isOutside(t) && !t.unit._patrol) lifeVisit(a, t, lines);
-      else if (a && t && lifeFree(t) && !isOutside(a) && !a.unit._patrol) lifeVisit(t, a, lines);
+      if (a && t && lifeFree(a) && !isOutside(t) && !t.unit._patrol) lifeVisit(a, t, lines, c);
+      else if (a && t && lifeFree(t) && !isOutside(a) && !a.unit._patrol) lifeVisit(t, a, lines, c);
       else lines.forEach((l, i) => setTimeout(() => {      // 순찰·일하는 중이면 걸어가지 않고 제자리에서 주고받는다
         const vk = vkByName(l.who); if (vk && residents.has(vk) && LIFE && LIFE.on) setBubble(vk, { emoji: "💭", text: l.say, dur: LIFE_LINE_MS + 300 });
       }, i * LIFE_LINE_MS));
-      addLifeTalks([{ ts: Date.now() / 1000, a: e.from, b: e.to, lines, news: e.news, source: e.source, link: e.link, bond: e.bond }]);
+      addLifeTalks([{ ts: Date.now() / 1000, a: e.from, b: e.to, c: e.third, lines, news: e.news, source: e.source, link: e.link, bond: e.bond, story: e.story }]);
       continue;
     }
     // 편지(mail)는 비서가 우체통까지 '걸어가' 확인하는 연출을 쓰므로, 날아가는 토큰은 생략한다.
@@ -1584,14 +1591,16 @@ function addLifeTalks(talks) {
     const id = `life:${k.a}:${lines[0].say}`;
     if (reportSeen.has(id)) continue;
     markReportSeen(id);
-    const q = lines.map((l) => `💭 ${l.who}: ${l.say}`).join("\n");
+    const q = (k.story ? k.story + "\n" : "") + lines.map((l) => `💭 ${l.who}: ${l.say}`).join("\n");
     if (cfeed.some((c) => (c.q || "").startsWith(q))) continue;
-    cfeed.push({ t: Math.round(k.ts * 1000), from: k.a, to: k.b, a: "",
+    cfeed.push({ t: Math.round(k.ts * 1000), from: k.a, to: k.c ? `${k.b} · ${k.c}` : k.b, a: "", life: true,
                  q: q + (k.news ? `\n📰 ${k.news}${k.source ? ` (${k.source})` : ""}${k.link ? "\n" + k.link : ""}` : "") + (k.bond ? `\n💞 ${k.bond}` : "") });
     n++;
   }
   if (!n) return;
   cfeed.sort((a, b) => a.t - b.t);
+  const old = cfeed.filter((c) => c.life).slice(0, -LIFE_KEEP);      // 잡담이 진짜 보고를 밀어내지 않게
+  if (old.length) cfeed = cfeed.filter((c) => !old.includes(c));
   if (cfeed.length > CFEED_MAX) cfeed = cfeed.slice(-CFEED_MAX);
   saveCFeed(); renderCFeedAll(); updateCFCount();
 }

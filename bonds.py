@@ -19,9 +19,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FILE = os.path.join(os.getenv("PROXMOX_VILLAGE_DATA", "").strip() or os.path.join(HERE, "data"), "life_bonds.json")
 STAGES = ((90, "둘도 없는 사이"), (70, "단짝"), (45, "친구"), (20, "이웃"), (0, "얼굴만 아는 사이"))
 FRIEND, RIVAL, STRANGER = 50, 35, 10
-GAIN = {"좋음": 5, "보통": 3, "티격": -2}
+GAIN = {"좋음": 5, "보통": 3, "티격": -2, "다툼": -8, "화해": 9}      # 다툼·화해는 이어지는 이야기(lifestory.py)만 쓴다
 FIRST = 10                    # 처음 이야기를 나눈 날
-MEMOS = 5
+MEMOS = 8
 COOL_AFTER, COOL_EVERY = 14 * 86400, 4 * 86400      # 2주 넘게 안 만나면 4일에 1씩 식는다
 
 _lock = threading.RLock()
@@ -96,7 +96,7 @@ def met(a, b, res, mood="보통", memo="", now=None):
     with _lock:
         old = get(a, b, res, now)
         up = FIRST if not old["talks"] and old["score"] < 20 else GAIN.get(mood, GAIN["보통"])
-        if up < 0 and is_rival(a, b, res):
+        if mood == "티격" and is_rival(a, b, res):
             up = 3                    # 맞수는 티격태격하며 정이 든다
         if up > 0:
             up *= min(1, (110 - old["score"]) / 60)       # 가까울수록 천천히
@@ -160,6 +160,10 @@ def _selftest():
         assert get("A", "B", res, t)["score"] == 48
         met("B", "C", res, "티격", now=t)
         assert get("B", "C", res, t)["score"] == 38
+        met("A", "C", res, now=t)
+        s2 = get("A", "C", res, t)["score"]
+        assert met("A", "C", res, "다툼", now=t) == "" and get("A", "C", res, t)["score"] == s2 - 8
+        _data.pop("A|C")
         assert get("A", "D", res, t + 60 * 86400)["score"] < s + 2.5 and get("A", "D", res, t + 900 * 86400)["score"] == 10 and get("A", "B", res, t + 900 * 86400)["score"] == 48
         for i in range(60):
             met("A", "B", res, "좋음", "기억 %s" % i, t + (i + 1) * 86400)

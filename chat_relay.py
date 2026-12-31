@@ -15,7 +15,8 @@ G.A.S통신(gas_report) — 를 디스코드 웹훅으로 보낸다. 디스코�
   PROXMOX_VILLAGE_CHAT_RELAY          1이면 켬 (기본 0). 이 마을에서 생긴 이벤트만 보낸다 — 이웃(peer) 마을 것은 그 마을이 보낸다.
   PROXMOX_VILLAGE_CHAT_WEBHOOK        보낼 웹훅 (비면 PROXMOX_VILLAGE_DISCORD_WEBHOOK)
   PROXMOX_VILLAGE_CHAT_RELAY_SEC      모아 보내는 간격 초 (기본 10)
-  PROXMOX_VILLAGE_CHAT_RELAY_KINDS    보낼 종류 (기본 "ask,narrate,cron_done,gas_report,life" — life 는 주민끼리의 잡담)
+  PROXMOX_VILLAGE_CHAT_RELAY_KINDS    보낼 종류 (기본 "ask,narrate,cron_done,gas_report,life" — life 는 주민끼리의 잡담.
+                                      잡담은 life.py 가 고른 것만 간다: PROXMOX_VILLAGE_LIFE_SHARE)
   PROXMOX_VILLAGE_CHAT_USER           직접 대화에서 말한 사람의 표시 이름 (기본 "나", 집 밖 접속은 "외부 방문자")
   PROXMOX_VILLAGE_CHAT_NAME           말한 주민 이름을 못 쓸 때의 웹훅 표시 이름 (기본 "🏡 마을 대화창")
 
@@ -109,8 +110,12 @@ def offer(ev: dict) -> None:
     """server.add_event 가 이벤트마다 부른다 (빠르게 돌아온다 — 보내기는 스레드가)."""
     if not (ENABLED and WEBHOOK):
         return
+    if ev.get("kind") == "life" and ev.get("share") is False:
+        return
     if ev.get("kind") == "life" and "life" in KINDS:      # 잡담: 한 줄씩 말한 주민 이름으로, 진짜 보고와 헷갈리지 않게 💭
         rows = [(speaker({"from": x.get("who")}), f"💭 {_clean(x.get('say'))}"[:LIMIT]) for x in ev.get("lines") or [] if _clean(x.get("say"))]
+        if rows and ev.get("story"):
+            rows.insert(0, (rows[0][0], f"-# {_clean(ev['story'])}"))
         if rows and ev.get("news"):
             src = f" ({_clean(ev['source'])})" if ev.get("source") else ""
             rows.append((rows[-1][0], f"-# 📰 {_clean(ev['news'])}{src}" + (f" <{_clean(ev['link'])}>" if ev.get("link") else "")))

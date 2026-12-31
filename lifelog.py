@@ -22,9 +22,10 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILE = os.path.join(os.getenv("PROXMOX_VILLAGE_DATA", "").strip() or os.path.join(HERE, "data"), "life_talks.jsonl")
-KEEP = 1000
-RECENT = 40              # 비슷한 말을 견줄 최근 대화 수 (하루 한도 30번이면 하루 남짓)
+KEEP = 2000
+RECENT, NEAR = 150, 40   # 비슷한 말을 견줄 최근 대화 수. 최근 NEAR 개는 깐깐하게(SIMILAR), 그 전 것은 느슨하게(SIMILAR_OLD)
 SIMILAR = 0.30           # 이만큼 겹치면 같은 이야기로 본다(시험: 같은 이야기 0.22~0.58, 다른 이야기 0.18 이하)
+SIMILAR_OLD = 0.42
 WORD_TALKS, WORD_MAX = 10, 3     # 최근 10개 대화 중 3개 넘게 나온 낱말은 한동안 쓰지 않는다
 TOPIC_TALKS = 8          # 같은 상태 소재는 대화 8개가 지나야 다시 쓴다
 STRIKES, REST_SEC = 4, 3 * 3600
@@ -39,6 +40,7 @@ BAD = [
     ("험한 말", re.compile(r"시발|씨발|병신|개새|새끼|꺼져|닥쳐|죽어|죽여|죽고|자살|섹스|야동")),
     ("이름표가 섞인 말", re.compile(r"^\s*\S{1,12}\s*[:：]|[\[\]{}<>]")),
 ]
+_EMPTY = re.compile(r"(궁금(하|해지)|흥미롭|기대되)(네요?|군요?|는군요?|는걸요?)$")      # 마지막 말이 이러면 이야기가 끊긴다
 STOP = set("오늘 정말 우리 너무 아주 조금 역시 그럼 그래 그건 이제 벌써 지금 다들 참 더 좀 잘 네 제가 저는 나는 내가 선배 선배님 후배님 "
            "모두 항상 함께 같이 그렇게 이렇게 있는 있어요 없어요 좋아요 거예요 하지만 그래도 덕분에 마을".split())
 _JOSA = re.compile(r"(에서|에게|한테|까지|부터|보다|처럼|이랑|으로|이라|라고|은|는|이|가|을|를|도|만|의|에|와|과|랑|로|야|님)$")
@@ -60,6 +62,10 @@ def _load():
         except OSError:
             pass
     return _rows
+
+
+def people(r):
+    return [x for x in (r["a"], r["b"], r.get("c")) if x]
 
 
 def said(n=None):
@@ -123,7 +129,7 @@ def words(text, names=()):
 
 
 def _names():
-    return {x for r in _load()[-200:] for x in (r["a"], r["b"])}
+    return {x for r in _load()[-200:] for x in people(r)}
 
 
 def worn_words(least=2):
@@ -139,8 +145,9 @@ def fresh_topic(label, name):
     return all([name, label] not in r.get("topics", []) for r in said(TOPIC_TALKS))
 
 
-def check(lines, a, b, past=None, about=""):
-    """말해도 되면 '', 아니면 버릴 까닭. about: 이야깃거리 글(AI 뉴스라면 AI 이야기를 해도 된다)"""
+def check(lines, a, b, past=None, about="", loose=False):
+    """말해도 되면 '', 아니면 버릴 까닭. about: 이야깃거리 글(AI 뉴스라면 AI 이야기를 해도 된다)
+    loose: 며칠 이어지는 이야기의 장면. 앞 장면과 같은 낱말이 나오는 것이 당연하므로 느슨하게 본다."""
     says = [x["say"] for x in lines]
     for s in says:
         for why, pat in BAD:
@@ -152,17 +159,20 @@ def check(lines, a, b, past=None, about=""):
     for i, s in enumerate(says):
         if any(similar(s, t) >= 0.6 for t in says[:i]):
             return "한 대화 안에서 되풀이"
+    if says and _EMPTY.search(re.sub(r"[^가-힣]+$", "", says[-1])):
+        return "빈 맞장구"
     past = said(RECENT) if past is None else past
-    for r in past:
+    for i, r in enumerate(past):
+        limit = SIMILAR if len(past) - i <= NEAR and not loose else SIMILAR_OLD
         for old in r["lines"]:
-            if any(len(_grams(s)) >= 6 and similar(s, old["say"]) >= SIMILAR for s in says):
+            if any(len(_grams(s)) >= 6 and similar(s, old["say"]) >= limit for s in says):
                 return "지난 대화와 비슷함"
-    if len(past) >= WORD_MAX:
-        names, c = _names() | {a, b}, collections.Counter()
+    if len(past) >= WORD_MAX and not loose:
+        names, c = _names() | {a, b} | {x["who"] for x in lines}, collections.Counter()
         for r in past[-WORD_TALKS:]:
             c.update(words(" ".join(x["say"] for x in r["lines"]), names))
         worn = [w for w in words(" ".join(says), names) if c[w] >= WORD_MAX]
-        if len(worn) >= 2:
+        if len(worn) >= (3 if len(says) >= 5 else 2):
             return "자주 나온 이야기: " + ", ".join(sorted(worn)[:4])
     return ""
 
@@ -182,10 +192,17 @@ def _selftest():
                        ("what are you talking about", "한국어가 아닌 말"), ("A: 안녕하세요", "이름표가 섞인 말")):
             assert check(two(s, "그렇군요"), "A", "B") == why, s
         assert check(two("군고구마가 참 좋더라고요", "군고구마 참 좋더라고요!"), "A", "B") == "한 대화 안에서 되풀이"
+        assert check(two("어제 산책은 어땠어?", "글쎄, 다음이 참 궁금해지네요!"), "A", "B") == "빈 맞장구"
+        assert check(two("새로 산 빗자루가 궁금하네요.", "손잡이를 직접 깎았지."), "A", "B") == ""
         assert not fresh_topic("스캔", "A") and fresh_topic("스캔", "B")
         for i, s in enumerate(("고양이가 담장 위에서 낮잠을 자더라", "고양이가 생선 가게 앞에 앉아 있데", "고양이가 우체통에 올라갔지 뭐야")):
             add("A", "B", two(s, "담장 너머 노을 봤어?" if i else "노을이 담장에 걸렸네"))
         assert "고양이" in worn_words()
+        cat = two("고양이가 담장에서 또 졸고 있네", "우리도 저렇게 쉬어 볼까")
+        assert check(cat, "A", "B") and not check(cat, "A", "B", loose=True)
+        old = [{"a": "A", "b": "B", "c": "C", "lines": two("아침마다 따뜻한 보리차를 한 잔 끓여 마셔", "그래")}]
+        far = [{"a": "A", "b": "B", "lines": []}] * NEAR
+        assert people(old[0]) == ["A", "B", "C"] and check(two("아침마다 따뜻한 보리차를 한 잔 끓여 마셔", "음"), "A", "B", old + far) == "지난 대화와 비슷함"
         _rows = None
         assert len(said()) == 4                            # 파일에서 다시 읽기
         for _ in range(STRIKES):
@@ -197,7 +214,7 @@ def _selftest():
 # ---- 보기 -------------------------------------------------------------------
 def _show(r):
     t = time.strftime("%m-%d %H:%M", time.localtime(r["ts"]))
-    print("%s  %s ↔ %s%s" % (t, r["a"], r["b"], "   ✗ " + r["why"] if r.get("why") else ""))
+    print("%s  %s%s%s" % (t, " ↔ ".join(people(r)), "   " + r["story"] if r.get("story") else "", "   ✗ " + r["why"] if r.get("why") else ""))
     for x in r["lines"]:
         print("    %s: %s" % (x.get("who"), x.get("say")))
 
@@ -209,7 +226,7 @@ def _main(argv):
     if "--check" in argv:
         ok, bad = said(), 0
         for i, r in enumerate(ok):
-            why = check(r["lines"], r["a"], r["b"], ok[max(0, i - RECENT):i])
+            why = check(r["lines"], r["a"], r["b"], ok[max(0, i - RECENT):i], r.get("news") or "", bool(r.get("story")))
             if why:
                 bad += 1
                 _show(dict(r, why=why))
@@ -220,7 +237,7 @@ def _main(argv):
         cut = collections.Counter(re.sub(r":.*", "", r["why"]) for r in rows if r.get("why"))
         print("말한 대화 %d개 · 버린 대화 %d개" % (len(said()), sum(cut.values())))
         print("버린 까닭: " + (", ".join("%s %d" % x for x in cut.most_common()) or "없음"))
-        print("자주 만난 짝: " + (", ".join("%s %d" % x for x in collections.Counter(" ↔ ".join(sorted((r["a"], r["b"]))) for r in said()).most_common(5)) or "없음"))
+        print("자주 만난 짝: " + (", ".join("%s %d" % x for x in collections.Counter(" ↔ ".join(sorted(people(r))) for r in said()).most_common(5)) or "없음"))
         print("요즘 거듭 나온 낱말(쓰지 말라고 알려 줌): " + (", ".join(worn_words()) or "없음") + "\n")
     for r in rows[-(n or 8):]:
         _show(r)

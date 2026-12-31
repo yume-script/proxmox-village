@@ -1,0 +1,284 @@
+#!/usr/bin/python3
+"""빌리지 '주민 순찰' — 앱은 쓰이는데 보고가 없던 주민들이 제 이름으로 살피고 보고하게 한다. 호스트에서 10분마다 타이머로 돈다(읽기만, 아무것도 고치지 않는다).
+
+  litellm 프록시  응답(10분), 모델마다 한 마디씩 시켜 보기(3시간)     vaultwarden  응답(10분), 금고 파일 검사(하루)
+  디스코드봇      접속(10분), 하루 끊긴 횟수                      rclone       드라이브 두 곳 읽기(10분), 하루 한도
+  FlaskFarm      응답(10분), 새로 되풀이되는 오류(하루)            3D 도서관     응답(10분)
+  YM 플레이어     SKY라이프 채널 서비스 응답(10분)                  강아지        09·21시 전 주민 둘러보기
+  Tautulli       월요일 09시 지난 7일 시청 통계(수와 시간만)
+
+두 번 이어서 이상할 때만 상관에게 보고하고, 계속되면 하루 한 번, 나아지면 한 번 알린다(village-tell → 서버 관리자 → 비서).
+23:50 에 하루 살핀 결과를 하루 로그에만 남긴다(디스코드로 안 감). 마을일지가 이것을 쓴다.
+
+  village-rounds [--dry]      --dry 는 재 보기만     village-rounds --now 강아지|Tautulli|FlaskFarm      village-rounds --test"""
+import collections, fcntl, json, os, re, subprocess, sys, time, urllib.request
+
+ST = "/var/lib/village-rounds/state.json"
+VILLAGE = os.environ.get("VILLAGE_URL", "http://192.168.0.26:8770").rstrip("/")
+MODELS = ("codex", "gemini-free3_1", "gemini-free3_7")
+MOUNTS = {"gds2": "/mnt/gds2/GDRIVE", "rclone-zeeps-member": "/mnt/zeeps_member"}
+WEB = {"3D 도서관": (105, 5932, "/", "3D 서재"), "YM 플레이어": (105, 8020, "/healthz", "SKY라이프 채널 서비스"),
+       "FlaskFarm": (105, 9999, "/", "FlaskFarm"), "vaultwarden": (102, 8080, "/alive", "비밀번호 금고"), "litellm 프록시": (102, 4000, "/health/liveliness", "LLM 프록시")}
+REMIND, STRIKES, FF_MIN = 86400, 2, 20      # 같은 오류가 하루 FF_MIN 번 넘으면 되풀이로 본다
+PROBE = r'''
+import json, sys, urllib.request
+e = dict(l.strip().split("=", 1) for l in open("/etc/proxmox-village.env") if "=" in l and not l.startswith("#"))
+for m in sys.argv[1:]:
+    try:
+        r = urllib.request.Request(e["PROXMOX_VILLAGE_LITELLM_URL"].rstrip("/") + "/v1/chat/completions", json.dumps({"model": m, "max_tokens": 20,
+            "messages": [{"role": "user", "content": "한 단어로 인사해"}]}).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + e["PROXMOX_VILLAGE_LITELLM_KEY"]})
+        with urllib.request.urlopen(r, timeout=40) as f:
+            print(json.dumps([m, json.load(f).get("model") or "", ""]))
+    except Exception as x:
+        print(json.dumps([m, "", "%s %s" % (type(x).__name__, getattr(x, "code", ""))]))
+'''
+VAULT = "import sqlite3; c = sqlite3.connect('file:/docker/vaultwarden/db.sqlite3?mode=ro', uri=True); print(c.execute('pragma quick_check').fetchone()[0])"
+STATS = r'''
+import json, re, urllib.request
+k = re.search(r'^api_key\s*=\s*"?(\w+)', open("/root/docker/tautulli/config/config.ini").read(), re.M)[1]
+def q(c):
+    with urllib.request.urlopen("http://127.0.0.1:8181/api/v2?apikey=%s&time_range=7&cmd=%s" % (k, c), timeout=20) as f:
+        return {s["name"]: sum(s["data"]) for s in json.load(f)["response"]["data"]["series"]}
+print(json.dumps([q("get_plays_by_date"), q("get_plays_by_date&y_axis=duration")]))
+'''
+
+
+def run(cmd, timeout=30):
+    try:
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, ""
+
+
+def ct(n, *cmd, timeout=30):
+    return run(["pct", "exec", str(n), "--", *cmd], timeout)
+
+
+# ---- 살피기: 이상이 있으면 글, 없으면 "" -------------------------------------
+def web(name):
+    c, port, path, what = WEB[name]
+    code = ct(c, "curl", "-s", "-o", "/dev/null", "-m", "10", "-w", "%{http_code}", f"http://127.0.0.1:{port}{path}")[1]
+    return "" if code[:1] in ("2", "3", "4") else f"{what}가 응답하지 않아요"
+
+
+def bot_state(lines):
+    """(지금 끊겨 있나, 끊긴 횟수). 끊김은 5분 넘게 떨어져 있으면 다른 일로 센다."""
+    down, drops, last = False, 0, 0.0
+    for x in lines:
+        t = float(x.split(" ", 1)[0]) if re.match(r"\d+\.\d+ ", x) else last
+        if re.search(r"Attempting a reconnect|gaierror", x):
+            drops += t - last > 300 or not drops
+            down, last = True, t
+        elif re.search(r"RESUMED session|has connected to Gateway", x):
+            down = False
+    return down, drops
+
+
+def bot(since="-40min"):
+    if ct(102, "systemctl", "is-active", "discord_bot_v2")[1].strip() != "active":
+        return "디스코드봇 서비스가 멈췄어요", 0
+    down, n = bot_state(ct(102, "journalctl", "-u", "discord_bot_v2", "--since", since, "--no-pager", "-o", "short-unix")[1].splitlines())
+    return ("디스코드 접속이 끊긴 채 돌아오지 않아요" if down else ""), n
+
+
+def drive():
+    bad = [p for u, p in MOUNTS.items() if run(["systemctl", "is-active", u])[1].strip() != "active" or not run(["timeout", "-k", "5", "25", "ls", p], 40)[1].strip()]
+    if bad:
+        return "드라이브가 읽히지 않아요: " + ", ".join(bad)
+    log = run(["journalctl", "-u", "gds2", "-u", "rclone-zeeps-member", "--since", "-15min", "--no-pager", "-o", "cat"])[1]
+    n = len(re.findall(r"downloadQuotaExceeded|dailyLimitExceeded|quota has been exceeded|storageQuotaExceeded", log))
+    return f"구글 드라이브 하루 한도에 걸린 것 같아요(15분 동안 {n}번)" if n >= 5 else ""
+
+
+def models():
+    out = []
+    for x in ct(102, "python3", "-c", PROBE, *MODELS, timeout=150)[1].splitlines():
+        m, got, err = json.loads(x)
+        base = {"codex": "codex|gpt", "gemini-free3_1": r"free3_1|3\.1", "gemini-free3_7": r"free3_7|3\.5"}[m]
+        if err:
+            out.append(f"{m} 답 없음({err.strip()})")
+        elif got and not re.search(base, got):
+            out.append(f"{m} 막힘(다른 모델이 대신 답함)")
+    return "쓸 수 없는 모델이 있어요: " + ", ".join(out) if out else ""
+
+
+def vault():
+    code, s = ct(102, "python3", "-c", VAULT)
+    return "" if code == 0 and s.strip() == "ok" else "금고 파일 검사에서 이상이 나왔어요. 창고지기의 백업부터 확인해 주세요"
+
+
+def ff_errors(log):
+    """{(플러그인, 오류): 수}. Traceback 줄은 같은 일의 앞머리라 뺀다."""
+    c = collections.Counter()
+    for x in re.sub(r"\x1b\[[0-9;]*m", "", log).splitlines():
+        m = re.match(r"\[[^|]*\|(?:ERROR|CRITICAL)\|([^|]*)\|[^\]]*\] (.*)", x)
+        if m and not m[2].startswith("Traceback"):
+            c[m[1].strip(), re.sub(r"\d+", "N", " ".join(m[2].split()))[:60]] += 1
+    return c
+
+
+# ---- 보고 ---------------------------------------------------------------------
+def tell(who, say, icon="✅"):
+    return run(["village-tell", "say", "--from", who, "--icon", icon, say])[0] == 0
+
+
+def log_only(who, say):
+    body = {"from": who, "kind": "cron_done", "icon": "✅", "say": say[:300], "source": "rounds", "share": False}
+    try:
+        urllib.request.urlopen(urllib.request.Request(VILLAGE + "/api/event", json.dumps(body).encode(), {"Content-Type": "application/json"}), timeout=8).close()
+    except OSError as e:
+        print("하루 정리를 남기지 못함:", who, type(e).__name__)
+
+
+def judge(st, key, who, msg, now, send=tell, strikes=STRIKES):
+    """한 가지를 확인한 결과를 적고, 알릴 때가 되면 알린다."""
+    s = st.setdefault("seen", {}).setdefault(key, {})
+    c = st.setdefault("count", {}).setdefault(who, [0, 0])
+    c[0] += 1
+    if not msg:
+        if s.get("told") and not send(who, "나아졌어요: " + s.get("msg", ""), "✅"):
+            return
+        s.clear()
+        return
+    c[1] += 1
+    s["n"], s["msg"] = s.get("n", 0) + 1, msg
+    if s["n"] >= strikes and now - s.get("told", 0) >= REMIND and send(who, msg, "⚠️"):
+        s["told"] = now
+
+
+def patrol(send=tell):
+    try:
+        with urllib.request.urlopen(VILLAGE + "/api/apps", timeout=30) as r:
+            d = json.load(r)
+    except (OSError, ValueError):
+        return False
+    apps = [a for a in d.get("apps") or [] if a.get("name")]
+    down = [a["name"] for a in apps if a.get("running") is False]
+    lost = [p for p in d.get("peers") or [] if not p.get("ok") or p.get("stale")]
+    bad = (["멈춘 주민: " + ", ".join(down)] if down else []) + (["이웃 마을과 연락이 안 돼요"] if lost else [])
+    return send("강아지", "멍! 마을을 한 바퀴 돌았어요. " + (" · ".join(bad) if bad else f"주민 {len(apps)}명 모두 제자리에 있어요."), "⚠️" if bad else "🐾")
+
+
+def weekly(send=tell):
+    try:
+        plays, secs = json.loads(ct(105, "python3", "-c", STATS)[1])
+    except ValueError:
+        return False
+    ko = {"TV": "TV", "Movies": "영화", "Music": "음악"}
+    parts = [f"{ko.get(k, k)} {v}번 {secs.get(k, 0) / 3600:.1f}시간" for k, v in plays.items() if k != "Total" and v]
+    return send("Tautulli", "지난 7일 Plex 시청 통계예요. " + (f"모두 {plays.get('Total', 0)}번 {secs.get('Total', 0) / 3600:.1f}시간: " + ", ".join(parts) if parts else "재생이 없었어요."), "📊")
+
+
+def flask(st, now, send=tell):
+    """어제부터 많이 되풀이된 오류 가운데 최근 한 주에 말하지 않은 것만."""
+    told = {k: t for k, t in st.get("ff", {}).items() if now - t < 7 * 86400}
+    top = [(k, n) for k, n in ff_errors(ct(105, "sh", "-c", "docker logs --since 24h flaskfarm 2>&1", timeout=90)[1]).most_common() if n >= FF_MIN]
+    new, seen = [], set()
+    for (p, e), n in top:
+        if f"{p}|{e}" not in told and p not in seen and len(new) < 3:      # 플러그인마다 하나씩
+            new.append((p, e, n))
+            seen.add(p)
+    if new and send("FlaskFarm", "하루 동안 되풀이된 오류예요: " + " · ".join(f"{p} {n}번({e[:40].strip()})" for p, e, n in new), "⚠️"):
+        told.update({"|".join(k): now for k, _ in top})
+    st["ff"] = told
+    return True
+
+
+def close_day(st):
+    for who, (n, bad) in st.get("count", {}).items():
+        extra = ""
+        if who == "디스코드봇":
+            k = bot("today")[1]
+            extra = f" 접속은 {k}번 끊겼다가 돌아왔어요." if k else " 접속 끊김은 없었어요."
+        log_only(who, f"오늘 {n}번 살펴봤어요. " + (f"이상이 {bad}번 보였어요." if bad else "이상은 없었어요.") + extra)
+    st["count"] = {}
+
+
+def once(st, key, day, ok, do):
+    """하루에 한 번. 실패하면 다음 순찰 때 다시."""
+    if ok and st.setdefault("done", {}).get(key) != day and do():
+        st["done"][key] = day
+
+
+def rounds(st, now, dry=False):
+    t = time.localtime(now)
+    day, hm = time.strftime("%Y-%m-%d", t), t.tm_hour * 60 + t.tm_min
+    found = [(f"web:{n}", n, web(n)) for n in WEB] + [("bot", "디스코드봇", bot()[0]), ("drive", "rclone", drive())]
+    if dry or now - st.get("models", 0) >= 3 * 3600 - 60:
+        found.append(("models", "litellm 프록시", models()))
+        st["models"] = now
+    if dry or st.get("vault") != day:
+        found.append(("vault", "vaultwarden", vault()))
+        st["vault"] = day
+    if dry:
+        for k, who, msg in found:
+            print(f"{who} [{k}] {msg or '이상 없음'}")
+        return
+    for k, who, msg in found:
+        judge(st, k, who, msg, now, strikes=1 if k == "vault" else STRIKES)
+    once(st, "아침", day, 545 <= hm < 720, patrol)
+    once(st, "저녁", day, 1265 <= hm < 1380, patrol)
+    once(st, "통계", day, t.tm_wday == 0 and 545 <= hm < 720, weekly)
+    once(st, "FF", day, 545 <= hm < 720, lambda: flask(st, now))
+    once(st, "마감", day, hm >= 1430, lambda: close_day(st) or True)
+
+
+def test():
+    sent, st, T = [], {}, 10 ** 9
+    send = lambda *a: sent.append(a) or True  # noqa: E731
+    judge(st, "a", "가", "고장", T, send)
+    assert not sent
+    judge(st, "a", "가", "고장", T + 600, send)
+    judge(st, "a", "가", "고장", T + 1200, send)
+    assert sent == [("가", "고장", "⚠️")]
+    judge(st, "a", "가", "고장", T + 600 + REMIND, send)
+    judge(st, "a", "가", "", T + 99999, send)
+    judge(st, "a", "가", "", T + 99999, send)
+    assert len(sent) == 3 and sent[-1] == ("가", "나아졌어요: 고장", "✅") and st["count"]["가"] == [6, 4]
+    judge(st, "b", "나", "잠깐", 1, send)
+    judge(st, "b", "나", "", 2, send)
+    assert len(sent) == 3                                      # 한 번 튄 것은 알리지 않는다
+    judge(st, "c", "다", "고장", T, lambda *a: False, 1)
+    judge(st, "c", "다", "고장", T + 1, send, 1)
+    assert len(sent) == 4                                      # 못 전했으면 다음에 다시
+    log = ["100.0 x: Attempting a reconnect in 1s", "103.0 gaierror", "160.0 has successfully RESUMED session a", "9000.5 Attempting a reconnect"]
+    assert bot_state(log[:3]) == (False, 1) and bot_state(log) == (True, 2) and bot_state([]) == (False, 0)
+    c = ff_errors("\x1b[31m[2026-12-31 1:1|ERROR|klive|x.py:3]\x1b[0m 채널 12 실패\n[d|ERROR|klive|x.py:3] 채널 99 실패\n[d|ERROR|k|y:1] Traceback (most\n[d|INFO|k|y:1] 좋음")
+    assert c == {("klive", "채널 N 실패"): 2}, c
+    st, n = {}, []
+    once(st, "k", "d1", True, lambda: n.append(1))
+    once(st, "k", "d1", True, lambda: n.append(1) or True)
+    once(st, "k", "d1", True, lambda: n.append(1) or True)
+    assert len(n) == 2
+    print("시험 통과")
+
+
+def main(a):
+    if a == ["--test"]:
+        return test()
+    if a == ["--dry"]:
+        return rounds({}, time.time(), dry=True)
+    if a[:1] == ["--now"] and len(a) == 2:
+        show = lambda *x: print(*x) or True  # noqa: E731
+        return {"강아지": lambda: patrol(show), "Tautulli": lambda: weekly(show), "FlaskFarm": lambda: flask({}, time.time(), show)}[a[1]]()
+    if a:
+        sys.exit(__doc__)
+    os.makedirs(os.path.dirname(ST), mode=0o700, exist_ok=True)
+    lock = open(os.path.dirname(ST) + "/lock", "w")
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        with open(ST, encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    try:
+        rounds(st, time.time())
+    finally:
+        with open(ST + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(st, f, ensure_ascii=False)
+        os.replace(ST + ".tmp", ST)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -23,6 +23,9 @@ import re
 import threading
 import time
 
+import chain
+import runbook
+
 # ---- 설정(env) ------------------------------------------------------------
 def _b(key: str, default: bool = False) -> bool:
     v = os.getenv(key, "").strip().lower()
@@ -318,6 +321,9 @@ def _tick_rules(force: bool = False) -> dict | None:
            "reason": r["reason"]}
     executed = _execute_stage(dec)
     print(f"[ops] 단계 {r['prev']} → {st} ({STAGE_NAMES.get(st)}): {r['reason']} · {(executed or {}).get('detail', '')}"[:300], flush=True)
+    if _deps["add_event"] and r["changed"] and (executed or {}).get("ok") and runbook.boss("zeeps"):      # 호스트가 재고, 비서가 정하고, 호스트가 따른다
+        chain.up("zeeps", "서버 상태가 바뀌었어요. " + str(r["reason"]), "", _deps["add_event"], share=None, first=True)
+        chain.order("zeeps", f"경보 {r['prev']}단계 → {st}단계({STAGE_NAMES.get(st)})로 맞춰 주세요.", _deps["add_event"])
     res = _explain(r) or {}
     say = str(res.get("say") or "").strip()
     if not say:
@@ -472,7 +478,8 @@ def _emit(res: dict) -> None:
         line = str(t.get("line") or "").strip()
         if not name or not line:
             continue
-        add_event({"from": name, "to": chair, "kind": "ask", "icon": "🗣️", "say": line[:300]})
+        up = runbook.boss(name) if name != chair else ""                 # 앱은 서버 관리자에게, 관리자는 비서에게 말한다
+        add_event({"from": name, "to": up or chair, "kind": "ask", "icon": "🗣️", "say": line[:300]})
     say = str((res.get("decision") or {}).get("say") or "").strip()
     if say:
         add_event({"from": chair, "to": "담당들", "kind": "ask", "icon": "🧑‍⚖️", "say": say[:300]})

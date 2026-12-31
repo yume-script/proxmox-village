@@ -4,6 +4,7 @@
 문서는 이 컴퓨터 안에만 둔다(주소·경로가 들어가므로 저장소에 올리지 않는다). 매번 새로 읽어 고치면 바로 반영된다.
 쓰는 약속
   별명: YM_PLAYER, ym_player     감시 목록·컨테이너 이름이 주민 이름과 다를 때
+  상관: media                   보고를 받고 지시를 내리는 주민(chain.py). 없으면 맨 위
   ## 먼저 할 일                   서비스가 멈췄다는 알림에 이 절의 앞부분이 붙는다
 00_ 로 시작하는 파일은 주민이 아닌 공통 문서(비상 연락망)다.
 """
@@ -53,6 +54,12 @@ def owner(service):
             if want in [x.strip().lower() for x in line.split(",")]:
                 return n
     return ""
+
+
+def boss(name):
+    """상관의 이름. 문서 앞머리(첫 ## 전)의 '상관:' 줄에서 읽는다. 없으면 ''."""
+    m = re.search(r"^상관:[ \t]*(\S.*?)[ \t]*$", re.split(r"^## ", text(name), maxsplit=1, flags=re.M)[0], re.M)
+    return m.group(1) if m else ""
 
 
 def section(name, title):

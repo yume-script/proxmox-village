@@ -9,6 +9,7 @@ G.A.S통신(gas_report) — 를 디스코드 웹훅으로 보낸다. 디스코�
 - 직접 대화: 사람이 주민 창에서 나눈 대화(POST /api/chat)는 server.py 가 offer_chat 으로 바로 넣는다.
 - 빼는 것: 비서 운영 알림(ops_note — secretary.py 가 이미 같은 웹훅으로 보냄), 디스코드 /마을 질문의 중계(source=ask_relay —
   봇이 그 자리에서 이미 답함), 편지 연출(mail).
+- 체계대로 올라온 보고(chain.py)는 앱이 아니라 비서 이름으로 한 번만 보낸다.
 - 멘션은 막는다 (allowed_mentions 비움).
 
 [환경 변수]
@@ -92,7 +93,8 @@ def speaker(ev: dict) -> str:
 
 def format_event(ev: dict) -> str:
     """이벤트 하나 → 디스코드 한두 줄(말한 이름은 username 으로 가므로 빼고). 보낼 것이 아니면 ""."""
-    if ev.get("kind") not in KINDS or ev.get("source") in SKIP_SOURCES:
+    chained = ev.get("kind") == "ops_note" and ev.get("source") == "chain" and ev.get("share") is True      # 체계대로 올라온 보고를 비서가 모두에게
+    if ev.get("share") is False or not chained and (ev.get("kind") not in KINDS or ev.get("source") in SKIP_SOURCES):
         return ""
     say = _clean(ev.get("say"))
     if not say:

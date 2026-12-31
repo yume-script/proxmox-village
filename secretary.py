@@ -52,6 +52,7 @@ import urllib.request
 from datetime import datetime, timedelta
 from functools import partial
 
+import chain
 import runbook
 
 print = partial(print, flush=True)   # systemd 로그에 바로 남도록 (stdout 버퍼링 방지)  # noqa: A001
@@ -682,7 +683,15 @@ def digest_build(now: datetime | None = None, boa=None) -> str:
 def notify(texts: list[str], title: str, add_event=None, post=None) -> None:
     if not texts:
         return
-    full_body = "\n".join(texts)
+    lines = []
+    for t in texts:                    # 담당 주민이 있으면 지휘 체계(앱 → 서버 관리자 → 비서, 지시는 거꾸로)도 남긴다
+        try:
+            way = chain.note(t, add_event or (lambda _e: None))
+        except Exception as e:  # noqa: BLE001  — 체계 표시 때문에 알림이 막히면 안 된다
+            print(f"[비서/알림] 체계 표시 실패: {type(e).__name__}")
+            way = ""
+        lines.append(t + (f"\n-# {way}" if way else ""))
+    full_body = "\n".join(lines)
     content = f"-# {title}\n{full_body}"
     if len(content) > 1990:
         content = content[:1990] + "…"

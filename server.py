@@ -567,9 +567,11 @@ def add_event(d):
         while _events and _events[0]["ts"] < cutoff:
             _events.pop(0)
         if ev["kind"] == "life" and isinstance(d.get("lines"), list):      # 주민 잡담(life.py 가 만든 것만)
-            ev["lines"] = [{"who": _clip(x.get("who")), "say": _clip(x.get("say"), 80)} for x in d["lines"][:4] if isinstance(x, dict)]
+            ev["lines"] = [{"who": _clip(x.get("who")), "say": _clip(x.get("say"), 80)} for x in d["lines"][:6] if isinstance(x, dict)]
             ev["news"] = _clip(d.get("news"), 100)
             ev["bond"] = _clip(d.get("bond"), 80)
+            ev["third"], ev["story"] = _clip(d.get("third")), _clip(d.get("story"), 60)
+            ev["share"] = d.get("share") is not False                     # 디스코드로도 보낼지(chat_relay)
     if ev["kind"] in REPORT_KINDS:
         _add_report(ev)
     if ev["kind"] in ("cron_start", "cron_done"):
@@ -1957,15 +1959,15 @@ def chat_complete(cid, messages, guest=False, bond="", note="", notes=False):
 
 
 # ---- 운영자(ops)용 보조: litellm JSON 호출 · ssh 한 줄 실행 ----------------
-def _ops_llm_json(system_prompt, user_prompt):
+def _ops_llm_json(system_prompt, user_prompt, model=None, temperature=0.5, max_tokens=700):
     """litellm 에 system+user 를 보내 '순수 JSON' 응답을 받아 dict 로 돌려준다.
     실패하면 None. ops.py 가 회의를 열 때 쓴다(기본 모델/키는 server 가 들고 있음)."""
     if not LITELLM_URL:
         return None
-    model = (LITELLM_MODEL or "").strip()
+    model = (model or LITELLM_MODEL or "").strip()
     if not model:
         return None
-    payload = {"model": model, "stream": False, "temperature": 0.5, "max_tokens": 700,
+    payload = {"model": model, "stream": False, "temperature": temperature, "max_tokens": max_tokens,
                "messages": [{"role": "system", "content": str(system_prompt)[:4000]},
                             {"role": "user", "content": str(user_prompt)[:8000]}]}
     import urllib.request
@@ -1997,6 +1999,11 @@ def _ops_llm_json(system_prompt, user_prompt):
             except ValueError:
                 return None
     return None
+
+
+def _life_llm_json(system_prompt, user_prompt):
+    """주민 잡담용. PROXMOX_VILLAGE_LIFE_MODEL 이 있으면 그 모델로(운영·비서의 한도와 섞이지 않게)."""
+    return _ops_llm_json(system_prompt, user_prompt, _clean_env("PROXMOX_VILLAGE_LIFE_MODEL"), 0.9, 1000)
 
 
 def _ops_ssh_run(ssh_target, command):
@@ -2637,7 +2644,7 @@ def main():
     try:
         import ops as _ops
         import weather
-        if life.start(add_event, _ops_llm_json, get_apps_snapshot, get_status_for, _ops.current_directive, weather.snapshot):
+        if life.start(add_event, _life_llm_json, get_apps_snapshot, get_status_for, _ops.current_directive, weather.snapshot):
             print("  마을 생활 ON")
     except Exception as e:  # noqa: BLE001
         print(f"  마을 생활 기동 실패: {type(e).__name__}")

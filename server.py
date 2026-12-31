@@ -576,7 +576,7 @@ def add_event(d):
     chained = daylog.ENABLED and chain.wants(ev)
     if chained:                                           # 상관에게 보고하고, 모두에게는 비서가 알린다
         ev["to"], ev["share"] = chain.path(ev["from"])[1], False
-    elif ev["source"] == chain.SOURCE and isinstance(d.get("share"), bool):
+    elif (ev["source"] == chain.SOURCE or d.get("share") is False) and isinstance(d.get("share"), bool):      # share: false 는 하루 로그에만 남길 보고
         ev["share"] = d["share"]
     if ev["kind"] in REPORT_KINDS:
         _add_report(ev)

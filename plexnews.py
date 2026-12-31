@@ -8,6 +8,7 @@ Shyni(library.new 웹훅) → 그 서버의 마을 shyni.py 가 추려 넘김(so
   PROXMOX_VILLAGE_PLEX_NAME      보고하는 주민 이름 (기본 Tautulli)
   PROXMOX_VILLAGE_SHYNI_NAME     샤이니 소식을 보고하는 주민 이름 (기본 샤이니)
   PROXMOX_VILLAGE_PLEX_SKIP      빼는 보관함 이름의 일부, 쉼표로 (기본 "🔞,성인")
+  PROXMOX_VILLAGE_PLEX_MUTE      1 이면 PLEX 새 영상은 보고하지 않는다(샤이니가 같은 영상을 알릴 때). 샤이니 소식은 그대로
   PROXMOX_VILLAGE_PLEX_QUIET     조용해진 뒤 기다리는 초 (기본 180)
   PROXMOX_VILLAGE_PLEX_MAX_WAIT  처음 소식 뒤 가장 오래 기다리는 초 (기본 900)
 """
@@ -34,6 +35,7 @@ PATH = os.getenv("PROXMOX_VILLAGE_PLEX_FILE", "") or os.path.join(os.path.dirnam
 SHYNI_NAME = os.getenv("PROXMOX_VILLAGE_SHYNI_NAME", "").strip() or "샤이니"
 SHYNI_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "shyninews.json")
 MAX_ITEMS = 3000
+MUTE = os.getenv("PROXMOX_VILLAGE_PLEX_MUTE", "").strip() == "1"
 NAMES_PER_LIB = 4
 TEXT_MAX = 900
 
@@ -130,6 +132,8 @@ SOURCES = {"plex": News(NAME, "PLEX", PATH), "shyni": News(SHYNI_NAME, "샤이�
 
 def add(d, now=None):
     """소식 하나를 출처에 맞는 통에 담는다(Tautulli 소식에는 source 가 없다)"""
+    if MUTE and d.get("source") != "shyni":
+        return False
     return SOURCES["shyni" if d.get("source") == "shyni" else "plex"].add(d, now)
 
 

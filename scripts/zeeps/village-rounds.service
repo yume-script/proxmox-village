@@ -1,0 +1,9 @@
+# /etc/systemd/system/village-rounds.service
+[Unit]
+Description=빌리지 주민 순찰(보고 없던 주민들의 점검)
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/village-rounds
+Nice=10
+TimeoutStartSec=540

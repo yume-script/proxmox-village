@@ -1,0 +1,7 @@
+# /etc/systemd/system/village-rounds.timer
+[Unit]
+Description=빌리지 주민 순찰(10분마다)
+[Timer]
+OnCalendar=*:03/10
+[Install]
+WantedBy=timers.target

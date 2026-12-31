@@ -1493,7 +1493,7 @@ async function pollEvents() {
       if (e.kind === "cron_done" || e.kind === "gas_report") {
         if (!reportSeen.has(e.id)) {             // 지난 보고 채우기가 먼저 올렸으면 건너뜀
           markReportSeen(e.id);
-          pushChat(e.from, secretaryName(), reportText(e), reportReply(e));
+          pushChat(e.from, e.to || secretaryName(), reportText(e), reportReply(e));      // 지휘 체계가 있으면 to 는 상관(서버 관리자)
         }
         pushEvent(fromVk, icon, e.from || "", e.kind === "gas_report" ? "gas" : "cron", esc(e.say || (e.kind === "gas_report" ? "통신 접수" : "작업 완료")));
       }
@@ -1532,6 +1532,11 @@ async function pollEvents() {
     if (e.kind === "narrate") {
       if (fromVk) setBubble(fromVk, { emoji: icon, text: e.say || "", dur: COURIER_TALK + 1200 });
       pushChat(e.from, "", e.say || "", "", true);
+      continue;
+    }
+    // 지휘 체계로 전하는 말(chain.py): 위 fireTransfer 로 주고받는 모습만 보이고 마을 일지에 한 줄. 대화 창에는 처음 보고와 비서의 알림만 남긴다.
+    if (e.kind === "relay") {
+      pushEvent(toVk || fromVk, icon, `${e.from} → ${e.to}`, "", esc((e.say || "").split("\n")[0]));
       continue;
     }
     // 외부에서 온 편지: 우체통에 이펙트 → 비서가 걸어가 확인 → 대화 창에 올린다.

@@ -19,6 +19,7 @@ import threading
 import time
 import urllib.request
 
+import chain
 import runbook
 
 DIR = os.path.join(runbook.DATA, "daylog")
@@ -157,6 +158,13 @@ def on_event(ev, secretary="비서"):
         for x in ev.get("lines") or []:
             write(x.get("who"), "말", x.get("say"), ts)
         return
+    if ev.get("source") == chain.SOURCE:                   # 지휘 체계로 전한 말: 본인 기록과 겹치지 않게 전달·지시로만
+        to = str(ev.get("to") or "")
+        if kind == "relay" and ev.get("icon") == "📣":
+            write(who, "지시", "(%s에게) %s" % (to, say), ts)
+        elif kind == "ops_note" or runbook.boss(who) == secretary and say.startswith(("서버 상태",)) or " 보고입니다. " in say:
+            write(who, "전달", "(%s에게) %s" % (to, say), ts)
+        return
     if kind == "cron_start":
         write(who, "시작", say or "일을 시작했어요", ts)
     elif kind == "cron_done":
@@ -247,7 +255,7 @@ def _peer_events(url):
         return json.loads(r.read().decode("utf-8", "replace")).get("events") or []
 
 
-def _loop(apps, directive, peers, secretary):
+def _loop(apps, directive, peers, secretary, raise_up=None):
     st, sent, seen, day = load_state(), None, {}, ""
     while True:
         try:
@@ -258,6 +266,8 @@ def _loop(apps, directive, peers, secretary):
                         dup = not sent and int(ev.get("ts", 0)) <= _last.get(str(ev.get("from")), (0,))[0]   # 재시작 전에 적은 것
                         if ev.get("id") and ev["id"] not in seen and not dup:
                             on_event(ev, secretary)
+                            if raise_up and chain.wants(ev):               # 이웃 마을 주민의 경보도 체계대로. 디스코드에는 이웃이 이미 보냈다
+                                chain.up(ev["from"], ev.get("say"), ev.get("icon"), raise_up, share=False)
                             seen[ev["id"]] = now
                 except (OSError, ValueError):
                     pass
@@ -277,12 +287,12 @@ def _loop(apps, directive, peers, secretary):
         time.sleep(EVERY)
 
 
-def start(apps, directive, peers=(), secretary="비서"):
+def start(apps, directive, peers=(), secretary="비서", raise_up=None):
     """켜져 있으면 이전 로그를 이어받고 감시를 시작한다. 이어받은 내용을 돌려준다(꺼져 있으면 '')."""
     if not ENABLED:
         return ""
     say = resume(secretary=secretary)
-    threading.Thread(target=_loop, args=(apps, directive, list(peers), secretary), name="village-daylog", daemon=True).start()
+    threading.Thread(target=_loop, args=(apps, directive, list(peers), secretary, raise_up), name="village-daylog", daemon=True).start()
     return say
 
 
@@ -335,6 +345,11 @@ def _selftest():
         ev("cron_start", "C", "옛날 일", now - 7 * 3600)
         ev("ops_note", "비서", "⛔ 텔레그램 자동 올리기 응답 없음 - x\n영향", now - 3000)
         ev("ops_note", "비서", "🔧 텔레그램 자동 올리기 응답이 없어 다시 시작했어요", now - 2900)
+        ev("relay", "zeeps", "의사 보고입니다. 뜨거워요", now - 80, to="비서", source="chain")
+        ev("relay", "비서", "맞춰 주세요", now - 80, to="zeeps", icon="📣", source="chain")
+        ev("ops_note", "비서", "⚠️ [의사 → zeeps] 뜨거워요", now - 80, to="모두", source="chain")
+        assert read("zeeps")["lines"][0]["kind"] == "전달" and [x["kind"] for x in read("비서")["lines"]][-2:] == ["지시", "전달"]
+        os.remove(os.path.join(DIR, "2026-12-27", "zeeps.log"))
         ev("life", "A", "", now - 60, lines=[{"who": "A", "say": "안녕"}, {"who": "B", "say": "응"}])
         assert [x["kind"] for x in read("업로더")["lines"]] == ["상태", "조치"]
         _open.clear(), _last.clear()                        # 재시작한 셈

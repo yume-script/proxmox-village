@@ -50,6 +50,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import appsource
 import auth
 import cronrun
+import chain
 import daylog
 import layout
 import life
@@ -572,6 +573,11 @@ def add_event(d):
             ev["bond"] = _clip(d.get("bond"), 80)
             ev["third"], ev["story"] = _clip(d.get("third")), _clip(d.get("story"), 60)
             ev["share"] = d.get("share") is not False                     # 디스코드로도 보낼지(chat_relay)
+    chained = daylog.ENABLED and chain.wants(ev)
+    if chained:                                           # 상관에게 보고하고, 모두에게는 비서가 알린다
+        ev["to"], ev["share"] = chain.path(ev["from"])[1], False
+    elif ev["source"] == chain.SOURCE and isinstance(d.get("share"), bool):
+        ev["share"] = d["share"]
     if ev["kind"] in REPORT_KINDS:
         _add_report(ev)
     if ev["kind"] in ("cron_start", "cron_done"):
@@ -583,6 +589,8 @@ def add_event(d):
         chat_relay.offer(ev)
     except Exception:  # noqa: BLE001
         pass
+    if chained:
+        chain.up(ev["from"], ev["say"], ev["icon"], add_event)
     return ev
 
 
@@ -2626,7 +2634,7 @@ def main():
     # 주민별 하루 로그(daylog.py): 다른 일꾼보다 먼저 켜서 이전 로그를 이어받는다. PROXMOX_VILLAGE_DAYLOG=1
     try:
         import ops as _ops0
-        said = daylog.start(get_apps_snapshot, _ops0.current_directive, APP_PEERS, MAIL_CHAIR)
+        said = daylog.start(get_apps_snapshot, _ops0.current_directive, APP_PEERS, MAIL_CHAIR, add_event)
         if said:
             print(f"  하루 로그 ON · {said}")
     except Exception as e:  # noqa: BLE001

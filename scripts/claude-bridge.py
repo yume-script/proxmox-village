@@ -14,7 +14,7 @@
   * 대화에서 "스캔 끝나면 알려줘" → watch_add. 다리가 1분마다 조건만 확인하고(모델은 부르지 않음), 되면 비서에게 보고한다.
     조건은 서비스가 끝남 / 로그에 글자가 나타남 두 가지뿐이고, 보고 문장은 여기서 정해진 틀로 만든다.
   * 호스트 터미널에서도 쓴다:
-      claude-bridge.py say "전체 스캔 끝났어요"
+      claude-bridge.py say [--from 주민] [--icon ⚠️] "전체 스캔 끝났어요"
       claude-bridge.py watch "전체 스캔" service 105 shyni-fullscan2 [시간]
       claude-bridge.py watch "백업" log 105 /var/log/x.log "완료" [시간]
       claude-bridge.py watches | unwatch <번호>
@@ -273,9 +273,9 @@ class watches:
         self.lock.close()
 
 
-def tell(say, icon="✅"):
+def tell(say, icon="✅", who=""):
     """마을 비서에게 보고한다. 성공하면 True."""
-    body = {"from": NAME, "kind": "cron_done", "icon": icon, "say": redact(" ".join(str(say).split()))[:200],
+    body = {"from": who or NAME, "kind": "cron_done", "icon": icon, "say": redact(" ".join(str(say).split()))[:200],
             "source": "claude-bridge"}
     try:
         req = urllib.request.Request(VILLAGE + "/api/event", data=json.dumps(body).encode("utf-8"),
@@ -908,8 +908,11 @@ def serve_main():
 def cli_main(cmd, a):
     os.umask(0o077)
     try:
+        opt = {"--from": "", "--icon": "✅"}
+        while cmd == "say" and len(a) > 2 and a[0] in opt:      # 다른 주민의 스크립트가 제 이름으로 보고할 때
+            opt[a[0]], a = a[1][:40], a[2:]
         if cmd == "say" and len(a) == 1:
-            if not tell(a[0]):
+            if not tell(a[0], opt["--icon"], opt["--from"]):
                 sys.exit("비서에게 전하지 못했습니다")
             print("비서에게 전했습니다")
         elif cmd == "watch" and len(a) in (4, 5) and a[1] == "service":

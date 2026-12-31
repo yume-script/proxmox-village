@@ -1,0 +1,3 @@
+#!/bin/sh
+# 터미널의 클로드가 비서 창 [업무] 탭으로 보고하고 승인받기(사용법은 village-work.py 머리말). 호스트 /usr/local/bin 에 둔다
+exec /usr/bin/python3 -I /usr/local/lib/claude-bridge/village-work.py desk "$@"

@@ -158,7 +158,7 @@ def load_apps(path):
                      # patrol:{"top_match":[...]} — 호스트 top 부하만큼 외곽 순환 길을 도는 주민
                      # (patrol:{"host_cpu":true} 면 호스트 전체 CPU), guest:"plex01" — 그 게스트/호스트의 CPU 를 보여 주는 주민
                      "patrol": e.get("patrol"), "guest": e.get("guest"),
-                     # place:"library" — 일터가 있는 배경에서 설 앞마당(web/village.js 의 SCENES)
+                     # place:"library" — 일터별 자리가 있는 배경에서 설 앞마당(web/village.js 의 SCENES, 지금 배경은 village 를 씀)
                      "place": e.get("place"),
                      # web:"https://…" — 주민이 관리하는 웹. 창에 [🌐 웹 열기] 단추
                      "web": e.get("web"),

@@ -2054,14 +2054,14 @@ _BG_RE = re.compile(r"^background[A-Za-z0-9_-]*\.(png|jpe?g|webp)$", re.I)
 
 
 def list_backgrounds():
-    """web/art/ 의 background*.png|jpg|webp 목록(마을 배경 후보). 기본 background.png 가 맨 앞."""
+    """web/art/ 의 background*.png|jpg|webp 목록(마을 배경 후보). 기본(다섯 마을)이 맨 앞."""
     art = os.path.join(WEB_DIR, "art")
     try:
         names = [n for n in os.listdir(art)
                  if _BG_RE.match(n) and os.path.isfile(os.path.join(art, n))]
     except OSError:
         names = []
-    names.sort(key=lambda n: (os.path.splitext(n)[0].lower() != "background", n.lower()))
+    names.sort(key=lambda n: (n.lower() != "background-villages.webp", n.lower()))
     return {"backgrounds": ["art/" + n for n in names]}
 
 

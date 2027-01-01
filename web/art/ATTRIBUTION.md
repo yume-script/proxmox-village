@@ -15,13 +15,13 @@ idle 다리와 새로 그린 책상 다리를 이어 전신으로 만들었습�
 원본 레퍼런스 이미지의 저작권·라이선스는 프로젝트 소유자가 관리합니다. 이 저장소는
 사설 홈랩 대시보드용으로만 사용합니다.
 
-## 배경 (`web/art/background.png`)
+## 배경 (`web/art/background-villages.webp`, `web/art/background-modern.webp`)
 
-- **가운데 분수대 마을**: 오픈소스 프로젝트 **agent-village**
-  (<https://github.com/kangCCCC/agent-village>) 의 기본 아트를 재사용했습니다.
-  저작자 강C, 라이선스 MIT (`LICENSE-agent-village` 참고).
-- **바깥 외곽**(풀밭·숲·바깥 길, 화면 밖 여백): 이 저장소에서 절차적으로 생성해
-  덧붙인 오리지널 이미지입니다(`scripts/extend_background.py`). 제3자 에셋 없음.
+- **다섯 마을**: 이미지 생성 AI(MOSS-Image)로 만든 마을 그림을 이어 붙였습니다.
+- **다섯 마을 (현대)**: 위 그림을 참고로 이미지 생성 AI(Gemini)가 현대식으로 다시 그린 것을 이어 붙였습니다.
+  관청 마을은 그 그림들의 건물을 색과 구성을 바꿔 조립했습니다.
+- 둘레 나무는 예전 기본 배경의 것입니다. 그 배경의 가운데 마을은 오픈소스 **agent-village**
+  (<https://github.com/kangCCCC/agent-village>, 저작자 강C, MIT, `LICENSE-agent-village` 참고)의 아트였습니다.
 
 ## 소품 (`web/art/props/`)
 

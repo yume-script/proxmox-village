@@ -124,13 +124,15 @@ linkPatrol();
  *   width   마을 영역의 논리 폭, frac 배경에서 마을 영역이 차지하는 비율
  *   char    주민 크기(기본 1). 건물과 비율을 맞춘 배경에서 줄인다
  *   by      주민을 나누는 기준(기본 _place), villages 마을 단추로 확대할 영역(마을 영역 비율)
- *   places  일터 앞마당 자리. apps.json 의 "place" 가 같은 주민이 차례로 선다
+ *   places  일터 앞마당 자리. apps.json 의 by 값이 같은 주민이 차례로 선다
  *   free    일터가 없거나 앞마당이 찬 주민의 자리
  *   rest    외곽에서 쉬는 주민의 자리(순환로 바깥이라 0~100 을 벗어난다)
  *   patrol  순찰 길(점과 선), board 날씨판 발 위치, mail 편지 이펙트 위치
  */
 // 다섯 마을(성 + 네 귀퉁이). 마을 하나가 1500×1000, 전체가 4650×2100 인 좌표로 적고 %로 바꾼다.
-function fiveVillages() {
+// 그림체만 다른 배경은 건물 자리가 같아 배치를 함께 쓰고(끌어 둔 자리도 공유), 다른 곳만 opt 로 준다.
+//   roads 마을별 순환로 위치 [l, r, t, b, cx, cy], screen 극장 스크린 세 귀퉁이(극장 마을 안 좌표)
+function fiveVillages(opt) {
   const W = 4650, H = 2100, pct = (x, y) => [x / W * 100, y / H * 100];
   const list = [   // 왼쪽 위 자리(x, y)와 그 안의 순환로 위치(l, r, t, b), 가운데 교차점(cx, cy)
     { key: "castle", name: "성", icon: "🏰", x: 1575, y: 550, l: 67, r: 1435, t: 52, b: 937, cx: 752, cy: 487 },
@@ -139,6 +141,7 @@ function fiveVillages() {
     { key: "library", name: "책", icon: "📚", x: 0, y: 1100, l: 90, r: 1402, t: 44, b: 931, cx: 750, cy: 464 },
     { key: "works", name: "일터", icon: "📦", x: 3150, y: 1100, l: 48, r: 1452, t: 36, b: 955, cx: 750, cy: 492 },
   ];
+  for (const v of list) if (opt.roads) [v.l, v.r, v.t, v.b, v.cx, v.cy] = opt.roads[v.key];
   // 건물에 가리지 않는 자리(마을 안 좌표)
   const spots = {
     castle: [[625, 700], [880, 700], [595, 235], [910, 235], [400, 445], [1090, 445], [655, 850], [850, 850], [265, 490], [1345, 535]],
@@ -170,41 +173,27 @@ function fiveVillages() {
   loops.push(["officeR", nt[0], n1, nt[nt.length - 1], "theaterL"], ["libraryR", st[0], s1, st[st.length - 1], "worksL"], nt, st,
     ["castleT", n1], ["castleB", s1], ["officeB", w1, "libraryT"], ["theaterB", e1, "worksT"], ["castleL", w1], ["castleR", e1]);
   return {
-    test: /background-villages\./, key: "villages", label: "다섯 마을", width: 4200, frac: 0.88, side: 0.006, char: 0.75, by: "_village",
+    test: opt.test, key: "villages", label: opt.label, width: 4200, frac: 0.88, side: 0.006, char: 0.75, by: "_village",
     villages: list.map((v) => ({ key: v.key, name: v.name, icon: v.icon, x: v.x / W, y: v.y / H, w: 1500 / W, h: 1000 / H })),
     places, free: [],
-    screen: [[216, 148], [432, 80], [217, 285]].map(([x, y]) => pct(3150 + x, y)),
+    screen: (opt.screen || [[216, 148], [432, 80], [217, 285]]).map(([x, y]) => pct(3150 + x, y)),
     rest: [[1800, 1], [1800, 0], [2850, 1], [2850, 0], [2325, 0], [2060, 0], [2590, 0], [2050, 1], [2600, 1]]
       .map(([x, up]) => pct(x, up ? top(x) + 110 : bottom(x) - 60)).concat([1925, 2725, 2170, 2480].map((x) => pct(x, top(x) - 10)), [1930, 2190, 2460, 2720].map((x) => pct(x, bottom(x) + 85))),
     board: { fx: 2325 / W, fy: 448 / H, k: 1.4 }, mail: { fx: 1250 / W, fy: 390 / H },
     patrol: { nodes, loops },
   };
 }
-const SCENES = [{
-  test: /background-workshop\./, key: "workshop2", label: "일터 마을", width: 2184, frac: 0.8, char: 0.87,
-  places: {
-    theater: [[21.2, 47.5], [27.6, 44.5], [14, 47.5], [34, 41.5]],
-    library: [[74, 46], [81.2, 49], [67.6, 44.5], [89, 47.5], [59.8, 38.5]],
-    depot: [[24.8, 59.5], [34, 83.5], [34, 70], [40.5, 80.5], [31.2, 58]],
-    yard: [[63.3, 56.5], [71.2, 58], [78.3, 61], [56.9, 65.5], [54, 88]],
-    plaza: [[44, 68.5], [40.5, 56.5], [40.5, 44.5], [41.2, 32.5], [42.6, 20.5], [66.2, 32.5], [18.3, 59.5]],
-  },
-  free: [[50, 82], [50, 14], [4, 50], [96, 50]],
-  screen: [[28.57, 11.75], [35.38, 9.9], [28.52, 19.8]],
-  side: 0.075,      // 외곽 = 순환로와 숲 사이 풀밭. 양옆에 이만큼(마을 폭 대비) 항상 보이게 한다
-  rest: [[-3.7, 16], [103.7, 16], [-3.7, 30], [103.7, 30], [-3.7, 44], [103.7, 44], [-3.7, 58], [103.7, 58], [-3.7, 72], [103.7, 72],
-    [103.7, 86], [103.7, 99], [-3.7, 86], [-3.7, 99], [20, 105], [35, 105], [65, 105], [80, 105]],
-  board: { fx: 0.587, fy: 0.21 }, mail: { fx: 0.2, fy: 0.7 },
-  patrol: {
-    nodes: {
-      tl1: [2.3, 15], tl2: [4.5, 7], tl3: [9.5, 3.3], t: [50, 3], tr3: [90.5, 3.3], tr2: [95.5, 7], tr1: [97.7, 15], r: [97.7, 49],
-      br1: [97.7, 83], br2: [95.5, 91.5], br3: [90.5, 95.3], b: [50, 95.5], bl3: [9.5, 95.3], bl2: [4.5, 91.5], bl1: [2.3, 83], l: [2.3, 49],
-      e: [60.6, 49], se: [57.3, 58.5], s: [50, 62.3], sw: [42.7, 58.5], w: [39.4, 49],
+const SCENES = [
+  fiveVillages({ test: /background-villages\./, label: "다섯 마을" }),
+  fiveVillages({
+    test: /background-modern\./, label: "다섯 마을 (현대)",
+    roads: {
+      castle: [65, 1435, 54, 940, 750, 487], office: [65, 1435, 54, 940, 750, 487], theater: [65, 1435, 54, 940, 750, 487],
+      library: [65, 1435, 54, 940, 750, 487], works: [45, 1455, 33, 956, 750, 492],
     },
-    loops: [["tl1", "tl2", "tl3", "t", "tr3", "tr2", "tr1", "r", "br1", "br2", "br3", "b", "bl3", "bl2", "bl1", "l", "tl1"],
-      ["e", "se", "s", "sw", "w"], ["r", "e"], ["b", "s"], ["l", "w"]],
-  },
-}, fiveVillages()];
+    screen: [[208, 125], [454, 48], [208, 305]],
+  }),
+];
 const PATROL_DEFAULT = { nodes: PATROL_NODES, edges: PATROL_EDGES };
 let SCENE = null;
 function applyScene(src) {
@@ -354,9 +343,9 @@ const GENERIC = new Set(["python", "python3", "node", "nodejs", "uvicorn", "guni
 /* ---------- 이미지 ---------- */
 const IMG = {};
 let imgReady = false;
-// 마을 배경: web/art/background*.png 중 하나(선택은 브라우저에 저장). 기본은 background.png.
+// 마을 배경: web/art/background*.{png,jpg,webp} 중 하나(선택은 브라우저에 저장). 기본은 다섯 마을.
 const BG_KEY = "pv_bg_v1";
-const BG_DEFAULT = "art/background.png";
+const BG_DEFAULT = "art/background-villages.webp";
 let BG_SRC = (() => { try { return localStorage.getItem(BG_KEY) || BG_DEFAULT; } catch (e) { return BG_DEFAULT; } })();
 // 배경은 해상도와 무관하게 논리 폭(VILLAGE_W / VILLAGE_FRAC)으로 늘려 쓴다(그리기는 BGW*SCALE로 늘림).
 // → 어떤 크기의 배경으로 갈아도 가운데 VILLAGE_FRAC 영역이 화면을 채우고,
@@ -554,7 +543,7 @@ function visibleWorldRect() {
 }
 // 주민이 서는 자리(발 위치) 후보: 마을 영역 가로·세로 비율(%). 길과 탁 트인 잔디만 골랐다 -
 // 가운데 동상·돌바닥 광장, 아래 연못, 우체통, 날씨 현황판, 네 모서리와 아래쪽의 울창한 나무 위는 뺐다.
-// (background.png·background01.png 공통 배치 기준. 배경 구도가 바뀌면 다시 골라야 한다)
+// (SCENES 에 배치가 없는 배경을 넣었을 때만 쓰는 공통 배치)
 const SLOT_SPOTS = [
   [25, 22], [25, 36], [25, 64], [25, 80], [75, 22], [75, 36], [75, 64], [75, 80],   // 세로 길
   [8, 50], [17, 50], [46, 69], [70, 50], [84, 50], [93, 50],                         // 가로 길(광장·우체통 빼고)
@@ -2815,7 +2804,7 @@ function bgLabel(src) {
   const s = SCENES.find((x) => x.test.test(src));
   if (s) return s.label;
   const n = src.replace(/^art\//, "").replace(/\.[a-z]+$/i, "");
-  return n === "background" ? "기본" : n.replace(/^background[-_]?/, "배경 ");
+  return n.replace(/^background[-_]?/, "배경 ");
 }
 function renderBgMenu() {
   const btn = document.getElementById("bg-toggle"), menu = document.getElementById("bg-menu");

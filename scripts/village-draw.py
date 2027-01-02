@@ -16,13 +16,14 @@ PC 가 꺼져 있으면 깨우고(wake 를 준 요청만), 그림은 한 장씩 
   VILLAGE_DRAW_MAC     깨울 PC 의 MAC  VILLAGE_DRAW_BCAST  집 안 브로드캐스트 주소
 
 API(X-Village-Token 필요)
-  GET  /state · /jobs · /job?id= · /image?id=
-  POST /draw {prompt, size, wake, source} · /delete {id}
+  GET  /state · /models · /jobs · /job?id= · /image?id=
+  POST /draw {prompt, size, wake, source, model?, negative?, seed?} · /delete {id}
 """
 import argparse
 import hmac
 import json
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -37,7 +38,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 ENV_FILE = "/etc/village-draw.env"
 E = os.environ.get
 SIZES = {"square": (1024, 1024), "wide": (1280, 720), "tall": (720, 1280)}
-SOURCES = ("village", "discord", "terminal")
+SOURCES = ("village", "discord", "terminal", "web")
 MAX_PROMPT, MAX_QUEUE, KEEP = 2000, 10, 200
 WAKE_WAIT, START_WAIT, DRAW_WAIT = 180, 20, 300      # 깨어나기 / 켜진 PC 에서 ComfyUI 기다리기 / 한 장 그리기(초)
 GOING = ("queued", "waking", "running")
@@ -105,28 +106,110 @@ def ready(can_wake, step):
     raise DrawError("pc_off", "PC를 깨웠지만 켜지지 않았어요")
 
 
-def graph(prompt, size, seed):
-    """Z-Image Turbo. 부정 프롬프트는 cfg 1 이라 쓰지 않는다."""
-    w, h = SIZES[size]
+# ---- 모델 --------------------------------------------------------------------
+# 파일 이름이 맞고 PC 에 있는 것만 고를 수 있다. 체크포인트(SDXL·SD1.5)는 PC 의 models/checkpoints 에 넣으면 저절로 나온다.
+DEFAULT_MODEL = "z_image_turbo_int8_convrot.safetensors"
+# 이름 규칙, 종류, 보일 이름, 설명, 부정 프롬프트가 듣는지, 추천 부정 프롬프트
+FAMILIES = (
+    (re.compile(r"z[_-]?image[_-]?turbo", re.I), "zimage", "Z-Image Turbo", "사진과 글자에 강하고 빨라요", False, ""),
+    (re.compile(r"^z[_-]?image(?![_-]?(turbo|edit|omni))", re.I), "zbase", "Z-Image", "Turbo보다 느리고 더 다양해요", True, "blurry, low quality, distorted, watermark"),
+    (re.compile(r"flux[_.-]?2[_-]klein(?!.*base)", re.I), "klein", "FLUX.2 klein", "그림과 디자인에 강하고 빨라요", True, "blurry, text, watermark"),
+    (re.compile(r"^anima[_-].*turbo", re.I), "animaturbo", "Anima Turbo", "애니 그림. 빨라요", False, ""),
+    (re.compile(r"^anima[_-]", re.I), "anima", "Anima", "애니 그림. 영어 태그나 문장", True, "worst quality, low quality, blurry, jpeg artifacts, text, watermark"),
+)
+PHOTO = "worst quality, low quality, blurry, deformed hands, extra fingers, cartoon, text, watermark"
+TAGS = "worst quality, low quality, lowres, bad anatomy, bad hands, extra digits, jpeg artifacts, signature, text, watermark"
+CHECKPOINTS = (
+    (re.compile(r"animagine", re.I), "Animagine XL", "애니 그림. 영어 태그로", TAGS),
+    (re.compile(r"illustrious", re.I), "Illustrious XL", "애니 일러스트. 영어 태그로", TAGS),
+    (re.compile(r"noob", re.I), "NoobAI XL", "애니 그림. 영어 태그로", TAGS),
+    (re.compile(r"juggernaut", re.I), "Juggernaut XL", "영화 같은 사진. 영어로", PHOTO),
+    (re.compile(r"realvis", re.I), "RealVisXL", "실제 같은 사진. 영어로", PHOTO),
+    (re.compile(r"dreamshaper", re.I), "DreamShaper", "판타지 그림. 영어로", TAGS),
+)
+
+
+def find_models():
+    """PC 에 있는 그림 모델. [{id, name, note, kind, negative, suggest}]"""
+    out = []
+    for f in comfy("/models/diffusion_models"):
+        for pat, kind, name, note, neg, suggest in FAMILIES:
+            if pat.search(f):
+                out.append({"id": f, "name": name, "note": note, "kind": kind, "negative": neg, "suggest": suggest})
+                break
+    for f in comfy("/experiment/models/checkpoints"):
+        name, size = f["name"], f.get("size") or 0
+        kind = "sdxl" if size > 5.5e9 or re.search(r"xl|pony|illustrious|noob", name, re.I) else "sd15"
+        known = next((k for k in CHECKPOINTS if k[0].search(name)), None)
+        out.append({"id": name, "name": known[1] if known else re.sub(r"\.(safetensors|ckpt)$", "", name.replace("\\", "/").split("/")[-1]),
+                    "note": known[2] if known else ("SDXL" if kind == "sdxl" else "SD 1.5") + " 체크포인트. 영어로", "kind": kind, "negative": True,
+                    "suggest": known[3] if known else TAGS})
+    names = [m["name"] for m in out]
+    for m in out:                                         # 같은 이름이 둘이면 파일 이름으로 구분한다
+        if names.count(m["name"]) > 1:
+            m["note"] = m["id"]
+    out.sort(key=lambda m: m["id"] != DEFAULT_MODEL)
+    return out
+
+
+def graph(job):
+    w, h = SIZES[job["size"]]
+    model, kind, seed = job.get("model") or DEFAULT_MODEL, job.get("kind") or "zimage", job["seed"]
     n = lambda kind, **inputs: {"class_type": kind, "inputs": inputs}      # noqa: E731
-    return {
-        "1": n("UNETLoader", unet_name="z_image_turbo_int8_convrot.safetensors", weight_dtype="default"),
-        "2": n("CLIPLoader", clip_name="qwen_3_4b_fp8_mixed.safetensors", type="lumina2", device="default"),
-        "3": n("VAELoader", vae_name="ae.safetensors"),
-        "4": n("ModelSamplingAuraFlow", model=["1", 0], shift=3.0),
-        "5": n("CLIPTextEncode", clip=["2", 0], text=prompt),
-        "6": n("ConditioningZeroOut", conditioning=["5", 0]),
-        "7": n("EmptySD3LatentImage", width=w, height=h, batch_size=1),
-        "8": n("KSampler", model=["4", 0], positive=["5", 0], negative=["6", 0], latent_image=["7", 0], seed=seed,
-               steps=8, cfg=1.0, sampler_name="res_multistep", scheduler="simple", denoise=1.0),
-        "9": n("VAEDecode", samples=["8", 0], vae=["3", 0]),
-        "10": n("PreviewImage", images=["9", 0]),      # PC 에는 임시로만 남는다
-    }
+    negative = job.get("negative") or ""
+    g = {"5": n("CLIPTextEncode", clip=["2", 0], text=job["prompt"]), "6": n("CLIPTextEncode", clip=["2", 0], text=negative),
+         "9": n("VAEDecode", samples=["8", 0], vae=["3", 0]),
+         "10": n("PreviewImage", images=["9", 0])}        # PC 에는 임시로만 남는다
+
+    def sample(steps, cfg, sampler, scheduler, src="1"):
+        g["8"] = n("KSampler", model=[src, 0], positive=["5", 0], negative=["6", 0], latent_image=["7", 0], seed=seed,
+                   steps=steps, cfg=cfg, sampler_name=sampler, scheduler=scheduler, denoise=1.0)
+
+    def load(clip, clip_type, vae):
+        g.update({"1": n("UNETLoader", unet_name=model, weight_dtype="default"),
+                  "2": n("CLIPLoader", clip_name=clip, type=clip_type, device="default"), "3": n("VAELoader", vae_name=vae)})
+
+    if kind in ("sdxl", "sd15"):
+        if kind == "sd15":                                # 512 로 배운 모델이라 크게 그리면 사람이 둘이 된다
+            w, h = {"square": (640, 640), "wide": (832, 512), "tall": (512, 832)}[job["size"]]
+        g["1"] = n("CheckpointLoaderSimple", ckpt_name=model)
+        g["5"]["inputs"]["clip"] = g["6"]["inputs"]["clip"] = ["1", 1]
+        g["9"]["inputs"]["vae"] = ["1", 2]
+        g["7"] = n("EmptyLatentImage", width=w, height=h, batch_size=1)
+        if re.search(r"turbo|lightning", model, re.I):
+            sample(8, 2.0, "dpmpp_sde", "karras")
+        else:
+            sample(28, 5.5, "euler_ancestral", "normal")
+    elif kind in ("anima", "animaturbo"):
+        load("qwen_3_06b_base.safetensors", "stable_diffusion", "qwen_image_vae.safetensors")
+        g["7"] = n("EmptyLatentImage", width=w, height=h, batch_size=1)
+        sample(*((10, 1.0) if kind == "animaturbo" else (30, 4.0)), "euler", "simple")
+    elif kind == "klein":
+        load("qwen_3_4b_fp8_mixed.safetensors", "flux2", "flux2-vae.safetensors")
+        if negative:                                      # cfg 1 로 배운 모델이라 NAG 로 밀어낸다(사람·차 빼기로 확인)
+            g["14"] = n("NAGuidance", model=["1", 0], nag_scale=5.0, nag_alpha=0.5, nag_tau=1.5)
+        else:
+            g["6"] = n("ConditioningZeroOut", conditioning=["5", 0])
+        g.update({"4": n("CFGGuider", model=["14" if negative else "1", 0], positive=["5", 0], negative=["6", 0], cfg=1.0),
+                  "7": n("EmptyFlux2LatentImage", width=w, height=h, batch_size=1),
+                  "11": n("KSamplerSelect", sampler_name="euler"), "12": n("Flux2Scheduler", steps=4, width=w, height=h),
+                  "13": n("RandomNoise", noise_seed=seed),
+                  "8": n("SamplerCustomAdvanced", noise=["13", 0], guider=["4", 0], sampler=["11", 0], sigmas=["12", 0], latent_image=["7", 0])})
+    else:
+        load("qwen_3_4b_fp8_mixed.safetensors", "lumina2", "ae.safetensors")
+        g["4"] = n("ModelSamplingAuraFlow", model=["1", 0], shift=3.0)
+        g["7"] = n("EmptySD3LatentImage", width=w, height=h, batch_size=1)
+        if kind == "zbase":
+            sample(28, 4.0, "res_multistep", "simple", "4")
+        else:                                             # Turbo 는 부정 프롬프트가 듣지 않는다(NAG·cfg 모두 확인)
+            g["6"] = n("ConditioningZeroOut", conditioning=["5", 0])
+            sample(8, 1.0, "res_multistep", "simple", "4")
+    return g
 
 
-def paint(prompt, size, seed):
+def paint(job):
     try:
-        pid = comfy("/prompt", {"prompt": graph(prompt, size, seed)}, timeout=30)["prompt_id"]
+        pid = comfy("/prompt", {"prompt": graph(job)}, timeout=30)["prompt_id"]
         end = time.monotonic() + DRAW_WAIT
         while time.monotonic() < end:
             time.sleep(1)
@@ -166,6 +249,23 @@ class Jobs:
             if j["state"] in GOING:
                 j.update(state="failed", code="failed", error="서비스가 다시 시작돼 멈췄어요")
 
+    def models(self):
+        """PC 가 꺼져 있으면 마지막으로 본 목록."""
+        cache = os.path.join(self.folder, "models.json")
+        try:
+            found = find_models()
+            with self.cond:
+                with open(cache + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump(found, f, ensure_ascii=False)
+                os.replace(cache + ".tmp", cache)
+            return found
+        except (OSError, ValueError, KeyError, TypeError):
+            try:
+                with open(cache, encoding="utf-8") as f:
+                    return json.load(f)
+            except (OSError, ValueError):
+                return []
+
     def png(self, jid):
         return os.path.join(self.folder, f"{int(jid)}.png")
 
@@ -191,13 +291,13 @@ class Jobs:
         with self.cond:
             return next((dict(j) for j in self.jobs if str(j["id"]) == str(jid)), None)
 
-    def add(self, prompt, size, can_wake, source):
+    def add(self, prompt, size, can_wake, source, seed=None, **extra):
         with self.cond:
             if sum(j["state"] in GOING for j in self.jobs) >= MAX_QUEUE:
                 return None
             last = max((j["id"] for j in self.jobs), default=0)
             j = {"id": max(last + 1, int(time.time())), "prompt": prompt, "size": size, "wake": can_wake, "source": source,
-                 "seed": secrets.randbelow(2 ** 48), "state": "queued", "ts": int(time.time())}
+                 "seed": secrets.randbelow(2 ** 48) if seed is None else seed, "state": "queued", "ts": int(time.time()), **extra}
             self.jobs.append(j)
             self._save()
             self.cond.notify()
@@ -229,7 +329,7 @@ class Jobs:
                 ready(j["wake"], lambda s: self._set(j, state=s))
                 self._set(j, state="running")
                 start = time.monotonic()
-                data = paint(j["prompt"], j["size"], j["seed"])
+                data = paint(j)
                 with open(self.png(j["id"]), "wb") as f:
                     f.write(data)
                 self._set(j, state="done", secs=round(time.monotonic() - start))
@@ -275,6 +375,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/state":
             up = comfy_up()
             return self.reply(200, {"ok": True, "comfy": up, "pc": up or pc_up()})
+        if url.path == "/models":
+            return self.reply(200, {"ok": True, "models": self.jobs.models()})
         if url.path == "/jobs":
             return self.reply(200, {"ok": True, "jobs": self.jobs.list(q.get("source"))[:60]})
         job = self.jobs.get(q.get("id")) if url.path in ("/job", "/image") else None
@@ -308,7 +410,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail(400, f"그릴 내용을 {MAX_PROMPT}자 안으로 적어 주세요")
         if d.get("size", "square") not in SIZES or d.get("source") not in SOURCES:
             return self.fail(400, "bad size or source")
-        job = self.jobs.add(prompt, d.get("size", "square"), d.get("wake") is True, d["source"])
+        extra, seed = {}, d.get("seed")
+        if seed is not None and (type(seed) is not int or not 0 <= seed < 2 ** 48):
+            return self.fail(400, "시드는 0 이상의 숫자로 적어 주세요")
+        if d.get("model"):
+            m = next((m for m in self.jobs.models() if m["id"] == d["model"]), None)
+            if not m:
+                return self.fail(400, "PC에 없는 모델이에요")
+            extra = {"model": m["id"], "model_name": m["name"], "kind": m["kind"]}
+            if m["negative"] and isinstance(d.get("negative"), str) and d["negative"].strip():
+                extra["negative"] = d["negative"].strip()[:MAX_PROMPT]
+        job = self.jobs.add(prompt, d.get("size", "square"), d.get("wake") is True, d["source"], seed, **extra)
         return self.reply(200, {"ok": True, "job": job}) if job else self.fail(429, "기다리는 그림이 많아요. 잠시 뒤에 해 주세요")
 
 
@@ -327,11 +439,15 @@ def cli(argv):
     p = argparse.ArgumentParser(prog="village-draw", description="집 PC로 그림 그리기")
     p.add_argument("prompt", nargs="*", help="그릴 내용")
     p.add_argument("--size", choices=SIZES, default="square")
+    p.add_argument("--model", help="모델(이름 일부만 적어도 된다. 목록은 --models)")
+    p.add_argument("--negative", help="빼고 싶은 것(Turbo 모델은 듣지 않는다)")
+    p.add_argument("--seed", type=int, help="같은 그림을 다시 그릴 때")
+    p.add_argument("--models", action="store_true", help="고를 수 있는 모델을 본다")
     p.add_argument("-o", "--out", help="저장할 파일(기본: 지금 폴더의 draw-번호.png)")
     p.add_argument("--no-wake", action="store_true", help="PC가 꺼져 있으면 깨우지 않는다")
     p.add_argument("--state", action="store_true", help="PC 상태만 본다")
     a = p.parse_args(argv)
-    if not a.state and not a.prompt:
+    if not (a.state or a.models or a.prompt):
         p.error("그릴 내용을 적어 주세요")
     try:
         with open(ENV_FILE, encoding="utf-8") as f:
@@ -355,7 +471,18 @@ def cli(argv):
         s = call("/state")
         print("그릴 수 있어요" if s["comfy"] else "PC는 켜져 있고 ComfyUI가 꺼져 있어요" if s["pc"] else "PC가 꺼져 있어요")
         return
-    job = call("/draw", {"prompt": " ".join(a.prompt), "size": a.size, "wake": not a.no_wake, "source": "terminal"})["job"]
+    want = {}
+    if a.models or a.model:
+        have = call("/models")["models"]
+        if a.models:
+            return print("\n".join(f"{m['name']}  ({m['id']})" for m in have) or "아직 본 모델이 없어요. PC를 켜 주세요")
+        hit = [m for m in have if a.model.lower() in (m["name"] + " " + m["id"]).lower()]
+        if len(hit) != 1:
+            sys.exit("모델을 하나로 고르지 못했어요: " + (", ".join(m["name"] for m in hit or have) or "목록이 비었어요"))
+        want["model"] = hit[0]["id"]
+    if a.seed is not None:
+        want["seed"] = a.seed
+    job = call("/draw", {"prompt": " ".join(a.prompt), "size": a.size, "wake": not a.no_wake, "source": "terminal", "negative": a.negative, **want})["job"]
     shown = ""
     while job["state"] in GOING:
         if job["state"] != shown:

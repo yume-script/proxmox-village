@@ -49,6 +49,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import appsource
 import auth
+import cooling
 import cronrun
 import chain
 import daylog
@@ -351,6 +352,8 @@ def get_apps_snapshot():
                     a["cid"] = cid
                 if c and c.get("router") is True:
                     a["has_router"] = True                       # 창에 [공유기] 탭 (원격 관리 포트 켜고 끄기)
+                if c and c.get("cooling") is True and auth.ENABLED:
+                    a["has_cooling"] = True                      # 창에 [과열] 탭 (뜨거우면 덜 쓰는 앱부터 멈춤)
                 if c:
                     # status.live 가 있으면 "지금 재생 중" 같은 상태를 서버가 백그라운드로
                     # 가볍게 확인해 live(true/false)만 실어 준다(머리 위 오버레이용). 세부
@@ -2180,6 +2183,14 @@ class Handler(BaseHTTPRequestHandler):
             code, out = 200, router_remote(payload)
         self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
 
+    def _cooling(self, payload=None):
+        """과열 대응 설정 — 앱을 멈추게 하는 일이라 집 안에서 왔더라도 로그인한 사람만."""
+        if not auth.ENABLED or not self._user():
+            code, out = 401, {"ok": False, "error": "로그인이 필요합니다"}
+        else:
+            code, out = 200, cooling.view() if payload is None else cooling.update(payload)
+        self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
+
     def _direct_lan(self):
         """리버스 프록시를 거치지 않고 집 안에서 바로 온 요청(크론 보고·디스코드봇·이웃 마을)."""
         return not (self.headers.get("X-Real-IP") or self.headers.get("X-Forwarded-For")) \
@@ -2480,6 +2491,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._router({"on": d["on"], "pin": str(d.get("pin") or "")[:64]})
             return
+        if path == "/api/cooling":
+            d, err = self._read_json_body(2048)
+            if err or not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+                self._send(400, json.dumps({"ok": False, "error": err or "bad type"}), "application/json; charset=utf-8")
+                return
+            self._cooling(d)
+            return
         # 비서 중계 — body {to, text}. 비서가 대상 주민에게 가서 묻고 답을 받아 온다.
         #   to: 주민 cid(a#/r#/p#) 또는 표시 이름. 디스코드 봇 등 외부에서 이 하나만
         #   부르면, 답(reply)을 돌려주고 마을엔 '비서→대상' 전달 연출을 남긴다.
@@ -2605,6 +2623,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/router":
             self._router()
+            return
+        if path == "/api/cooling":
+            self._cooling()
             return
         if path == "/api/scan":
             from urllib.parse import parse_qs, urlparse

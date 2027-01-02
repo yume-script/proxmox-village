@@ -718,6 +718,7 @@ function buildResidents(top, appsData) {
       _hasDraw: !!a.has_draw,                             // 비서 창에 [그림] 탭
       _hasWork: !!a.has_work,                             // 비서 창에 [업무] 탭
       _hasRouter: !!a.has_router,                         // 문지기 창에 [공유기] 탭
+      _hasCooling: !!a.has_cooling,                       // 마을 의사 창에 [과열] 탭
       _hasLog: !!a.has_log,                               // 창에 [대응]·[일지] 탭
       _hasScan: !!a.has_scan,                             // 창에 [스캔] 탭 (Plex·샤이니)
       _canRun: !!a.can_run,                               // 크론 주민: 프로필에 [수동 실행] 버튼
@@ -3001,7 +3002,7 @@ function openResident(v) {
   const hasStatus = u._hasStatus && u._cid != null;
   const hasScan = u._hasScan && u._cid != null;
   const hasTrend = u._hasTrend && u._cid != null;
-  const hasLog = !!u._hasLog, hasWork = !!u._hasWork, hasDraw = !!u._hasDraw, hasRouter = !!u._hasRouter;
+  const hasLog = !!u._hasLog, hasWork = !!u._hasWork, hasDraw = !!u._hasDraw, hasRouter = !!u._hasRouter, hasCooling = !!u._hasCooling;
   const tab = (pane, icon, name) => `<button class="ptab ptab-${pane}${pane === "profile" ? " active" : ""}" type="button" role="tab" id="tab-${pane}" aria-controls="pane-${pane}" data-pane="${pane}" aria-selected="${pane === "profile"}"><span class="pt-ic" aria-hidden="true">${icon}</span><span>${name}</span></button>`;
   panelBody.innerHTML =
     `<div class="pcard" id="phead">${panelHeadHtml(u)}</div>
@@ -3013,6 +3014,7 @@ function openResident(v) {
        ${hasScan ? tab("scan", "🔎", "스캔") : ""}
        ${hasTrend ? tab("trend", "📈", "추이") : ""}
        ${hasRouter ? tab("router", "📶", "공유기") : ""}
+       ${hasCooling ? tab("cooling", "🌡️", "과열") : ""}
        ${hasLog ? tab("log", "📓", "일지") + tab("guide", "🧰", "대응") : ""}
        ${hasChat ? tab("chat", "💬", "대화") : ""}
        ${hasBonds ? tab("bonds", "💗", "친밀도") : ""}
@@ -3022,6 +3024,7 @@ function openResident(v) {
        ${hasScan ? `<div class="ppane" id="pane-scan" role="tabpanel" aria-labelledby="tab-scan" hidden></div>` : ""}
        ${hasTrend ? `<div class="ppane" id="pane-trend" role="tabpanel" aria-labelledby="tab-trend" hidden></div>` : ""}
        ${hasRouter ? `<div class="ppane" id="pane-router" role="tabpanel" aria-labelledby="tab-router" hidden></div>` : ""}
+       ${hasCooling ? `<div class="ppane" id="pane-cooling" role="tabpanel" aria-labelledby="tab-cooling" hidden></div>` : ""}
        ${hasLog ? `<div class="ppane" id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden></div><div class="ppane" id="pane-guide" role="tabpanel" aria-labelledby="tab-guide" hidden></div>` : ""}
        ${hasWork ? `<div class="ppane" id="pane-work" role="tabpanel" aria-labelledby="tab-work" hidden></div><div class="ppane" id="pane-debate" role="tabpanel" aria-labelledby="tab-debate" hidden></div>` : ""}
        ${hasDraw ? `<div class="ppane" id="pane-draw" role="tabpanel" aria-labelledby="tab-draw" hidden></div>` : ""}
@@ -3037,6 +3040,7 @@ function openResident(v) {
   if (hasWork) { wireWorkTab(); wireDebateTab(); }
   if (hasDraw) wireDrawTab();
   if (hasRouter) wireRouterTab();
+  if (hasCooling) wireCoolingTab();
   panel.hidden = false;
   positionPanel(v);
 }
@@ -3126,6 +3130,51 @@ function wireRouterTab() {
   };
   const load = () => call();
   document.getElementById("tab-router").addEventListener("click", load);
+}
+
+// 마을 의사 [과열] 탭: CPU 가 계속 뜨거우면 덜 쓰는 앱부터 멈추는 옵션. 실제 일은 호스트가 1분마다 한다.
+function wireCoolingTab() {
+  const pane = document.getElementById("pane-cooling");
+  let busy = false;
+  const clock = (s) => new Date(s * 1000).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+  const draw = (d, err) => {
+    const known = d && d.ok, held = known ? d.apps.filter((a) => a.held) : [];
+    pane.innerHTML = `<div class="pc-head pc-head-row"><span>🌡️ 과열 대응</span><button class="ps-refresh" type="button">새로고침</button></div>`
+      + (known ? `<label class="cl-main"><input type="checkbox" data-set="on"${d.on ? " checked" : ""}><span>뜨거우면 덜 쓰는 앱부터 멈추기</span></label>
+        <p class="wk-dim">${d.fresh ? `지금 CPU ${esc(d.temp)}°C · ` : ""}5분 평균이 기준을 넘으면 하나씩 멈추고, 기준보다 15도 낮게 식으면 다시 켜요. 바꾼 것은 1분 안에 적용돼요.</p>
+        <label class="cl-limit">기준 온도 <select data-set="limit">${d.limits.map((x) => `<option value="${x}"${x === d.limit ? " selected" : ""}>${x}°C</option>`).join("")}</select></label>
+        ${d.snooze * 1000 > Date.now() ? `<p class="wk-dim">⏸ ${clock(d.snooze)} 까지는 새로 멈추지 않아요.</p>` : ""}
+        <p class="cl-title">멈춰도 되는 앱 <span class="wk-dim">덜 쓰는 순서</span></p>
+        <ul class="cl-list">${d.apps.map((a) => `<li><label><input type="checkbox" data-app="${esc(a.key)}"${d.allow[a.key] ? " checked" : ""}><span><b>${esc(a.name)}</b>${a.held ? ` <em>${clock(a.held)} 부터 멈춤</em>` : ""}
+          <small>최근 7일 ${a.hours == null ? "기록 없음" : `${esc(a.hours)}시간 씀`}${d.fresh && a.cpu != null ? ` · CPU ${esc(a.cpu)}%` : ""}</small>
+          ${d.on && d.fresh && d.allow[a.key] && a.why ? `<small>${esc(a.why)}</small>` : ""}${a.note ? `<small>${esc(a.note)}</small>` : ""}</span></label></li>`).join("")}</ul>
+        ${held.length ? `<button class="pc-send cl-resume" type="button">지금 모두 다시 켜기 (1시간 동안 멈추지 않음)</button>` : ""}
+        ${d.log.length ? `<p class="cl-title">최근 기록</p><ul class="cl-log">${d.log.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}` : "")
+      + `<p class="wk-err" role="alert"${err ? "" : " hidden"}>⚠ ${esc(err || "")}</p>`;
+    pane.querySelector(".ps-refresh").addEventListener("click", load);
+    for (const x of pane.querySelectorAll("[data-set], [data-app]")) x.addEventListener("change", () =>
+      call(x.dataset.app ? { allow: { [x.dataset.app]: x.checked } } : x.dataset.set === "on" ? { on: x.checked } : { limit: Number(x.value) }, d));
+    const again = pane.querySelector(".cl-resume");
+    if (again) again.addEventListener("click", () => call({ resume: true }, d));
+    repositionOpenPanel();
+  };
+  const call = async (payload, before) => {
+    if (busy) return;
+    busy = true;
+    for (const x of pane.querySelectorAll("button, input, select")) x.disabled = true;
+    if (!payload) pane.innerHTML = `<p class="log-msg">불러오는 중…</p>`;
+    let d;
+    try {
+      const r = await fetch("/api/cooling", payload
+        ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : { cache: "no-store" });
+      d = await r.json();
+    } catch (e) { d = { ok: false, error: "연결 실패" }; }
+    busy = false;
+    if (!pane.isConnected) return;
+    if (d.ok) draw(d); else draw(before, d.error || "불러오지 못했어요");
+  };
+  const load = () => call();
+  document.getElementById("tab-cooling").addEventListener("click", load);
 }
 
 // 비서 [업무] 탭: 일을 시키면 클로드가 나눠 맡기고 검토해 돌려준다. 운영을 바꾸는 일은 여기서 승인번호를 넣어야 실행된다.
@@ -3257,7 +3306,7 @@ function wirePanelTabs() {
       x.classList.toggle("active", x === t);
       x.setAttribute("aria-selected", x === t ? "true" : "false");
     }
-    for (const name of ["profile", "status", "scan", "trend", "router", "log", "guide", "work", "debate", "draw", "chat", "bonds"]) {
+    for (const name of ["profile", "status", "scan", "trend", "router", "cooling", "log", "guide", "work", "debate", "draw", "chat", "bonds"]) {
       const el = document.getElementById("pane-" + name);
       if (el) el.hidden = pane !== name;
     }

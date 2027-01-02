@@ -469,7 +469,7 @@ PROXMOX_VILLAGE_LITELLM_MODEL=gpt-4o-mini            # chat.model 없을 때 기
   - `village-work` 가 이 저장소들도 열게 하려면 `/etc/village-work.env` 에 `CLAUDE_BRIDGE_CODE_EXTRA` 를, 호스트의 부탁을 받게 하려면 `VILLAGE_WORK_ALLOW` 에 호스트 IP 를 더합니다.
 - **집 PC로 그림 그리기** — 비서 창 [그림] 탭에 내용을 적으면 호스트의 `scripts/village-draw.py`(`/usr/local/bin/village-draw` 에 755 로 복사,
   `village-draw.service`)가 집 PC 의 ComfyUI(Z-Image Turbo)에 맡깁니다. PC 가 꺼져 있으면 깨웁니다(Wake-on-LAN). 디스코드봇도 같은 서비스를 쓰고, 터미널에서는 `village-draw "내용"` 입니다.
-  - 모델·시드·(체크포인트만) 부정 프롬프트를 고를 수 있습니다: `village-draw "내용" --model klein --seed 42`, 목록은 `--models`. PC 의 `models/checkpoints` 에 SDXL·SD1.5 를 넣으면 목록에 나옵니다.
+  - 모델·시드·부정 프롬프트(Turbo 모델은 못 알아들음)를 고를 수 있습니다: `village-draw "내용" --model klein --negative "사람, 차" --seed 42`, 목록은 `--models`. PC 의 `models/checkpoints` 에 SDXL·SD1.5 를 넣으면 목록에 나옵니다.
   - ComfyUI 는 로그인이 없으므로 PC 방화벽에서 호스트 IP 만 허용합니다. 설정은 호스트 `/etc/village-draw.env`(권한 600, 항목은 스크립트 머리말).
   - 마을에는 `PROXMOX_VILLAGE_DRAW_URL`, `PROXMOX_VILLAGE_DRAW_TOKEN`(호스트 `VILLAGE_DRAW_TOKEN` 과 같은 값)을 넣습니다. 로그인을 켠 마을에서만 보입니다.
 - **비서에게 업무 지시** — 비서 창 [업무] 탭에 일을 적으면 호스트의 `scripts/village-work.py`(claude-bridge.py 와 같은 폴더에 설치,

@@ -109,24 +109,45 @@ def ready(can_wake, step):
 # ---- 모델 --------------------------------------------------------------------
 # 파일 이름이 맞고 PC 에 있는 것만 고를 수 있다. 체크포인트(SDXL·SD1.5)는 PC 의 models/checkpoints 에 넣으면 저절로 나온다.
 DEFAULT_MODEL = "z_image_turbo_int8_convrot.safetensors"
+# 이름 규칙, 종류, 보일 이름, 설명, 부정 프롬프트가 듣는지, 추천 부정 프롬프트
 FAMILIES = (
-    (re.compile(r"z[_-]?image[_-]?turbo", re.I), "zimage", "Z-Image Turbo", "사진과 글자에 강해요"),
-    (re.compile(r"flux[_.-]?2[_-]klein", re.I), "klein", "FLUX.2 klein", "그림과 디자인에 강해요"),
+    (re.compile(r"z[_-]?image[_-]?turbo", re.I), "zimage", "Z-Image Turbo", "사진과 글자에 강하고 빨라요", False, ""),
+    (re.compile(r"^z[_-]?image(?![_-]?(turbo|edit|omni))", re.I), "zbase", "Z-Image", "Turbo보다 느리고 더 다양해요", True, "blurry, low quality, distorted, watermark"),
+    (re.compile(r"flux[_.-]?2[_-]klein(?!.*base)", re.I), "klein", "FLUX.2 klein", "그림과 디자인에 강하고 빨라요", True, "blurry, text, watermark"),
+    (re.compile(r"^anima[_-].*turbo", re.I), "animaturbo", "Anima Turbo", "애니 그림. 빨라요", False, ""),
+    (re.compile(r"^anima[_-]", re.I), "anima", "Anima", "애니 그림. 영어 태그나 문장", True, "worst quality, low quality, blurry, jpeg artifacts, text, watermark"),
+)
+PHOTO = "worst quality, low quality, blurry, deformed hands, extra fingers, cartoon, text, watermark"
+TAGS = "worst quality, low quality, lowres, bad anatomy, bad hands, extra digits, jpeg artifacts, signature, text, watermark"
+CHECKPOINTS = (
+    (re.compile(r"animagine", re.I), "Animagine XL", "애니 그림. 영어 태그로", TAGS),
+    (re.compile(r"illustrious", re.I), "Illustrious XL", "애니 일러스트. 영어 태그로", TAGS),
+    (re.compile(r"noob", re.I), "NoobAI XL", "애니 그림. 영어 태그로", TAGS),
+    (re.compile(r"juggernaut", re.I), "Juggernaut XL", "영화 같은 사진. 영어로", PHOTO),
+    (re.compile(r"realvis", re.I), "RealVisXL", "실제 같은 사진. 영어로", PHOTO),
+    (re.compile(r"dreamshaper", re.I), "DreamShaper", "판타지 그림. 영어로", TAGS),
 )
 
 
 def find_models():
-    """PC 에 있는 그림 모델. [{id, name, note, kind, negative}]"""
+    """PC 에 있는 그림 모델. [{id, name, note, kind, negative, suggest}]"""
     out = []
     for f in comfy("/models/diffusion_models"):
-        for pat, kind, name, note in FAMILIES:
+        for pat, kind, name, note, neg, suggest in FAMILIES:
             if pat.search(f):
-                out.append({"id": f, "name": name, "note": note, "kind": kind, "negative": False})
+                out.append({"id": f, "name": name, "note": note, "kind": kind, "negative": neg, "suggest": suggest})
+                break
     for f in comfy("/experiment/models/checkpoints"):
         name, size = f["name"], f.get("size") or 0
         kind = "sdxl" if size > 5.5e9 or re.search(r"xl|pony|illustrious|noob", name, re.I) else "sd15"
-        out.append({"id": name, "name": re.sub(r"\.(safetensors|ckpt)$", "", name.replace("\\", "/").split("/")[-1]),
-                    "note": "SDXL 체크포인트" if kind == "sdxl" else "SD 1.5 체크포인트", "kind": kind, "negative": True})
+        known = next((k for k in CHECKPOINTS if k[0].search(name)), None)
+        out.append({"id": name, "name": known[1] if known else re.sub(r"\.(safetensors|ckpt)$", "", name.replace("\\", "/").split("/")[-1]),
+                    "note": known[2] if known else ("SDXL" if kind == "sdxl" else "SD 1.5") + " 체크포인트. 영어로", "kind": kind, "negative": True,
+                    "suggest": known[3] if known else TAGS})
+    names = [m["name"] for m in out]
+    for m in out:                                         # 같은 이름이 둘이면 파일 이름으로 구분한다
+        if names.count(m["name"]) > 1:
+            m["note"] = m["id"]
     out.sort(key=lambda m: m["id"] != DEFAULT_MODEL)
     return out
 
@@ -135,35 +156,54 @@ def graph(job):
     w, h = SIZES[job["size"]]
     model, kind, seed = job.get("model") or DEFAULT_MODEL, job.get("kind") or "zimage", job["seed"]
     n = lambda kind, **inputs: {"class_type": kind, "inputs": inputs}      # noqa: E731
-    end = {"9": n("VAEDecode", samples=["8", 0], vae=["3", 0]),
-           "10": n("PreviewImage", images=["9", 0])}      # PC 에는 임시로만 남는다
+    negative = job.get("negative") or ""
+    g = {"5": n("CLIPTextEncode", clip=["2", 0], text=job["prompt"]), "6": n("CLIPTextEncode", clip=["2", 0], text=negative),
+         "9": n("VAEDecode", samples=["8", 0], vae=["3", 0]),
+         "10": n("PreviewImage", images=["9", 0])}        # PC 에는 임시로만 남는다
+
+    def sample(steps, cfg, sampler, scheduler, src="1"):
+        g["8"] = n("KSampler", model=[src, 0], positive=["5", 0], negative=["6", 0], latent_image=["7", 0], seed=seed,
+                   steps=steps, cfg=cfg, sampler_name=sampler, scheduler=scheduler, denoise=1.0)
+
+    def load(clip, clip_type, vae):
+        g.update({"1": n("UNETLoader", unet_name=model, weight_dtype="default"),
+                  "2": n("CLIPLoader", clip_name=clip, type=clip_type, device="default"), "3": n("VAELoader", vae_name=vae)})
+
     if kind in ("sdxl", "sd15"):
         if kind == "sd15":                                # 512 로 배운 모델이라 크게 그리면 사람이 둘이 된다
             w, h = {"square": (640, 640), "wide": (832, 512), "tall": (512, 832)}[job["size"]]
-        end["9"]["inputs"]["vae"] = ["1", 2]
-        return {"1": n("CheckpointLoaderSimple", ckpt_name=model),
-                "5": n("CLIPTextEncode", clip=["1", 1], text=job["prompt"]),
-                "6": n("CLIPTextEncode", clip=["1", 1], text=job.get("negative") or ""),
-                "7": n("EmptyLatentImage", width=w, height=h, batch_size=1),
-                "8": n("KSampler", model=["1", 0], positive=["5", 0], negative=["6", 0], latent_image=["7", 0], seed=seed,
-                       steps=28, cfg=6.0, sampler_name="dpmpp_2m", scheduler="karras", denoise=1.0), **end}
-    flux = kind == "klein"
-    g = {"1": n("UNETLoader", unet_name=model, weight_dtype="default"),
-         "2": n("CLIPLoader", clip_name="qwen_3_4b_fp8_mixed.safetensors", type="flux2" if flux else "lumina2", device="default"),
-         "3": n("VAELoader", vae_name="flux2-vae.safetensors" if flux else "ae.safetensors"),
-         "5": n("CLIPTextEncode", clip=["2", 0], text=job["prompt"]),
-         "6": n("ConditioningZeroOut", conditioning=["5", 0]), **end}      # 둘 다 cfg 1 이라 부정 프롬프트는 쓰지 않는다
-    if flux:
-        g.update({"4": n("CFGGuider", model=["1", 0], positive=["5", 0], negative=["6", 0], cfg=1.0),
+        g["1"] = n("CheckpointLoaderSimple", ckpt_name=model)
+        g["5"]["inputs"]["clip"] = g["6"]["inputs"]["clip"] = ["1", 1]
+        g["9"]["inputs"]["vae"] = ["1", 2]
+        g["7"] = n("EmptyLatentImage", width=w, height=h, batch_size=1)
+        if re.search(r"turbo|lightning", model, re.I):
+            sample(8, 2.0, "dpmpp_sde", "karras")
+        else:
+            sample(28, 5.5, "euler_ancestral", "normal")
+    elif kind in ("anima", "animaturbo"):
+        load("qwen_3_06b_base.safetensors", "stable_diffusion", "qwen_image_vae.safetensors")
+        g["7"] = n("EmptyLatentImage", width=w, height=h, batch_size=1)
+        sample(*((10, 1.0) if kind == "animaturbo" else (30, 4.0)), "euler", "simple")
+    elif kind == "klein":
+        load("qwen_3_4b_fp8_mixed.safetensors", "flux2", "flux2-vae.safetensors")
+        if negative:                                      # cfg 1 로 배운 모델이라 NAG 로 밀어낸다(사람·차 빼기로 확인)
+            g["14"] = n("NAGuidance", model=["1", 0], nag_scale=5.0, nag_alpha=0.5, nag_tau=1.5)
+        else:
+            g["6"] = n("ConditioningZeroOut", conditioning=["5", 0])
+        g.update({"4": n("CFGGuider", model=["14" if negative else "1", 0], positive=["5", 0], negative=["6", 0], cfg=1.0),
                   "7": n("EmptyFlux2LatentImage", width=w, height=h, batch_size=1),
                   "11": n("KSamplerSelect", sampler_name="euler"), "12": n("Flux2Scheduler", steps=4, width=w, height=h),
                   "13": n("RandomNoise", noise_seed=seed),
                   "8": n("SamplerCustomAdvanced", noise=["13", 0], guider=["4", 0], sampler=["11", 0], sigmas=["12", 0], latent_image=["7", 0])})
     else:
-        g.update({"4": n("ModelSamplingAuraFlow", model=["1", 0], shift=3.0),
-                  "7": n("EmptySD3LatentImage", width=w, height=h, batch_size=1),
-                  "8": n("KSampler", model=["4", 0], positive=["5", 0], negative=["6", 0], latent_image=["7", 0], seed=seed,
-                         steps=8, cfg=1.0, sampler_name="res_multistep", scheduler="simple", denoise=1.0)})
+        load("qwen_3_4b_fp8_mixed.safetensors", "lumina2", "ae.safetensors")
+        g["4"] = n("ModelSamplingAuraFlow", model=["1", 0], shift=3.0)
+        g["7"] = n("EmptySD3LatentImage", width=w, height=h, batch_size=1)
+        if kind == "zbase":
+            sample(28, 4.0, "res_multistep", "simple", "4")
+        else:                                             # Turbo 는 부정 프롬프트가 듣지 않는다(NAG·cfg 모두 확인)
+            g["6"] = n("ConditioningZeroOut", conditioning=["5", 0])
+            sample(8, 1.0, "res_multistep", "simple", "4")
     return g
 
 
@@ -400,6 +440,7 @@ def cli(argv):
     p.add_argument("prompt", nargs="*", help="그릴 내용")
     p.add_argument("--size", choices=SIZES, default="square")
     p.add_argument("--model", help="모델(이름 일부만 적어도 된다. 목록은 --models)")
+    p.add_argument("--negative", help="빼고 싶은 것(Turbo 모델은 듣지 않는다)")
     p.add_argument("--seed", type=int, help="같은 그림을 다시 그릴 때")
     p.add_argument("--models", action="store_true", help="고를 수 있는 모델을 본다")
     p.add_argument("-o", "--out", help="저장할 파일(기본: 지금 폴더의 draw-번호.png)")
@@ -441,7 +482,7 @@ def cli(argv):
         want["model"] = hit[0]["id"]
     if a.seed is not None:
         want["seed"] = a.seed
-    job = call("/draw", {"prompt": " ".join(a.prompt), "size": a.size, "wake": not a.no_wake, "source": "terminal", **want})["job"]
+    job = call("/draw", {"prompt": " ".join(a.prompt), "size": a.size, "wake": not a.no_wake, "source": "terminal", "negative": a.negative, **want})["job"]
     shown = ""
     while job["state"] in GOING:
         if job["state"] != shown:

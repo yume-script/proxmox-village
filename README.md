@@ -457,7 +457,10 @@ PROXMOX_VILLAGE_LITELLM_MODEL=gpt-4o-mini            # chat.model 없을 때 기
   - 설치: 스크립트를 `/usr/local/lib/claude-bridge/` 에, `scripts/claude-bridge.service` 를 `/etc/systemd/system/` 에 두고
     `/etc/claude-bridge.env`(권한 600)에 `CLAUDE_BRIDGE_TOKEN`·`CLAUDE_BRIDGE_ALLOW`(마을 서버 IP)를 적습니다. 나머지 설정은 스크립트 머리말에 있습니다.
     마을 쪽에는 같은 토큰을 `PROXMOX_VILLAGE_CLAUDE_TOKEN` 으로 넣습니다.
-- **플러그인 대장장이** — 같은 `claude-bridge.py` 를 설정만 바꿔 하나 더 띄운 주민입니다(`scripts/claude-bridge-plugins.service`, `/etc/claude-bridge-plugins.env`).
+- **메타구조대원** — 북오아시스 "메타 구조대"(`meta_filler`) 플러그인이 찾아 채운 정보 수를 보여 주는 주민입니다(옛 "플러그인 대장장이" 자리).
+  호스트의 `scripts/zeeps/village-metarescue`(10분 타이머)가 플러그인의 기록 표를 읽기 전용으로 세어 `data/metarescue.json` 에 넣고, `apps.json` 의 `status.http` 가 그 파일을 읽습니다.
+  책 한 권의 한 칸(저자·소개·표지 …)이 정보 1개입니다. `village-metarescue --dry` 로 미리 봅니다.
+- **플러그인 대장장이(지금은 마을에 없음)** — 같은 `claude-bridge.py` 를 설정만 바꿔 하나 더 띄운 주민입니다(`scripts/claude-bridge-plugins.service`, `/etc/claude-bridge-plugins.env`).
   북오아시스 플러그인의 코드·버전·열린 PR 을 읽고 답하며, 고쳐 달라고 하면 비서 업무(`village-work`)로 넘겨 초안 PR 까지만 만듭니다.
   - 성격과 일하는 법은 시스템 md `scripts/residents/plugin-smith.md`(`CLAUDE_BRIDGE_PROMPT_FILE`)에 있습니다. 설치한 파일을 고치면 다음 질문부터 반영됩니다.
   - `scripts/zeeps/village-plugins`(30분 타이머)가 저장소 최상위에 `VERSION` 과 `__init__.py` 가 있는 것을 플러그인으로 보고 `/var/lib/village-plugins` 에 모읍니다. 새 플러그인도 저절로 들어옵니다.

@@ -1,0 +1,9 @@
+# /etc/systemd/system/village-metarescue.service
+[Unit]
+Description=빌리지 메타구조대원: 메타 구조대 플러그인이 찾은 정보 수 세기
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/village-metarescue
+Nice=10
+TimeoutStartSec=300

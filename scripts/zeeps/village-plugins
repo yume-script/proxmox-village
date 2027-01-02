@@ -314,7 +314,7 @@ def main(args):
         first, seen = "seen" not in state, set(state.get("seen", []))      # 처음에는 이미 열려 있던 것을 알리지 않는다
         fresh = [] if first else choose_alert(plugins, pr_rows, issue_rows, seen)
         if fresh:
-            tell(" ".join(m for _, m in fresh[:5]) + (f" 외 {len(fresh) - 5}건" if len(fresh) > 5 else "") + " 플러그인 대장장이에게 물어보세요.")
+            tell(" ".join(m for _, m in fresh[:5]) + (f" 외 {len(fresh) - 5}건" if len(fresh) > 5 else ""))
         state["seen"] = sorted({
             f"{(x.get('repository') or {}).get('nameWithOwner', '').rsplit('/', 1)[-1]}#{x.get('number')}"
             for x in [*pr_rows, *issue_rows]

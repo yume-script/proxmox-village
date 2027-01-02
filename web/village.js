@@ -1098,7 +1098,7 @@ function gasReport(vk, e) {
  * 평소 화면(마을 영역) 밖이라, 내보내면 걸어서 화면 밖으로 사라진다.
  */
 // 이름이 바뀐 주민: 이 브라우저에 저장된 자리(마을·외곽)를 새 이름으로 이어받는다. 자리를 읽기 전에 돈다.
-const RENAMED = { "도서관": "3D 도서관" };
+const RENAMED = { "도서관": "3D 도서관", "플러그인 대장장이": "메타구조대원" };
 for (const key of ["pv_pos_v1", "pv_outside_v1"]) {
   try {
     const o = JSON.parse(localStorage.getItem(key) || "{}");

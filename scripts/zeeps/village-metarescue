@@ -1,0 +1,99 @@
+#!/usr/bin/python3
+"""빌리지 '메타구조대원' — 북오아시스 메타 구조대(meta_filler) 플러그인이 찾아 채운 정보 수를 10분마다 세어 CT102 data/metarescue.json 으로 보낸다.
+플러그인의 기록 표를 읽기만 한다. '정보 1개' = 책 한 권의 한 칸(저자·소개·표지 …). 되돌린 것은 플러그인이 기록을 비우므로 빠진다.
+  village-metarescue [--dry]    --dry 는 보내지 않고 보여 주기만 한다"""
+import json, os, subprocess, sys, time
+
+ST = "/var/lib/village-metarescue/state.json"
+OUT = "/mnt/proxmox-village/data/metarescue.json"
+LABEL = {"author": "저자", "publisher": "출판사", "release_date": "출간일", "isbn": "ISBN", "summary": "소개",
+         "link": "링크", "genre": "장르", "tags": "태그", "cover": "표지"}
+SQL = """SET SESSION TRANSACTION READ ONLY; START TRANSACTION;
+SELECT 'field', j.field, SUM(JSON_LENGTH(j.ids)) FROM plugin_meta_filler t,
+ JSON_TABLE(t.data, '$.changes[*]' COLUMNS(field VARCHAR(20) PATH '$.field', ids JSON PATH '$.ids')) j GROUP BY j.field;
+SELECT 'field', 'cover', COALESCE(SUM(JSON_LENGTH(data, '$.covers')), 0) FROM plugin_meta_filler;
+SELECT 'status', status, COUNT(*) FROM plugin_meta_filler GROUP BY status;
+SELECT 'job', '', REPLACE(TO_BASE64(value), '\\n', '') FROM settings WHERE `key` = 'META_FILLER_JOB';
+"""
+DB = ["pct", "exec", "105", "--", "docker", "exec", "-i", "bookoasis_mariadb", "sh", "-c",
+      'MYSQL_PWD="$MARIADB_PASSWORD" exec mariadb -N -r -u"$MARIADB_USER" "$MARIADB_DATABASE"']
+
+
+def parse(text):
+    import base64
+    fields, status, job = {}, {}, {}
+    for line in text.splitlines():
+        kind, name, value = line.split("\t")
+        if kind == "job":
+            job = json.loads(base64.b64decode(value))
+        else:
+            (fields if kind == "field" else status)[name] = int(value)
+    return fields, status, job
+
+
+def baseline(st, total, now):
+    """오늘 늘어난 수의 기준. 날이 바뀌면 어제 마지막으로 센 수부터, 처음이면 지금부터 센다."""
+    day = time.strftime("%Y-%m-%d", time.localtime(now))
+    if st.get("day") == day:
+        return st
+    if "total" in st:
+        return {"day": day, "base": st["total"], "since": ""}
+    return {"day": day, "base": total, "since": time.strftime("%H:%M", time.localtime(now))}
+
+
+def card(fields, status, job, st, now):
+    total = sum(fields.values())
+    running = job.get("status") == "running" and now - job.get("at", 0) < 1800    # 오래 소식이 없으면 멈춘 것
+    if running:
+        state = f"🛟 빈 정보를 찾는 중 ({job.get('done', 0):,}/{job.get('total', 0):,})"
+    else:
+        state = "💤 쉬는 중"
+    return {
+        "상태": state,
+        "찾은 정보": f"{total:,}개",
+        "오늘 찾은 정보": f"{max(0, total - st['base']):,}개" + (f" ({st['since']}부터)" if st["since"] else ""),
+        "종류별": " · ".join(f"{LABEL.get(k, k)} {v:,}" for k, v in sorted(fields.items(), key=lambda x: -x[1]) if v),
+        "채운 작품": f"{status.get('filled', 0):,}개",
+        "확인 필요": f"{status.get('review', 0):,}개",
+        "못 찾음": f"{status.get('notfound', 0):,}개",
+        "확인": time.strftime("%m-%d %H:%M", time.localtime(now)),
+        "title": f"찾은 정보 {total:,}개", "active": running,
+    }
+
+
+def send(doc):
+    return subprocess.run(["pct", "exec", "102", "--", "sh", "-c", f"cat > {OUT}.tmp && mv -f {OUT}.tmp {OUT}"],
+                          input=json.dumps(doc, ensure_ascii=False, indent=1), text=True, timeout=45).returncode
+
+
+def main():
+    dry, now = "--dry" in sys.argv, time.time()
+    try:
+        with open(ST) as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    try:
+        r = subprocess.run(DB, input=SQL, capture_output=True, text=True, timeout=90)
+        if r.returncode:
+            raise RuntimeError(r.stderr.strip()[-300:])
+        fields, status, job = parse(r.stdout)
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as e:
+        print("세지 못함:", e, file=sys.stderr)
+        if st.get("doc") and not dry:
+            send({**st["doc"], "상태": "⚠️ 이번엔 세지 못해 지난번 숫자예요", "active": False})
+        return 1
+    st = {**baseline(st, sum(fields.values()), now), "total": sum(fields.values())}
+    st["doc"] = card(fields, status, job, st, now)
+    if dry:
+        print(json.dumps(st["doc"], ensure_ascii=False, indent=1))
+        return 0
+    os.makedirs(os.path.dirname(ST), exist_ok=True)
+    with open(ST + ".tmp", "w") as f:
+        json.dump(st, f, ensure_ascii=False)
+    os.replace(ST + ".tmp", ST)
+    return send(st["doc"])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

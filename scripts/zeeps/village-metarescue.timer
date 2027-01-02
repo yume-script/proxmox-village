@@ -1,0 +1,7 @@
+# /etc/systemd/system/village-metarescue.timer
+[Unit]
+Description=빌리지 메타구조대원(10분마다)
+[Timer]
+OnCalendar=*:05/10
+[Install]
+WantedBy=timers.target

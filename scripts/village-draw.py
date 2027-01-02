@@ -1,0 +1,376 @@
+#!/usr/bin/python3 -I
+"""집 PC(ComfyUI)에 그림을 맡기는 중계. 호스트 /usr/local/bin/village-draw 에 복사해 쓴다(권한 755).
+
+  village-draw "그릴 내용" [--size square|wide|tall] [-o 파일.png] [--no-wake]
+  village-draw --state
+  village-draw serve            village-draw.service 가 부른다
+
+빌리지·디스코드봇·터미널이 모두 이 서비스를 거친다. ComfyUI 는 로그인이 없어 PC 방화벽이 호스트만 받는다.
+PC 가 꺼져 있으면 깨우고(wake 를 준 요청만), 그림은 한 장씩 차례로 그린다.
+
+설정 /etc/village-draw.env
+  VILLAGE_DRAW_TOKEN   필수(24자 이상)
+  VILLAGE_DRAW_ALLOW   필수. 부를 수 있는 IP(쉼표로 구분)
+  VILLAGE_DRAW_HOST    듣는 주소      VILLAGE_DRAW_PORT  기본 8793
+  VILLAGE_DRAW_COMFY   http://PC:8188
+  VILLAGE_DRAW_MAC     깨울 PC 의 MAC  VILLAGE_DRAW_BCAST  집 안 브로드캐스트 주소
+
+API(X-Village-Token 필요)
+  GET  /state · /jobs · /job?id= · /image?id=
+  POST /draw {prompt, size, wake, source} · /delete {id}
+"""
+import argparse
+import hmac
+import json
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlencode, urlparse
+
+ENV_FILE = "/etc/village-draw.env"
+E = os.environ.get
+SIZES = {"square": (1024, 1024), "wide": (1280, 720), "tall": (720, 1280)}
+SOURCES = ("village", "discord", "terminal")
+MAX_PROMPT, MAX_QUEUE, KEEP = 2000, 10, 200
+WAKE_WAIT, START_WAIT, DRAW_WAIT = 180, 20, 300      # 깨어나기 / 켜진 PC 에서 ComfyUI 기다리기 / 한 장 그리기(초)
+GOING = ("queued", "waking", "running")
+
+
+class DrawError(Exception):
+    """code: pc_off(꺼짐) · comfy_off(PC 는 켜짐) · failed"""
+    def __init__(self, code, text):
+        super().__init__(text)
+        self.code = code
+
+
+# ---- PC -------------------------------------------------------------------
+def comfy(path, payload=None, timeout=10, raw=False, limit=64 << 20):
+    req = urllib.request.Request(E("VILLAGE_DRAW_COMFY").rstrip("/") + path,
+                                 data=None if payload is None else json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        body = r.read(limit)
+    return body if raw else json.loads(body or b"{}")
+
+
+def comfy_up():
+    try:
+        return "system" in comfy("/system_stats", timeout=3)
+    except (OSError, ValueError):
+        return False
+
+
+def pc_up():
+    host = urlparse(E("VILLAGE_DRAW_COMFY")).hostname
+    try:
+        return subprocess.run(["/usr/bin/ping", "-c1", "-W1", host], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=4).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def wake():
+    mac = bytes.fromhex(E("VILLAGE_DRAW_MAC").replace(":", "").replace("-", ""))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for port in (9, 7):
+            s.sendto(b"\xff" * 6 + mac * 16, (E("VILLAGE_DRAW_BCAST"), port))
+
+
+def ready(can_wake, step):
+    """ComfyUI 가 받을 때까지 기다린다. 안 되면 DrawError."""
+    if comfy_up():
+        return
+    on = pc_up()
+    if not on and not (can_wake and E("VILLAGE_DRAW_MAC") and E("VILLAGE_DRAW_BCAST")):
+        raise DrawError("pc_off", "PC가 꺼져 있어요")
+    step("waking")
+    end, sent = time.monotonic() + (START_WAIT if on else WAKE_WAIT), 0.0
+    while time.monotonic() < end:
+        if not on and time.monotonic() - sent > 20:
+            wake()
+            sent = time.monotonic()
+        time.sleep(3)
+        if comfy_up():
+            return
+    if on or pc_up():
+        raise DrawError("comfy_off", "PC는 켜져 있지만 ComfyUI가 꺼져 있어요")
+    raise DrawError("pc_off", "PC를 깨웠지만 켜지지 않았어요")
+
+
+def graph(prompt, size, seed):
+    """Z-Image Turbo. 부정 프롬프트는 cfg 1 이라 쓰지 않는다."""
+    w, h = SIZES[size]
+    n = lambda kind, **inputs: {"class_type": kind, "inputs": inputs}      # noqa: E731
+    return {
+        "1": n("UNETLoader", unet_name="z_image_turbo_int8_convrot.safetensors", weight_dtype="default"),
+        "2": n("CLIPLoader", clip_name="qwen_3_4b_fp8_mixed.safetensors", type="lumina2", device="default"),
+        "3": n("VAELoader", vae_name="ae.safetensors"),
+        "4": n("ModelSamplingAuraFlow", model=["1", 0], shift=3.0),
+        "5": n("CLIPTextEncode", clip=["2", 0], text=prompt),
+        "6": n("ConditioningZeroOut", conditioning=["5", 0]),
+        "7": n("EmptySD3LatentImage", width=w, height=h, batch_size=1),
+        "8": n("KSampler", model=["4", 0], positive=["5", 0], negative=["6", 0], latent_image=["7", 0], seed=seed,
+               steps=8, cfg=1.0, sampler_name="res_multistep", scheduler="simple", denoise=1.0),
+        "9": n("VAEDecode", samples=["8", 0], vae=["3", 0]),
+        "10": n("PreviewImage", images=["9", 0]),      # PC 에는 임시로만 남는다
+    }
+
+
+def paint(prompt, size, seed):
+    try:
+        pid = comfy("/prompt", {"prompt": graph(prompt, size, seed)}, timeout=30)["prompt_id"]
+        end = time.monotonic() + DRAW_WAIT
+        while time.monotonic() < end:
+            time.sleep(1)
+            got = comfy("/history/" + pid).get(pid)
+            if not got:
+                continue
+            images = (got.get("outputs", {}).get("10") or {}).get("images")
+            if images:
+                q = urlencode({k: images[0].get(k, "") for k in ("filename", "subfolder", "type")})
+                data = comfy("/view?" + q, timeout=60, raw=True)
+                if not data.startswith(b"\x89PNG"):
+                    raise DrawError("failed", "그림 파일이 올바르지 않아요")
+                return data
+            if (got.get("status") or {}).get("status_str") == "error":
+                raise DrawError("failed", "PC에서 그리다가 오류가 났어요")
+        for path, body in (("/queue", {"delete": [pid]}), ("/interrupt", {"prompt_id": pid})):
+            comfy(path, body, raw=True)
+        raise DrawError("failed", "너무 오래 걸려 멈췄어요")
+    except urllib.error.HTTPError as e:
+        print(f"ComfyUI {e.code}: {e.read(500)!r}", file=sys.stderr, flush=True)
+        raise DrawError("failed", "ComfyUI가 요청을 받지 않았어요 (모델이나 버전이 바뀌었을 수 있어요)") from None
+    except (OSError, ValueError, KeyError):
+        raise DrawError("failed", "그리는 중에 PC와 연결이 끊겼어요") from None
+
+
+# ---- 작업 목록 --------------------------------------------------------------
+class Jobs:
+    def __init__(self, folder):
+        self.folder, self.cond = folder, threading.Condition()
+        self.file = os.path.join(folder, "jobs.json")
+        try:
+            with open(self.file, encoding="utf-8") as f:
+                self.jobs = json.load(f)
+        except (OSError, ValueError):
+            self.jobs = []
+        for j in self.jobs:
+            if j["state"] in GOING:
+                j.update(state="failed", code="failed", error="서비스가 다시 시작돼 멈췄어요")
+
+    def png(self, jid):
+        return os.path.join(self.folder, f"{int(jid)}.png")
+
+    def _save(self):
+        while len(self.jobs) > KEEP and self.jobs[0]["state"] not in GOING:
+            self._unlink(self.jobs.pop(0)["id"])
+        tmp = self.file + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.jobs, f, ensure_ascii=False)
+        os.replace(tmp, self.file)
+
+    def _unlink(self, jid):
+        try:
+            os.unlink(self.png(jid))
+        except FileNotFoundError:
+            pass
+
+    def list(self, source=None):
+        with self.cond:
+            return [dict(j) for j in reversed(self.jobs) if not source or j["source"] == source]
+
+    def get(self, jid):
+        with self.cond:
+            return next((dict(j) for j in self.jobs if str(j["id"]) == str(jid)), None)
+
+    def add(self, prompt, size, can_wake, source):
+        with self.cond:
+            if sum(j["state"] in GOING for j in self.jobs) >= MAX_QUEUE:
+                return None
+            last = max((j["id"] for j in self.jobs), default=0)
+            j = {"id": max(last + 1, int(time.time())), "prompt": prompt, "size": size, "wake": can_wake, "source": source,
+                 "seed": secrets.randbelow(2 ** 48), "state": "queued", "ts": int(time.time())}
+            self.jobs.append(j)
+            self._save()
+            self.cond.notify()
+            return dict(j)
+
+    def delete(self, jid):
+        """그리는 중인 것은 지우지 않는다."""
+        with self.cond:
+            j = next((j for j in self.jobs if str(j["id"]) == str(jid)), None)
+            if not j or j["state"] in ("waking", "running"):
+                return False
+            self.jobs.remove(j)
+            self._unlink(j["id"])
+            self._save()
+            return True
+
+    def _set(self, j, **kw):
+        with self.cond:
+            j.update(kw)
+            self._save()
+
+    def work(self):
+        while True:
+            with self.cond:
+                while not (j := next((x for x in self.jobs if x["state"] == "queued"), None)):
+                    self.cond.wait()
+                j["state"] = "running"
+            try:
+                ready(j["wake"], lambda s: self._set(j, state=s))
+                self._set(j, state="running")
+                start = time.monotonic()
+                data = paint(j["prompt"], j["size"], j["seed"])
+                with open(self.png(j["id"]), "wb") as f:
+                    f.write(data)
+                self._set(j, state="done", secs=round(time.monotonic() - start))
+            except DrawError as e:
+                self._set(j, state="failed", code=e.code, error=str(e))
+            except Exception as e:  # noqa: BLE001 - 일꾼이 죽으면 다음 그림도 못 그린다
+                print(f"작업 {j['id']} 실패: {e!r}", file=sys.stderr, flush=True)
+                self._set(j, state="failed", code="failed", error="그리지 못했어요")
+
+
+# ---- HTTP -----------------------------------------------------------------
+class Handler(BaseHTTPRequestHandler):
+    server_version, timeout = "VillageDraw", 30
+    jobs = allow = token = None
+
+    def log_message(self, *a):
+        pass
+
+    def reply(self, code, body, ctype="application/json; charset=utf-8"):
+        if not isinstance(body, bytes):
+            body = json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def fail(self, code, text):
+        self.reply(code, {"ok": False, "error": text})
+
+    def denied(self):
+        if self.client_address[0] in self.allow and \
+                hmac.compare_digest((self.headers.get("X-Village-Token") or "").encode(), self.token.encode()):
+            return False
+        self.fail(403, "forbidden")
+        return True
+
+    def do_GET(self):
+        if self.denied():
+            return
+        url = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path == "/state":
+            up = comfy_up()
+            return self.reply(200, {"ok": True, "comfy": up, "pc": up or pc_up()})
+        if url.path == "/jobs":
+            return self.reply(200, {"ok": True, "jobs": self.jobs.list(q.get("source"))[:60]})
+        job = self.jobs.get(q.get("id")) if url.path in ("/job", "/image") else None
+        if not job:
+            return self.fail(404, "그림을 찾지 못했어요")
+        if url.path == "/job":
+            return self.reply(200, {"ok": True, "job": job})
+        try:
+            with open(self.jobs.png(job["id"]), "rb") as f:
+                self.reply(200, f.read(), "image/png")
+        except FileNotFoundError:
+            self.fail(404, "그림을 찾지 못했어요")
+
+    def do_POST(self):
+        if self.denied():
+            return
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+            d = json.loads(self.rfile.read(size)) if 0 < size <= 32768 else None
+        except ValueError:
+            d = None
+        if not isinstance(d, dict):
+            return self.fail(400, "bad request")
+        if self.path == "/delete":
+            ok = self.jobs.delete(d.get("id"))
+            return self.reply(200, {"ok": ok} if ok else {"ok": False, "error": "지우지 못했어요 (그리는 중일 수 있어요)"})
+        if self.path != "/draw":
+            return self.fail(404, "not found")
+        prompt = d.get("prompt").strip() if isinstance(d.get("prompt"), str) else ""
+        if not prompt or len(prompt) > MAX_PROMPT:
+            return self.fail(400, f"그릴 내용을 {MAX_PROMPT}자 안으로 적어 주세요")
+        if d.get("size", "square") not in SIZES or d.get("source") not in SOURCES:
+            return self.fail(400, "bad size or source")
+        job = self.jobs.add(prompt, d.get("size", "square"), d.get("wake") is True, d["source"])
+        return self.reply(200, {"ok": True, "job": job}) if job else self.fail(429, "기다리는 그림이 많아요. 잠시 뒤에 해 주세요")
+
+
+def serve():
+    Handler.token = E("VILLAGE_DRAW_TOKEN", "")
+    Handler.allow = frozenset(x.strip() for x in E("VILLAGE_DRAW_ALLOW", "").split(",") if x.strip())
+    if len(Handler.token) < 24 or not Handler.allow or not E("VILLAGE_DRAW_COMFY"):
+        sys.exit("VILLAGE_DRAW_TOKEN(24자 이상)·VILLAGE_DRAW_ALLOW·VILLAGE_DRAW_COMFY 가 필요합니다")
+    Handler.jobs = Jobs(E("STATE_DIRECTORY") or sys.exit("STATE_DIRECTORY 가 없습니다"))
+    threading.Thread(target=Handler.jobs.work, daemon=True).start()
+    ThreadingHTTPServer((E("VILLAGE_DRAW_HOST", "127.0.0.1"), int(E("VILLAGE_DRAW_PORT", "8793"))), Handler).serve_forever()
+
+
+# ---- 터미널 -----------------------------------------------------------------
+def cli(argv):
+    p = argparse.ArgumentParser(prog="village-draw", description="집 PC로 그림 그리기")
+    p.add_argument("prompt", nargs="*", help="그릴 내용")
+    p.add_argument("--size", choices=SIZES, default="square")
+    p.add_argument("-o", "--out", help="저장할 파일(기본: 지금 폴더의 draw-번호.png)")
+    p.add_argument("--no-wake", action="store_true", help="PC가 꺼져 있으면 깨우지 않는다")
+    p.add_argument("--state", action="store_true", help="PC 상태만 본다")
+    a = p.parse_args(argv)
+    if not a.state and not a.prompt:
+        p.error("그릴 내용을 적어 주세요")
+    try:
+        with open(ENV_FILE, encoding="utf-8") as f:
+            env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+    except OSError as e:
+        sys.exit(f"설정을 읽지 못했어요: {e}")
+
+    def call(path, payload=None, raw=False):
+        req = urllib.request.Request(f"http://{env['VILLAGE_DRAW_HOST']}:{env.get('VILLAGE_DRAW_PORT', '8793')}{path}",
+                                     data=None if payload is None else json.dumps(payload).encode(),
+                                     headers={"Content-Type": "application/json", "X-Village-Token": env["VILLAGE_DRAW_TOKEN"]})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.read() if raw else json.load(r)
+        except urllib.error.HTTPError as e:
+            sys.exit(json.load(e).get("error", str(e)))
+        except OSError as e:
+            sys.exit(f"village-draw 서비스에 연결하지 못했어요: {e}")
+
+    if a.state:
+        s = call("/state")
+        print("그릴 수 있어요" if s["comfy"] else "PC는 켜져 있고 ComfyUI가 꺼져 있어요" if s["pc"] else "PC가 꺼져 있어요")
+        return
+    job = call("/draw", {"prompt": " ".join(a.prompt), "size": a.size, "wake": not a.no_wake, "source": "terminal"})["job"]
+    shown = ""
+    while job["state"] in GOING:
+        if job["state"] != shown:
+            shown = job["state"]
+            print({"queued": "차례를 기다려요", "waking": "PC를 깨우는 중(최대 3분)", "running": "그리는 중"}[shown], file=sys.stderr)
+        time.sleep(1)
+        job = call(f"/job?id={job['id']}")["job"]
+    if job["state"] != "done":
+        sys.exit(job.get("error") or "그리지 못했어요")
+    out = os.path.abspath(a.out or f"draw-{job['id']}.png")
+    data = call(f"/image?id={job['id']}", raw=True)
+    with open(out, "wb") as f:
+        f.write(data)
+    print(out)
+
+
+if __name__ == "__main__":
+    serve() if sys.argv[1:] == ["serve"] else cli(sys.argv[1:])

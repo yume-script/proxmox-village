@@ -48,16 +48,17 @@ def card(fields, status, job, st, now):
         state = f"🛟 빈 정보를 찾는 중 ({job.get('done', 0):,}/{job.get('total', 0):,})"
     else:
         state = "💤 쉬는 중"
+    today = f"{max(0, total - st['base']):,}개" + (f" ({st['since']}부터)" if st["since"] else "")
     return {
         "상태": state,
         "찾은 정보": f"{total:,}개",
-        "오늘 찾은 정보": f"{max(0, total - st['base']):,}개" + (f" ({st['since']}부터)" if st["since"] else ""),
+        "오늘 찾은 정보": today,
         "종류별": " · ".join(f"{LABEL.get(k, k)} {v:,}" for k, v in sorted(fields.items(), key=lambda x: -x[1]) if v),
         "채운 작품": f"{status.get('filled', 0):,}개",
         "확인 필요": f"{status.get('review', 0):,}개",
         "못 찾음": f"{status.get('notfound', 0):,}개",
         "확인": time.strftime("%m-%d %H:%M", time.localtime(now)),
-        "title": f"찾은 정보 {total:,}개", "active": running,
+        "title": f"오늘 찾은 정보 {today}", "active": True,      # 쉬는 중에도 머리 위에 띄운다(세지 못했을 때만 숨김)
     }
 
 

@@ -237,6 +237,16 @@ body {
 .wk-err { margin: 0 0 8px; color: #ff9d94; font-size: 13px; }
 .rt-state { margin: 8px 0 4px; font-size: 16px; font-weight: 700; }
 .rt-state.on { color: #ffb86b; }
+.cl-main { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; font-size: 15px; font-weight: 700; cursor: pointer; }
+.cl-main input, .cl-list input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: #ffb86b; }
+.cl-limit select { margin-left: 6px; padding: 4px 8px; border-radius: 8px; border: 1px solid #2b4468; background: #14243c; color: inherit; font: inherit; }
+.cl-title { margin: 14px 0 4px; font-weight: 700; }
+.cl-list, .cl-log { margin: 0; padding: 0; list-style: none; }
+.cl-list label { display: flex; align-items: flex-start; gap: 8px; padding: 7px 0; cursor: pointer; }
+.cl-list small { display: block; color: var(--dim); font-size: 12px; }
+.cl-list em { color: #ffb86b; font-style: normal; font-size: 12px; }
+.cl-resume { margin-top: 8px; }
+.cl-log { color: var(--dim); font-size: 12px; }
 .wk-form { display: flex; gap: 6px; align-items: flex-end; }
 .wk-form textarea { resize: vertical; font-family: inherit; line-height: 1.45; }
 /* 토론 탭(비서) */

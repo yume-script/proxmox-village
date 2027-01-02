@@ -1,0 +1,8 @@
+[Unit]
+Description=빌리지 과열 대응 (1분마다)
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=1min
+AccuracySec=5s
+[Install]
+WantedBy=timers.target

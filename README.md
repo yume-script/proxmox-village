@@ -334,6 +334,7 @@ village-guard release <번호>  # 잘못 잡음: 다시 움직이고 막은 주�
 
 - **등대지기**: 집 밖(구글 앱스 스크립트 감시자의 웹앱)이 본 서버 상태. 꺼졌을 때의 알림은 바깥 스크립트가 바로 보내고, 마을은 복구 뒤 끊긴 시간과 바깥 감시 자체가 멈췄는지를 알립니다. 주소는 `/etc/village-lighthouse.env` 의 `LIGHTHOUSE_URL`(권한 600).
 - **문지기**: Nginx Proxy Manager 의 인증서 만료일(14일 남으면 알림)과 10분 동안의 접속·서버 오류(30건 이상이면서 20% 이상이면 알림).
+- **과열 대응**(`village-cooling`): 마을 의사 항목에 `"cooling": true` 를 적으면 창에 [과열] 탭이 생깁니다. 켜 두면 CPU 5분 평균이 기준(85·90·93°C)을 넘을 때 최근 7일 동안 덜 쓴 앱부터 하나씩 멈추고, 15도 낮게 식으면 거꾸로 다시 켭니다. 처음에는 꺼져 있습니다. 멈출 수 있는 앱은 스크립트의 `APPS` 에 고정돼 있고, 지금 쓰는 중이거나 CPU 를 거의 안 쓰는 앱은 건너뜁니다. 설치: `village-cooling` 을 `/usr/local/sbin/` 에, `village-cooling.service`·`.timer` 를 `/etc/systemd/system/` 에 복사하고 `systemctl enable --now village-cooling.timer`. 지금 판단만 보기: `village-cooling --dry`.
 - **공유기 원격 관리 포트**: 문지기 항목에 `"router": true` 를 적으면 창에 [공유기] 탭이 생깁니다. ipTIME(새 화면, 펌웨어 15.x)의 원격 관리 포트를 보고, 승인번호를 넣어 켜고 끕니다. 비서의 [업무]와 같은 호스트 서비스(`village-work`)·로그인·승인번호·잠금을 씁니다. 설치: `scripts/iptime_remote.py` 를 `village-work.py` 옆에 복사하고, 호스트 `/root/.config/iptime-login`(권한 600)의 첫 줄에 공유기 아이디, 둘째 줄에 암호를 적습니다. 암호는 마을로 보내지 않습니다. 터미널에서는 `iptime_remote.py status|on|off`.
 - **추이 기록**(`village-recorder`, 따로 주민은 없음): CPU 온도·열 제한·CPU·메모리·경보 단계를 14일 보관. 마을 의사처럼 보여 줄 주민의 설정에 `"trend": {"file": "/…/data/trend.json"}` 을 넣으면 창에 [추이] 탭이 생깁니다(`/api/trend`). 온도는 호스트의 마을 의사(`village-doctor`)가 잰 값을 씁니다.
 - **주민 순찰**(`village-rounds`, 10분): 앱은 쓰이는데 보고가 없던 주민(litellm 프록시·vaultwarden·디스코드봇·rclone·FlaskFarm·3D 도서관·강아지·Tautulli)이 제 이름으로 살피고, 두 번 이어서 이상하면 보고합니다. 23:50 에 하루 살핀 결과를 하루 로그에만 남깁니다. 읽기만 합니다.

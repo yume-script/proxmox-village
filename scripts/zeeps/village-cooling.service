@@ -1,0 +1,6 @@
+[Unit]
+Description=빌리지 과열 대응 (덜 쓰는 앱부터 멈추고 식으면 다시 켬)
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/village-cooling
+TimeoutStartSec=400

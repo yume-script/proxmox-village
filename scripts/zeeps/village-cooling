@@ -1,0 +1,356 @@
+#!/usr/bin/python3
+"""빌리지 과열 대응 — CPU 가 계속 뜨거우면 덜 쓰는 앱부터 하나씩 멈추고, 식으면 거꾸로 다시 켠다. 호스트에서 1분마다 타이머로 돈다.
+
+- 켜고 끄기·기준 온도·멈춰도 되는 앱은 마을 화면(마을 의사 [과열] 탭)이 CT102 data/cooling-set.json 에 쓴다. 파일이 없으면 꺼짐.
+  화면이 고를 수 있는 것은 아래 APPS 안에서뿐이다. Plex·YM 플레이어·북오아시스·BOA·DB·프록시·마을은 목록에 없어 멈출 수 없다.
+- 순서: 최근 7일 동안 쓴 시간(1시간 칸 수)이 적은 것부터, 같으면 CPU 를 많이 쓰는 것부터.
+  지금 쓰는 중이거나, CPU 를 거의 안 써서 멈춰도 식지 않거나, 사용 기록을 못 읽은 앱은 건너뛴다.
+- 하나 멈추면 온도를 5분 새로 재고 다음을 정한다. 멈춘 앱은 30분은 쉬고, 기준보다 15도 낮게 식으면 마지막에 멈춘 것부터 켠다.
+- village-cooling --dry : 아무것도 바꾸지 않고 지금 판단만 보여 준다.   --test : 규칙 자체 시험"""
+import fcntl, glob, json, os, re, subprocess, sys, time
+
+ST = "/var/lib/village-cooling/state.json"
+DATA = "/mnt/proxmox-village/data"
+APPS = [   # 첫 unit 이 본체. hosts 는 프록시(CT100) 접속 기록에서 찾을 주소의 앞부분, on 은 처음 값
+    {"key": "minecraft", "name": "마인크래프트", "ct": 104, "units": ["mcfarm@wild.service", "mcfarm-worker.service", "mcfarm-wild-builder.service", "mc-live.service"],
+     "host": "mc", "on": True, "note": "봇 농장과 생중계도 함께 쉬어요"},
+    {"key": "bo3d", "name": "3D 도서관", "ct": 105, "units": ["bookoasis_3d.service"], "host": "bo3d", "on": True, "note": ""},
+    {"key": "tgup", "name": "텔레그램 업로더", "ct": 105, "units": ["tgup.service"], "host": "tgup", "on": False, "note": "변환·올리기 중이면 그 영상은 처음부터 다시 해요"},
+    {"key": "flaskfarm", "name": "FlaskFarm", "ct": 105, "docker": "flaskfarm", "host": "ff", "on": False, "note": "Plex 새 영상 정보 받기도 멈춰요"},
+    {"key": "shyni", "name": "샤이니", "ct": 105, "docker": "shyni", "host": "shyni", "on": False, "note": "누가 영상을 보는 중이면 멈추지 않아요"},
+]
+LIMITS, LIMIT = (85, 90, 93), 90
+COOL_GAP, HOT_N, COOL_N = 15, 5, 8        # 식음 = 기준-15도. 마지막 조치 뒤 잰 횟수가 이만큼 쌓여야 판단
+MIN_OFF, SNOOZE, RECENT, MIN_CPU = 1800, 3600, 600, 3.0
+
+# CT100 안에서: 주소별 최근 7일 [쓴 시간 칸 수, 마지막 사용]. 한 시간에 성공 응답이 5번 넘어야 사람이 쓴 것으로 본다(감시·로봇 거르기)
+NPM = r'''
+import collections, datetime, glob, gzip, json, re, sys, time
+want, now = set(sys.argv[1:]), time.time()
+out = {}
+for conf in glob.glob("/data/nginx/proxy_host/*.conf"):
+    m = re.search(r"server_name\s+([^;\s]+)", open(conf).read())
+    n = re.search(r"(\d+)\.conf$", conf).group(1)
+    k = m and m.group(1).split(".")[0]
+    if k not in want: continue
+    hours = collections.Counter(); last = {}
+    for f in glob.glob(f"/data/logs/proxy-host-{n}_access.log") + glob.glob(f"/data/logs/proxy-host-{n}_access.log.1*"):
+        with (gzip.open if f.endswith(".gz") else open)(f, "rt", errors="replace") as fp:
+            for line in fp:
+                x = re.match(r"\[([^\]]+)\] \S+ \S+ (\d+)", line)
+                if not x or int(x.group(2)) >= 400: continue
+                t = datetime.datetime.strptime(x.group(1), "%d/%b/%Y:%H:%M:%S %z").timestamp()
+                if now - t < 604800:
+                    h = int(t // 3600); hours[h] += 1; last[h] = max(t, last.get(h, 0))
+    used = [h for h, c in hours.items() if c > 5]
+    recent = [t for h, t in last.items() if h in used or now - t < 600]
+    out[k] = [len(used), max(recent, default=0)]
+print(json.dumps(out))
+'''
+# CT104 안에서: 사람이 들어온 시간 칸(봇 Gemini_* 은 빼고)과 지금 들어와 있는 사람 수
+MC = r'''
+import datetime, glob, gzip, json, os, re, time
+now, hours, inside = time.time(), set(), set()
+for f in sorted(glob.glob("/opt/mcfarm/wild/logs/*.log.gz"), key=os.path.getmtime) + ["/opt/mcfarm/wild/logs/latest.log"]:
+    if now - os.path.getmtime(f) > 604800: continue
+    day = re.search(r"\d{4}-\d\d-\d\d", f); day = day.group(0) if day else time.strftime("%Y-%m-%d", time.localtime(os.path.getmtime(f)))
+    inside = set()
+    with (gzip.open if f.endswith(".gz") else open)(f, "rt", errors="replace") as fp:
+        for line in fp:
+            m = re.match(r"\[(\d\d):.*?\]: (\S+) (joined|left) the game", line)
+            if not m or m.group(2).startswith("Gemini_"): continue
+            hours.add(day + m.group(1)); (inside.add if m.group(3) == "joined" else inside.discard)(m.group(2))
+print(json.dumps([len(hours), len(inside)]))
+'''
+
+
+def run(cmd, timeout=40, **k):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **k)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(cmd, 1, "", type(e).__name__)
+
+
+def ct(n, *cmd, timeout=40, **k):
+    return run(["pct", "exec", str(n), "--", *cmd], timeout, **k)
+
+
+def jload(s, default):
+    try:
+        return json.loads(s)
+    except (TypeError, ValueError):
+        return default
+
+
+def root_of(n):
+    """켜져 있는 CT 의 파일을 호스트에서 바로 읽을 경로 (pct exec 보다 훨씬 가볍다)"""
+    try:
+        return "/proc/%s/root" % open(f"/sys/fs/cgroup/lxc/{n}/ns/init.scope/cgroup.procs").readline().strip()
+    except OSError:
+        return ""
+
+
+def small(path):
+    try:
+        with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), encoding="utf-8") as f:
+            return f.read(20000)
+    except (OSError, ValueError):
+        return ""
+
+
+def settings(d):
+    """화면이 쓴 값을 믿지 않고 아는 것만 고른다"""
+    d = d if isinstance(d, dict) else {}
+    allow = d.get("allow") if isinstance(d.get("allow"), dict) else {}
+    again = d.get("resume")
+    return {"on": d.get("on") is True, "limit": d.get("limit") if d.get("limit") in LIMITS else LIMIT,
+            "allow": {a["key"]: allow[a["key"]] if isinstance(allow.get(a["key"]), bool) else a["on"] for a in APPS},
+            "resume": again if isinstance(again, (int, float)) and not isinstance(again, bool) else 0}
+
+
+def temp():
+    for d in glob.glob("/sys/class/hwmon/hwmon*"):
+        try:
+            if open(d + "/name").read().strip() == "coretemp":
+                v = [int(open(d + "/temp1_input").read()) for _ in range(5) if not time.sleep(1)]
+                return round(sum(v) / len(v) / 1000)
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def groups(a, ids):
+    base = f"/sys/fs/cgroup/lxc/{a['ct']}/ns/system.slice"
+    if "docker" in a:
+        return [f"{base}/docker-{ids[a['docker']]}.scope"] if ids.get(a["docker"]) else []
+    return [p for u in a["units"] for p in glob.glob(f"{base}/{u}") + glob.glob(f"{base}/*.slice/{u}")]
+
+
+def alive(a, ids):
+    """본체가 돌고 있는지"""
+    main = a if "docker" in a else {**a, "units": a["units"][:1]}
+    for g in groups(main, ids):
+        try:
+            if "populated 1" in open(g + "/cgroup.events").read():
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def usec(a, ids):
+    n = 0
+    for g in groups(a, ids):
+        try:
+            n += int(re.search(r"usage_usec (\d+)", open(g + "/cpu.stat").read()).group(1))
+        except (OSError, AttributeError):
+            pass
+    return n
+
+
+def decide(now, cfg, st, apps):
+    """(할 일, 앱 key) — start / stop / none. apps: key -> {alive, cpu, hours, busy}. hours 가 None 이면 모름"""
+    held = st["held"]
+    if held and not cfg["on"]:
+        return "start", held[-1]["key"]
+    v = [t for at, t in st["hist"] if at > st["acted"]]
+    hot, cool = v[-HOT_N:], v[-COOL_N:]
+    if held and len(cool) == COOL_N and sum(cool) / COOL_N <= cfg["limit"] - COOL_GAP and now - held[-1]["at"] >= MIN_OFF:
+        return "start", held[-1]["key"]
+    if not cfg["on"] or now < st["snooze"] or len(hot) < HOT_N or sum(hot) / HOT_N < cfg["limit"]:
+        return "none", ""
+    pick = sorted((a["hours"], -a["cpu"], k) for k, a in apps.items() if why_not(k, a, cfg, st, now) == "")
+    return ("stop", pick[0][2]) if pick else ("full", "")
+
+
+def why_not(k, a, cfg, st, now):
+    if not cfg["allow"][k]: return "멈추지 않기로 함"
+    if not a["alive"]: return "꺼져 있음"
+    if now < st["skip"].get(k, 0): return "방금 다시 켰거나 멈추지 못해 잠시 둠"
+    if a["hours"] is None: return "사용 기록을 못 읽어 두기로 함"
+    if a["busy"]: return a["busy"]
+    if a["cpu"] is None: return "CPU 재는 중"
+    if a["cpu"] < MIN_CPU: return "CPU 를 거의 안 써서 멈춰도 효과 없음"
+    return ""
+
+
+def survey(now):
+    """쓴 시간·지금 쓰는지. 접속 기록을 훑으므로 한 시간에 한 번과 멈추기 직전에만 부른다"""
+    npm = jload(ct(100, "python3", "-I", "-", *[a["host"] for a in APPS], input=NPM).stdout, {})
+    mc = jload(ct(104, "python3", "-I", "-", input=MC).stdout, None) if root_of(104) else None
+    village = jload(ct(105, "curl", "-s", "-m", "20", "http://127.0.0.1:8770/api/apps").stdout, {})
+    users = {x.get("name"): x.get("users") for x in village.get("apps", []) if isinstance(x, dict)} if isinstance(village, dict) else {}
+    out = {}
+    for a in APPS:
+        h, last = npm.get(a["host"], (None, 0))
+        busy = "지금 쓰는 중" if now - last < RECENT or users.get(a["name"]) else ""
+        if a["key"] == "minecraft":
+            h = None if h is None or mc is None else max(h, mc[0])
+            busy = busy or ("사람이 들어와 있음" if mc and mc[1] else "")
+            if run(["systemctl", "is-active", "mc-mayor.service"]).stdout.strip() in ("active", "activating"):
+                busy = busy or "촌장이 일하는 중"
+        out[a["key"]] = {"hours": h, "busy": busy}
+    return out
+
+
+def playing(now):
+    """영상을 보는 사람 수. 모르면 None"""
+    p = root_of(105) + "/run/village/playing"
+    try:
+        return int(small(p)) if now - os.stat(p).st_mtime < 60 else None
+    except (OSError, ValueError):
+        return None
+
+
+def switch(a, on, units=()):
+    if "docker" in a:
+        return ct(a["ct"], "docker", "start" if on else "stop", *([] if on else ["-t", "30"]), a["docker"], timeout=100).returncode == 0
+    if not on:
+        return ct(a["ct"], "systemctl", "stop", *a["units"], timeout=120).returncode == 0
+    ok = ct(a["ct"], "systemctl", "start", *units, timeout=100).returncode == 0
+    rest = [u for u in a["units"] if u not in units]      # 본체가 딸려 켠 것 중 원래 꺼져 있던 것은 다시 끈다
+    if ok and rest:
+        ct(a["ct"], "systemctl", "stop", *rest)
+    return ok
+
+
+def save(st):
+    os.makedirs(os.path.dirname(ST), exist_ok=True)
+    with open(ST + ".tmp", "w") as f:
+        json.dump(st, f, ensure_ascii=False)
+    os.replace(ST + ".tmp", ST)
+
+
+def tell(text, icon="🌡️"):
+    run(["village-tell", "say", "--from", "마을 의사", "--icon", icon, text])
+
+
+def main(dry):
+    by = {a["key"]: a for a in APPS}
+    st = jload(small(ST), {})
+    st = {"hist": [], "held": [], "acted": 0, "snooze": 0, "resumed": 0, "skip": {}, "cpu": {}, "use": {}, "used_at": 0, "ids": {}, "pushed": 0, "full": 0, "log": [], **st}
+    raw = small(root_of(102) + DATA + "/cooling-set.json") if root_of(102) else ""
+    cfg = settings(jload(raw, None) if raw or root_of(102) else st.get("cfg"))      # CT102 가 꺼져 있으면 마지막 설정 그대로
+    if not (cfg["on"] or st["held"] or dry) and st.get("seen") == raw:
+        return                                                                    # 꺼짐: 아무 일도 안 한다
+    t, now = temp(), time.time()
+    st["hist"] = [h for h in st["hist"] if now - h[0] < 1200] + ([[round(now), t]] if t is not None else [])
+    st["cfg"], st["seen"] = cfg, raw
+    st["held"] = [h for h in st["held"] if h["key"] in by]
+
+    def look():
+        for n in {a["ct"] for a in APPS if "docker" in a}:
+            r = ct(n, "docker", "ps", "-a", "--no-trunc", "--format", "{{.Names}} {{.ID}}")
+            if r.returncode == 0:
+                st["ids"] = dict(x.split(None, 1) for x in r.stdout.splitlines() if " " in x)
+        st["use"], st["used_at"] = survey(now), now
+    if now - st["used_at"] > 3600 or dry:
+        look()
+
+    def note(text):
+        st["log"] = ([f"{time.strftime('%m-%d %H:%M')} {text}"] + st["log"])[:10]
+    for h in list(st["held"]):
+        if now - h["at"] > 90 and alive(by[h["key"]], st["ids"]):                 # 사람이 켰거나 서버가 다시 켜짐
+            st["held"].remove(h); st["skip"][h["key"]] = now + SNOOZE; note(f"{by[h['key']]['name']}: 밖에서 다시 켜짐")
+    again = cfg["resume"] > st["resumed"]                                         # [지금 모두 다시 켜기]
+    if again:
+        st["resumed"], st["snooze"] = cfg["resume"], now + SNOOZE
+    cpu = {}
+    for a in APPS:
+        u, old = usec(a, st["ids"]), st["cpu"].get(a["key"])
+        cpu[a["key"]] = round((u - old[1]) / (now - old[0]) / 1e4, 1) if old and 20 < now - old[0] < 600 and u >= old[1] else None
+        st["cpu"][a["key"]] = [now, u]
+
+    def view():
+        seen = playing(now)
+        out = {}
+        for a in APPS:
+            k, use = a["key"], st["use"].get(a["key"], {})
+            busy = use.get("busy", "")
+            if k == "shyni" and seen != 0:
+                busy = "영상을 보는 중" if seen else "재생 중인지 몰라 두기로 함"
+            out[k] = {"alive": alive(a, st["ids"]), "cpu": cpu[k], "hours": use.get("hours"), "busy": busy}
+        return out
+
+    def start(h):
+        a = by[h["key"]]
+        if not root_of(a["ct"]) or not switch(a, True, h.get("units") or a.get("units", [])[:1]):
+            if not h.get("told"):
+                h["told"] = True; note(f"{a['name']}: 다시 켜지 못함"); tell(f"{a['name']} 을(를) 다시 켜지 못했어요. 1분마다 다시 해 볼게요.", "⚠️")
+            return False
+        st["held"].remove(h); st["acted"] = time.time(); note(f"{a['name']}: 다시 켬")
+        return True
+    apps = view()
+    act, key = decide(now, cfg, st, apps)
+    if act in ("stop", "full") and now - st["used_at"] > (60 if act == "stop" else 900):                      # 멈추기 직전에 지금 쓰는지 다시 본다
+        look(); apps = view(); act, key = decide(now, cfg, st, apps)
+    if dry:
+        print(json.dumps({"설정": cfg, "온도": t, "판단": [act, key], "멈춘 앱": st["held"],
+                          "앱": {k: {**a, "멈추지 않는 까닭": why_not(k, a, cfg, st, now)} for k, a in apps.items()}}, ensure_ascii=False, indent=1))
+        return
+    if st["held"] and (again or not cfg["on"]):
+        names = [by[h["key"]]["name"] for h in reversed(list(st["held"])) if start(h)]
+        if names: tell("멈췄던 앱을 다시 켰어요: " + ", ".join(names), "▶️")
+    elif act == "start":
+        h = st["held"][-1]
+        if start(h): tell(f"CPU 가 식어서({t}°C) {by[key]['name']} 을(를) 다시 켰어요.", "▶️")
+    elif act == "stop":
+        a = by[key]
+        units = [u for u in a.get("units", []) if groups({"ct": a["ct"], "units": [u]}, {})]
+        h = {"key": key, "at": now, "units": units}
+        st["held"].append(h); st["acted"] = now; save(st)                         # 먼저 적어 둬야 중간에 죽어도 다시 켠다
+        ok = switch(a, False)
+        if ok or not alive(a, st["ids"]):
+            note(f"{a['name']}: 멈춤 ({t}°C)")
+            tell(f"CPU 가 계속 뜨거워서({t}°C) 덜 쓰는 {a['name']} 을(를) 잠시 멈췄어요. 식으면 다시 켤게요.")
+        else:
+            st["held"].remove(h); st["skip"][key] = now + SNOOZE; note(f"{a['name']}: 멈추지 못함")
+        st["acted"] = time.time()
+    elif act == "full" and now - st["full"] > 86400:
+        st["full"] = now; note("뜨겁지만 더 멈출 앱이 없음")
+        tell(f"CPU 가 계속 뜨거운데({t}°C) 더 멈출 앱이 없어요. 팬과 먼지를 봐 주세요.")
+    # --- 화면에 보낼 것: 바뀌었거나 5분이 지났을 때만
+    held = {h["key"]: h["at"] for h in st["held"]}
+    rows = [{"key": a["key"], "name": a["name"], "note": a["note"], "hours": apps[a["key"]]["hours"], "cpu": apps[a["key"]]["cpu"],
+             "held": held.get(a["key"], 0), "why": "" if a["key"] in held else why_not(a["key"], apps[a["key"]], cfg, st, now)} for a in APPS]
+    rows.sort(key=lambda r: (r["hours"] is None, r["hours"] or 0, -(r["cpu"] or 0)))
+    sign = json.dumps([cfg, held, st["log"]], ensure_ascii=False)
+    if sign != st.get("sign") or now - st["pushed"] > 290:
+        doc = {"at": round(now), "temp": t, "on": cfg["on"], "limit": cfg["limit"], "allow": cfg["allow"], "snooze": st["snooze"], "apps": rows, "log": st["log"]}
+        f = DATA + "/cooling.json"
+        if ct(102, "sh", "-c", f"cat > {f}.tmp && mv -f {f}.tmp {f}", input=json.dumps(doc, ensure_ascii=False)).returncode == 0:
+            st["pushed"], st["sign"] = now, sign
+    save(st)
+
+
+def test():
+    now = 1e6
+    on = settings({"on": True})
+    assert settings(None)["on"] is False and settings({"on": "yes", "limit": 20, "allow": {"plex": True, "tgup": 1}}) == settings({})
+    assert "plex" not in settings({"allow": {"plex": True}})["allow"]
+    st = lambda t, n=10, **k: {"hist": [[now - 60 * i, t] for i in range(n, 0, -1)], "held": [], "acted": 0, "snooze": 0, "skip": {}, **k}
+    app = lambda h, c, busy="": {"alive": True, "cpu": c, "hours": h, "busy": busy}
+    base = {"minecraft": app(2, 40), "bo3d": app(1, 10), "tgup": app(0, 90), "flaskfarm": app(0, 50), "shyni": app(0, 50)}
+    assert decide(now, on, st(94), base) == ("stop", "bo3d")                                  # 덜 쓰는 것부터, 허용 안 한 tgup 은 빼고
+    assert decide(now, on, st(94), {**base, "bo3d": app(1, 0.5)}) == ("stop", "minecraft")    # 놀고 있는 앱은 건너뜀
+    assert decide(now, on, st(94), {**base, "bo3d": app(2, 10)}) == ("stop", "minecraft")     # 같으면 CPU 많은 것
+    assert decide(now, on, st(94), {**base, "bo3d": app(1, 9, "지금 쓰는 중"), "minecraft": app(None, 40)}) == ("full", "")
+    assert decide(now, on, st(80), base)[0] == decide(now, on, st(94, 4), base)[0] == decide(now, settings({}), st(94), base)[0] == "none"
+    assert decide(now, on, st(94, snooze=now + 9), base)[0] == decide(now, on, st(94, acted=now - 200), base)[0] == "none"
+    held = [{"key": "bo3d", "at": now - 4000}, {"key": "minecraft", "at": now - 3000}]
+    assert decide(now, on, st(70, held=held), base) == ("start", "minecraft")                 # 마지막에 멈춘 것부터
+    assert decide(now, on, st(80, held=held), base)[0] == "none"
+    assert decide(now, on, st(70, held=[{"key": "bo3d", "at": now - 600}]), base)[0] == "none"   # 30분은 쉰다
+    assert decide(now, settings({}), st(94, held=held), base) == ("start", "minecraft")       # 옵션을 끄면 바로 켠다
+    print("ok")
+
+
+if __name__ == "__main__":
+    if "--test" in sys.argv:
+        test(); sys.exit()
+    lock = open("/run/village-cooling.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit()
+    main("--dry" in sys.argv)

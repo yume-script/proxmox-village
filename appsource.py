@@ -164,6 +164,7 @@ def load_apps(path):
                      "web": e.get("web"),
                      # router:true — 창에 [공유기] 탭(원격 관리 포트). 비서의 [업무]와 같은 호스트 서비스를 쓴다
                      "router": e.get("router"),
+                     "cooling": e.get("cooling"),          # [과열] 탭 (마을 의사)
                      # village:"castle" — 여러 마을 배경에서 사는 마을(castle office theater library works)
                      "village": e.get("village"),
                      "show_down": e.get("show_down", True),

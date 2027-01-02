@@ -17,7 +17,7 @@ ST = "/var/lib/village-rounds/state.json"
 VILLAGE = os.environ.get("VILLAGE_URL", "http://192.168.0.26:8770").rstrip("/")
 MODELS = ("codex", "gemini-free3_1", "gemini-free3_7")
 MOUNTS = {"gds2": "/mnt/gds2/GDRIVE", "rclone-zeeps-member": "/mnt/zeeps_member"}
-WEB = {"3D 도서관": (105, 5932, "/", "3D 서재"), "YM 플레이어": (105, 8020, "/healthz", "SKY라이프 채널 서비스"),
+WEB = {"3D 도서관": (105, 5932, "/", "3D 서재"),
        "FlaskFarm": (105, 9999, "/", "FlaskFarm"), "vaultwarden": (102, 8080, "/alive", "비밀번호 금고"), "litellm 프록시": (102, 4000, "/health/liveliness", "LLM 프록시")}
 REMIND, STRIKES, FF_MIN = 86400, 2, 20      # 같은 오류가 하루 FF_MIN 번 넘으면 되풀이로 본다
 PROBE = r'''

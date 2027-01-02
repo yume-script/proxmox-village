@@ -413,6 +413,8 @@ def get_apps_snapshot():
                 a["has_log"] = True                       # 창에 [일지]·[대응] 탭
             if WORK_URL and WORK_TOKEN and auth.ENABLED and str(a.get("role") or "").lower() == "secretary":
                 a["has_work"] = True                      # 비서 창에 [업무] 탭
+            if DRAW_URL and DRAW_TOKEN and auth.ENABLED and str(a.get("role") or "").lower() == "secretary":
+                a["has_draw"] = True                      # 비서 창에 [그림] 탭
             if a.get("has_router") and not (WORK_URL and WORK_TOKEN and auth.ENABLED):
                 a.pop("has_router")
         payload["display"] = DISPLAY
@@ -1836,6 +1838,26 @@ def debate_call(payload=None, did=""):
     return d if isinstance(d, dict) else {"ok": False, "error": "잘못된 응답"}
 
 
+DRAW_URL = os.getenv("PROXMOX_VILLAGE_DRAW_URL", "").strip().rstrip("/")          # 집 PC 로 그림 그리기(scripts/village-draw.py)
+DRAW_TOKEN = os.getenv("PROXMOX_VILLAGE_DRAW_TOKEN", "").strip()
+
+
+def draw_call(path, payload=None):
+    """비서 창 [그림] 탭. 호스트의 village-draw 에 넘긴다. (상태 코드, 형식, 내용)을 돌려준다."""
+    import urllib.error
+    import urllib.request
+    kind = "application/json; charset=utf-8"
+    try:
+        req = urllib.request.Request(DRAW_URL + path, data=None if payload is None else json.dumps(payload).encode("utf-8"),
+                                     headers={"Content-Type": "application/json", "X-Village-Token": DRAW_TOKEN})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return 200, "image/png" if r.headers.get_content_type() == "image/png" else kind, r.read(33554432)
+    except urllib.error.HTTPError as e:
+        return e.code if e.code != 403 else 502, kind, e.read(65536)
+    except (OSError, ValueError):
+        return 200, kind, json.dumps({"ok": False, "error": "그림 서비스에 연결하지 못했어요"}, ensure_ascii=False)
+
+
 def router_remote(payload=None):
     """공유기 원격 관리 포트 보기(payload 없음)·켜고 끄기. 공유기 암호와 승인번호 확인은 호스트(village-work)가 맡는다."""
     import urllib.request
@@ -2140,6 +2162,16 @@ class Handler(BaseHTTPRequestHandler):
             code, out = 200, debate_call(payload, did)
         self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
 
+    def _draw(self, path, payload=None):
+        """집 PC 로 그림 그리기 — 집 안에서 왔더라도 로그인한 사람만."""
+        if not auth.ENABLED or not self._user():
+            code, kind, out = 401, "application/json; charset=utf-8", json.dumps({"ok": False, "error": "로그인이 필요합니다"}, ensure_ascii=False)
+        elif not (DRAW_URL and DRAW_TOKEN):
+            code, kind, out = 200, "application/json; charset=utf-8", json.dumps({"ok": False, "error": "그림 기능이 설정되지 않았어요"}, ensure_ascii=False)
+        else:
+            code, kind, out = draw_call(path, payload)
+        self._send(code, out, kind, [("X-Content-Type-Options", "nosniff")])
+
     def _router(self, payload=None):
         """공유기 원격 관리 포트 — 집 안에서 왔더라도 로그인한 사람만."""
         if not auth.ENABLED or not self._user():
@@ -2430,6 +2462,17 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._debate({k: d[k] for k in ("id", "text", "ai", "deep", "stop", "delete") if k in d})
             return
+        # 집 PC 로 그림 그리기 — {prompt, size} 새 그림, {id, delete: true}
+        if path == "/api/draw":
+            d, err = self._read_json_body(CHAT_BODY_MAX)
+            if err or not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+                self._send(400, json.dumps({"ok": False, "error": err or "bad type"}), "application/json; charset=utf-8")
+                return
+            if d.get("delete") is True:
+                self._draw("/delete", {"id": d.get("id")})
+            else:
+                self._draw("/draw", {"prompt": d.get("prompt"), "size": d.get("size"), "wake": True, "source": "village"})
+            return
         if path == "/api/router":
             d, err = self._read_json_body(1024)
             if err or not (self.headers.get("Content-Type") or "").lower().startswith("application/json") or not isinstance(d.get("on"), bool):
@@ -2552,6 +2595,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/debate":
             from urllib.parse import parse_qs, urlparse
             self._debate(did=(parse_qs(urlparse(self.path).query).get("id") or [""])[0])
+            return
+        if path == "/api/draw":
+            self._draw("/jobs")
+            return
+        if path == "/api/draw/image":
+            from urllib.parse import parse_qs, quote, urlparse
+            self._draw("/image?id=" + quote((parse_qs(urlparse(self.path).query).get("id") or [""])[0], safe=""))
             return
         if path == "/api/router":
             self._router()

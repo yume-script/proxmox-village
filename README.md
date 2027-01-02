@@ -466,6 +466,10 @@ PROXMOX_VILLAGE_LITELLM_MODEL=gpt-4o-mini            # chat.model 없을 때 기
   - `scripts/zeeps/village-plugins`(30분 타이머)가 저장소 최상위에 `VERSION` 과 `__init__.py` 가 있는 것을 플러그인으로 보고 `/var/lib/village-plugins` 에 모읍니다. 새 플러그인도 저절로 들어옵니다.
   - `apps.json` 의 `chat.hint` 로 대화창의 첫 안내 문구를 정합니다.
   - `village-work` 가 이 저장소들도 열게 하려면 `/etc/village-work.env` 에 `CLAUDE_BRIDGE_CODE_EXTRA` 를, 호스트의 부탁을 받게 하려면 `VILLAGE_WORK_ALLOW` 에 호스트 IP 를 더합니다.
+- **집 PC로 그림 그리기** — 비서 창 [그림] 탭에 내용을 적으면 호스트의 `scripts/village-draw.py`(`/usr/local/bin/village-draw` 에 755 로 복사,
+  `village-draw.service`)가 집 PC 의 ComfyUI(Z-Image Turbo)에 맡깁니다. PC 가 꺼져 있으면 깨웁니다(Wake-on-LAN). 디스코드봇도 같은 서비스를 쓰고, 터미널에서는 `village-draw "내용"` 입니다.
+  - ComfyUI 는 로그인이 없으므로 PC 방화벽에서 호스트 IP 만 허용합니다. 설정은 호스트 `/etc/village-draw.env`(권한 600, 항목은 스크립트 머리말).
+  - 마을에는 `PROXMOX_VILLAGE_DRAW_URL`, `PROXMOX_VILLAGE_DRAW_TOKEN`(호스트 `VILLAGE_DRAW_TOKEN` 과 같은 값)을 넣습니다. 로그인을 켠 마을에서만 보입니다.
 - **비서에게 업무 지시** — 비서 창 [업무] 탭에 일을 적으면 호스트의 `scripts/village-work.py`(claude-bridge.py 와 같은 폴더에 설치,
   `village-work.service`)가 클로드에게 맡깁니다. 클로드는 코덱스·제미나이에게 나눠 맡기고 검토해 결과를 돌려줍니다.
   - 코드 수정과 시험은 네트워크도 서버 파일도 없는 작업실(권한 없는 사용자 `village-work`)에서만 하고, 깃허브에는 `village-work/번호` 브랜치와 초안 PR 만 올립니다.

@@ -715,6 +715,7 @@ function buildResidents(top, appsData) {
       _guest: !!a.guest, _place: a.place || "", _village: a.village || "",
       _busyNote: (typeof a.busy_note === "string") ? a.busy_note : "",   // 지금 하는 일(예: 스캔 중 · 약 31%)
       _hasTrend: !!a.has_trend,                           // 창에 [추이] 탭 (기록관)
+      _hasDraw: !!a.has_draw,                             // 비서 창에 [그림] 탭
       _hasWork: !!a.has_work,                             // 비서 창에 [업무] 탭
       _hasRouter: !!a.has_router,                         // 문지기 창에 [공유기] 탭
       _hasLog: !!a.has_log,                               // 창에 [대응]·[일지] 탭
@@ -3000,13 +3001,14 @@ function openResident(v) {
   const hasStatus = u._hasStatus && u._cid != null;
   const hasScan = u._hasScan && u._cid != null;
   const hasTrend = u._hasTrend && u._cid != null;
-  const hasLog = !!u._hasLog, hasWork = !!u._hasWork, hasRouter = !!u._hasRouter;
+  const hasLog = !!u._hasLog, hasWork = !!u._hasWork, hasDraw = !!u._hasDraw, hasRouter = !!u._hasRouter;
   const tab = (pane, icon, name) => `<button class="ptab ptab-${pane}${pane === "profile" ? " active" : ""}" type="button" role="tab" id="tab-${pane}" aria-controls="pane-${pane}" data-pane="${pane}" aria-selected="${pane === "profile"}"><span class="pt-ic" aria-hidden="true">${icon}</span><span>${name}</span></button>`;
   panelBody.innerHTML =
     `<div class="pcard" id="phead">${panelHeadHtml(u)}</div>
      <div class="ptabs" role="tablist" aria-label="주민 정보">
        ${tab("profile", "👤", "프로필")}
        ${hasWork ? tab("work", "📋", "업무") + tab("debate", "⚖️", "토론") : ""}
+       ${hasDraw ? tab("draw", "🎨", "그림") : ""}
        ${hasStatus ? (u._statusKind === "mcp" ? tab("status", "🔌", "MCP") : tab("status", "📡", "상태")) : ""}
        ${hasScan ? tab("scan", "🔎", "스캔") : ""}
        ${hasTrend ? tab("trend", "📈", "추이") : ""}
@@ -3022,6 +3024,7 @@ function openResident(v) {
        ${hasRouter ? `<div class="ppane" id="pane-router" role="tabpanel" aria-labelledby="tab-router" hidden></div>` : ""}
        ${hasLog ? `<div class="ppane" id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden></div><div class="ppane" id="pane-guide" role="tabpanel" aria-labelledby="tab-guide" hidden></div>` : ""}
        ${hasWork ? `<div class="ppane" id="pane-work" role="tabpanel" aria-labelledby="tab-work" hidden></div><div class="ppane" id="pane-debate" role="tabpanel" aria-labelledby="tab-debate" hidden></div>` : ""}
+       ${hasDraw ? `<div class="ppane" id="pane-draw" role="tabpanel" aria-labelledby="tab-draw" hidden></div>` : ""}
        ${hasChat ? `<div class="ppane" id="pane-chat" role="tabpanel" aria-labelledby="tab-chat" hidden></div>` : ""}
        ${hasBonds ? `<div class="ppane" id="pane-bonds" role="tabpanel" aria-labelledby="tab-bonds" hidden>${bondsHtml(life.bonds)}</div>` : ""}</div>`;
   appendResidentActions(v, document.getElementById("pane-profile"));
@@ -3032,6 +3035,7 @@ function openResident(v) {
   wirePanelTabs();
   if (hasLog) wireLogTabs(u);
   if (hasWork) { wireWorkTab(); wireDebateTab(); }
+  if (hasDraw) wireDrawTab();
   if (hasRouter) wireRouterTab();
   panel.hidden = false;
   positionPanel(v);
@@ -3253,7 +3257,7 @@ function wirePanelTabs() {
       x.classList.toggle("active", x === t);
       x.setAttribute("aria-selected", x === t ? "true" : "false");
     }
-    for (const name of ["profile", "status", "scan", "trend", "router", "log", "guide", "work", "debate", "chat", "bonds"]) {
+    for (const name of ["profile", "status", "scan", "trend", "router", "log", "guide", "work", "debate", "draw", "chat", "bonds"]) {
       const el = document.getElementById("pane-" + name);
       if (el) el.hidden = pane !== name;
     }
